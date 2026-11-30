@@ -1,8 +1,37 @@
 # 当前生产环境与运维手册
 
+- **阿里云异地备份调度简化（2026-11-29）**：当前由阿里云每小时05分把 New API、sub2api 两库及恢复配置存入同一 Restic 快照，失败后间隔10分钟补跑一次。停用原00:30独立导出，已有归档保留；每日恢复点从同一仓库留存。持续异常只告警一次，恢复后通知一次，完整快照达到90分钟、容量和恢复异常仍检测。每周日03:35隔离恢复遇到锁占用时等待。配置回退材料在阿里云 `/root/backup-recovery/offsite-simplify-20261129-6s28GT7y/`。
+
+- **阿里云异地备份加固（2026-11-27）**：阿里云主动从美国生产端每小时05分拉取New API/sub2api两库及恢复配置，失败每5分钟持续重试；Restic加密去重仓库`/var/backups/aiproxy-restic`保留24小时/14日/8周/6月恢复点，原每日00:30两库独立归档及7日保留继续。包含Compose/.env、运行环境与镜像元数据、角色、应用数据/配置及Nginx/TLS；密钥仅在受限恢复材料，不入Git。每周日03:35全仓读取并隔离恢复，每15分钟检测，邮件发往用户指定163邮箱，SMTP从阿里云独立发送且测试已被接受；故障/90分钟未成功/容量不足/恢复验证异常提醒，恢复后通知。14:58:16首轮快照`ae0fba83`成功，15:11:17从仓库实际恢复New API78表、sub2api112表及全部关键表检查通过，归档SHA256/全仓51包读取通过，验证容器与匿名卷已清理；仓库约408MiB、阿里云余9.5GiB。16项通知/清理安全测试、互斥及命令白名单通过，3定时器enabled、健康检查通过。仅运维备份配置，无生产库恢复或本次应用发布/重启；恢复材料两机`/root/backup-recovery/aliyun-db-backup-20261127`及本机同名operations目录，限定回退只恢复备份配置并保留已提交恢复点。详见`docs/deployment/aliyun-offsite-backup-20261127.md`；真实故障恢复到最近成功快照，未部署连续WAL，不承诺零数据丢失。
+
+- **模型广场介绍补齐（2026-11-25 08:26）**：按用户要求补齐22个缺失介绍（13独立Fast/Ultrafast、6.1-terra及8个Claude/Gemini/Kimi/MiniMax型号），另将6.2-astra/sol旧service档位描述改为用途说明，共24项。新增22精确元资料行，保留历史软删除83/84不复活；继承当前公开icon/tags/vendor，端点继续按渠道推断、sync_official=0。用途参考官方资料与既有文案，不承诺具体提速/测评。审计24849；主站/us67/67模型均有介绍、24项逐字一致，除description外所有公开价格/倍率/分组/接口等字段一致；Browser MCP卡片/详情可见。options/渠道/abilities/供应商/套餐保持，应用f0586ea10b75 healthy、六容器未重启，使用sync_models通知，无付费调用或代码发布。197607913字节全库备份SHA256 27eb8f51c8f58ddd3241583026e067be63369306680994b0673be8a2f8b7b34a全读通过，限定正逆演练ROLLBACK；恢复目录`/root/metadata-recovery/model-descriptions-20261125-54ymba0j`，仅回本次22新增+2更新元资料，不整库恢复。本机文案/来源/回执`/Users/zhuguoliang/.codex/operations/model-descriptions-20261125-54ymba0j/report.md`。
+
+- **GPT长上下文完整按Krill表对齐（2026-11-25 08:18）**：用户撤销“Standard高于Krill原价则保留”的约定，要求按此前《Krill上游价格表》精确两档收费，取消统一×2。仅更新6个Standard长档：6.2-astra由16/80/1.6降为8/40/0.8；6.2-sol、6.1-sol由4/20/0.4降为2/10/0.2；6-astra由20/100/4降为10/50/2；6.1-terra由2/10/0.2降为2/7.5/0.2；5.6-terra由4/24/0.4降为4/18/0.4（顺序输入/输出/缓存读取，美元每百万Tokens）。其余Standard与13独立Fast/Ultrafast已相符，保留；全部23模型46档138价与用户表一致，auto-review免费、缓存写入0、普通模型service_tier过滤及分组/套餐倍率保持。1项option、6表达式提交审计24848；24840计费场景、原表138项、主站/us23项价格和浏览器刷新后6.1-sol同价两档核验通过。此次无付费调用，长档以隔离边界测试验证。应用f0586ea10b75 healthy，六容器不重启，其他配置一致。197598585字节备份SHA256 b82264ba1fa1abf919883fec0a5ff9ace71867750bc46435c912c7c3865d5976全读通过，限定正逆演练ROLLBACK；恢复目录`/root/billing-recovery/krill-exact-context-20261125-uoo2q_x4`，仅回6表达式不整库恢复。完整价表/回执本机`/Users/zhuguoliang/.codex/operations/krill-exact-context-20261125-uoo2q_x4/report.md`。
+
+- **Krill卡片原价对齐与独立Fast/Ultrafast（2026-11-24 23:49）**：用户确认Standard只补高低于Krill卡片原价的项目、其余保留；通过Browser MCP三个页签逐卡切换>272K，按卡片“原价”记录23模型46档，不用0.13专属价。最新gpt-5.6-luna已被独立编辑为1/6/0.1、2/9/0.2，原样保留；仅将Standard gpt-5.6-sol由4/20/0.5、8/40/1升为5/30/0.5、10/45/1。渠道77已由独立操作加入13后缀路由且上游模型列表支持，本次只补9个-fast与4个-ultrafast独立tiered_expr及短长原价，不恢复普通模型service_tier加价/透传、不改分组/用户/套餐倍率；所有缓存写入0，auto-review免费。2项options更新14表达式+13模式，审计24764。24840计费场景、主站/us23项价格与正式浏览器Fast/Ultrafast两档展示通过；3笔真实77调用日志2171945/46/47均200、按新价实扣合计6618quota=0.013236站内额度，订阅146增量一致。上游响应service_tier仍default，仅验证模型路由/生成/本站计费，不宣称加速性能。应用83e4213dc healthy、六容器未重启，其他配置一致。197338627字节全库备份/SHA256/完整读取通过，限定正逆演练均ROLLBACK；恢复目录`/root/billing-recovery/krill-card-alignment-20261124-8yxdeos7`，仅恢复本次条目，不整库覆盖。完整价格/证据本机`/Users/zhuguoliang/.codex/operations/krill-card-alignment-20261124-8yxdeos7/report.md`。
+
+- **GPT仅按上下文阶梯计费（2026-11-24 23:35）**：按用户最终要求覆盖此前Fast2.5/Ultrafast8提案。9款5.6/6/6.1/6.2 GPT文本模型≤272000用OpenAI当日Standard输入/输出价，缓存读取用用户提供Krill基础价；>272000三项均×2，缓存写入保留0；codex-auto-review全长免费。5.6-luna基础0.2/1.2/0.1，5.6-sol4/20/0.5；其余详见本机operations报告。全部GPT计费表达式去除service_tier条件（12旧型号仅清理恒等因子、不重定价）；8渠道更新过滤，65/77等不透传service_tier且删除fast→priority，混合135仅过滤GPT并保留非GPT行为，停用111关闭原始请求体透传以使过滤生效，启停不变。仅配置提交，审计24761；10800实际Go计费场景、475渠道过滤场景、主站/us10模型价格、6笔真实Responses通过：6.1-sol普通/fast/ultrafast同用量各612quota，响应均default，auto-review0；合计2756quota=0.005512站内额度，订阅146实扣一致。应用83e4213dc保持healthy，六容器未重启、其他options/abilities/模型/套餐一致。上线前197323896字节备份全读/SHA256通过；恢复目录`/root/billing-recovery/gpt-official-custom-pricing-20261124-4uusaxuk`，限定字段正逆演练ROLLBACK通过，不整库恢复。完整价格/测试/回执本机`/Users/zhuguoliang/.codex/operations/gpt-official-custom-pricing-20261124-4uusaxuk/report.md`。
+
 - **订阅使用限制改为分组（2026-11-23 18:34:40）**：功能`83e4213dc23003305aaeb7e280dfecd5a36400c2`，Actions`45156515129`自动上线healthy，镜像`sha256:2701dbadbddb825afbdfb051fe5bed1515db4d7f47bb81d9427a98b2b8aa8a66`。入口「订阅 → 编辑套餐 → 订阅适用分组」支持多选当前分组；按请求最终使用的 Key 分组精确匹配，不按模型名或渠道协议判断。旧套餐／订单／已购快照未配置分组时默认「【新】GPT稳定号池」，不重写历史快照；新快照固定所选分组。至少选择一个真实分组，空／未知／auto拒绝保存；额度不足或初次分组不匹配沿用钱包回退，图片规则不变。自动分组重试若离开购买快照允许范围则停止并由原失败流程退款，防止跨分组挪用预扣。保留旧通用套餐和模型受限套餐的原计费倍率语义，价格／总额／库存／订单／重置规则不变。钱包卡片及已购列表显示分组，兼容隐藏旧GPT-only展示副标题；优惠仅比较各自允许的用户可用分组。148项前端、51个Go测试包、controller/service/model race与vet、三库分组扣费/API/新建及升级重复迁移、类型/lint/格式和637.5KiB首屏构建通过。PostgreSQL测试夹具补齐rc.51的SystemTask表，避免缓存同步写入使测试事务中止；未修改生产同步业务。主站/us状态、定价和首屏资源12项通过，Browser MCP原登录会话核验默认分组、11个当前分组选项、同时选择两组（关闭未保存），以及钱包／既有订阅展示。验收时23笔自然订阅消费均为默认分组；无代发付费生成或购买。12套餐／137 options／42渠道／237 abilities／103模型摘要一致，其他五容器未重启。自动备份`192784781`字节，SHA256 `3e8310a1a76cad27c4b2d12845ab5294bde2724c152ccb29228b47dbb7be6894`，完整读取通过；恢复目录`/root/upgrade-recovery/newapi-auto-deploy/45156515129-1/`，保留新列及所有业务数据，只切旧应用，不整库恢复，未实际回退。
 
+- **sub2api 官方镜像（2026-11-21）**：美国sub2api已切换官方0.2.24，digest `sha256:c1acdd4cd1c328e6df20e513944d72fff641d4ae8c07d207458156c97c74784a`，01:26北京时间healthy且0重启。移除旧程序覆盖挂载；原实际版本为0.2.23，旧镜像0.1.155标签不代表运行版本。17 Key模型列表、13项HTTP/资源及New API容器内三平台模型查询通过，配置与数据库结构一致，其他容器未重启。211357522字节全库归档全读及106表隔离恢复通过，生产库未恢复；恢复目录 `/root/upgrade-recovery/sub2api-official-image-20261121/`。以后显式拉取并更新官方版本及digest，不恢复旧程序挂载。详情 `docs/deployment/sub2api-official-image-20261121.md`。
+
+- **Sub2内网直连（2026-11-21 01:26）**：按用户要求仅将132「Sub / 企业特供」base_url由HTTPS域名改为`http://172.18.0.1:8089`；其他10条本机Sub2渠道原已直连，状态保留。公网/内网健康和同Key的9模型名单一致，缓存刷新后Chat与Responses两笔真实流式请求均200且正文/usage/终止完整（日志2098290/2098291，1132quota）。options、abilities、其他渠道配置一致，六容器未重启、应用版本未变，无业务代码发布。全库186439040字节备份完整读取通过；恢复目录`/root/upgrade-recovery/newapi-sub2-internal-20261121`，只回132地址，不整库恢复。详见`docs/deployment/sub2-internal-routing-20261121.md`。
+
+
+- **域名收敛（2026-11-19）**：用户确认最终业务域名为aiproxycode.com及子域名，废弃aicloudroute.com、92aiproxy.eu.cc（含旧www/sub2api-main和92aiproxy-api入口）；美港两侧相关站点配置移除，默认拒绝未知域名。92ai.asia及www统一308到aiproxycode.com；sub2api和sub2api-main统一到sub2api.aiproxycode.com；api/us分别到同名前缀的新域名。保留路径/查询参数，旧域名API不再原地代理；扩展92ai证书覆盖api/us，保留HTTP验证路径和旧证书续期。12项HTTP/HTTPS跳转、POST跳转及5个废弃HTTPS入口拒绝通过，主站/sub2api/国内入口正常。国内入口SNI改aiproxycode.com。补齐Passkey主站/us来源，保留旧RP ID及凭据。六个92ai现有入口公共DNS已解析美国；此条覆盖迁移记录中旧DNS未完成状态。只修改服务配置，未删除注册商域名或DNS记录。恢复目录两机/root/upgrade-recovery/newapi-domain-consolidation-20261119。
+
+
+- **香港业务合并迁入美国（2026-11-19）**：按用户确认仅保留New API、sub2api及必要数据库/Redis/作品/域名/支付；Hub、独立监控、Telegram轮询机器人和手机代理不迁，公共图库按用户要求停止传输。美国`aiproxy-us`（189.105.112.94:22）成为唯一生产写入端；香港原应用/PG均停止且禁止写入，Nginx仅向美国HTTPS转发。合并时mustin1642完整关联数据以美国最后状态为准，其他账户、管理员1及配置以香港为准；最终1679用户、2598令牌，mustin5Key/124492日志，最终暂停基线quota348269152、used1574121882、request_count123600。28类mustin关联表与53个香港public表其他行一致性验证通过，冲突ID映射和序列只前进；两套PG通过物理备份校验、最终WAL追平后提升。美国六容器运行，NewAPI/Sub2api healthy，主站/美国/国内入口200；主域/api/sub2api/us/www的aiproxycode.com解析美国。国内search反代已直指美国；WireGuard香港隧道及版本跟随定时器关闭，Nginx启动依赖移除。GitHub Actions SSH_HOST/PORT已改美国，复用部署公钥，run44221602983 attempt2部署job135496942774于北京时间18:28:34成功，revision8443acc516eb75ffe6f69d5b8539412f2a0e4ba6不变；正式部署备份183716698字节全读通过。阿里云每日备份来源改美国，首轮两库374961450字节全读/SHA256通过，路径`/var/backups/aiproxy-databases/2026-11-19-us-migration`。恢复材料两机`/root/upgrade-recovery/newapi-full-us-20261119`及本机同名operations目录。开放后的美国账本唯一权威，禁止恢复旧HK整库或重新启动旧写入端。旧92ai.asia四入口、aicloudroute.com及www仍解析香港；两个eu.cc代理域名源站未核实，保留这些旧入口需用户改DNS/源站后才能退役香港。详情`docs/deployment/hk-to-us-consolidation-20261119.md`。
+
+
 - **双站 GPT 精确定价（2026-11-18）**：香港／美国应用 `8443acc516eb75ffe6f69d5b8539412f2a0e4ba6`，Actions `44221602983` success，两站healthy及正式模型广场数字价格通过。10个基础／映射型号对齐Krill，保留6.1-sol Ultrafast长上下文32／120特例及最新0缓存写入价；Fast与priority合并同一条2.5倍规则，清理无启用用途的Fast／Ultrafast后缀资料／定价，历史日志和原分组／用户倍率保留。香港新增6.2 astra／sol路由。用户撤销统一长上下文乘2提议，该提议只做ROLLBACK演练，未生效。两站恢复目录 `/root/billing-recovery/gpt-align-cleanup-20261118/`，完整备份／限定正逆演练和运行验证通过；详见 `docs/deployment/gpt-pricing-and-display-20261118.md`。
+
+- **mustin 美国独立站（2026-11-13 15:18）**：用户确认两站账户独立；美国new-api/本机PostgreSQL/Redis healthy，mustin1642及管理员1为仅有两账户，原3Key/密码/余额/赠送记录/4169日志等25类数据逐行核对，基线84559361quota=169.118722。15:12暂停、在途结算后切换，香港mustin status2、auth_version3、会话撤销，历史与冻结额度保留；香港3Key403／美国200，其他未迁Key美国401，香港7容器不重启。模型列表本机2–4ms、Redis0.040ms，香港美国DB连接0。网站/管理/虎皮椒回调改美国，注册和未配独立OAuth关闭；原Gemini等香港sub2api上游与只读公共图库仍保留依赖，GPT/Krill直出美国。美国本地每日校验备份及升级前备份已配；恢复目录两机`/root/upgrade-recovery/mustin-us-independent-20261113/`，禁止直接启用香港或恢复旧共享配置，须按美国后续资金回迁。15:20独立管理员修改65上游Key和加款保留；随后自然请求已进入本地处理但有上游failed/取消、0扣费，未声称生成成功。详见`docs/deployment/mustin-us-independent-20261113.md`。
+
+
+- **美国 New API 新增入口（2026-11-13）**：用户授权新增 `ssh aiproxy-us`（root@189.105.112.94:22），已配置免密和 `https://us.aiproxycode.com`。美国同镜像slave节点revision `6a112113d1259de16e4ef6a5a92abd71e7d26ea6` healthy，经独立WireGuard共享香港主库/Redis/会话密钥，原Key、模型、价格、余额和订阅沿用；公网模型API由美国出站，香港sub2api渠道、网站管理与磁盘画图任务仍走原香港依赖。美国HTTPS/SSE配置、原Key模型列表一致、WSS generate:false、Krill只读访问、首页/定价/配置摘要通过；未做付费生成或完整登录/计费回归。香港7容器与Compose未重启/变更，完整156002007字节库备份已全读核验。两端systemd私有版本同步每60秒跟随香港healthy镜像，当前同版本空操作核验通过；未来实际切换尚未演练。恢复材料香港 `/root/upgrade-recovery/newapi-us-node-20261113/`、美国 `/root/upgrade-recovery/newapi-us-20261113/`，撤下仅停美国入口，不整库恢复。详见 `docs/deployment/us-node-20261113.md`。
+
 
 - **本地改动整理与IP9上线（2026-11-13）**：用户授权提交全部本地代码并部署；合并远端19提交，保留现有30分钟支付超时与已批准钱包UI，发布revision `f67b483c6cd3000550d53dd8301bdfc5834b3600`、Actions `43273351848` success。IP9归属地/运营商及30天Redis缓存、历史购买倍率展示上线；正式站真实IP `111.58.230.113`查询及硬刷新缓存显示`广西南宁·移动`通过。3112前端测试、48个Go测试包、三库库存/倍率、相关race/vet与构建通过，首屏641.9KiB。机器人独立更新且44绑定/45领取完整保留；原配置/其余六容器一致，正常新增令牌2546保留。全库154848050字节归档与SHA256/完整读取通过，恢复目录`/root/upgrade-recovery/newapi-auto-deploy/43273351848-1/`及`/root/upgrade-recovery/newapi-all-local-20261112T174236Z/`；仅程序回退、不整库恢复，未实际回退。细节见`docs/deployment/local-changes-20261113.md`。
 
@@ -301,28 +330,31 @@ ssh aiproxy-hk 'runuser -u aiproxy-telegram-bot -- /opt/aiproxy-telegram-bot/tel
 
 ## 3. 已运行的异地备份
 
-备份由 **阿里云主动拉取香港数据库**，不依赖本机开机或 Codex 定时任务。
+调度于 **2026-11-29** 简化。由 **阿里云主动拉取美国生产数据库**到单一加密仓库。每日恢复点从该仓库保留，操作与恢复说明见 `docs/deployment/aliyun-offsite-backup-20261127.md`。
 
 | 项目 | 当前实现 |
 | --- | --- |
 | 调度机 | `aliyun`：`8.141.100.180` |
-| 调度文件 | `/etc/cron.d/aiproxy-database-backup` |
-| 运行时间 | `CRON_TZ=Asia/Shanghai`；每天 `00:30` |
-| 拉取脚本 | 阿里云 `/usr/local/sbin/backup-aiproxy-databases` |
-| 导出脚本 | 香港 `/usr/local/sbin/export-aiproxy-database` |
-| 数据范围 | `new-api`、`sub2api` 两个完整 PostgreSQL 数据库，依次导出 |
-| 格式 | 容器内对应版本 `pg_dump --format=custom --compress=6`，生成 `*.dump` |
-| 保存目录 | 阿里云 `/var/backups/aiproxy-databases/YYYY-MM-DD/` |
-| 每组文件 | `new-api.dump`、`sub2api.dump`、`SHA256SUMS`、`backup.info` |
-| 保留规则 | 最近 **7 个成功日期目录**；新一轮全部成功后才清理更早备份 |
-| 运行日志 | 阿里云 `/var/log/aiproxy-database-backup.log` |
+| 小时调度 | `aiproxy-offsite-backup.timer`，每小时 `05` 分，失败后间隔 10 分钟补跑一次 |
+| 小时拉取脚本 | 阿里云 `/usr/local/sbin/aiproxy-offsite-backup` |
+| 历史独立归档 | 每日 `00:30` 的导出已停用，已生成的归档仍可在 `/var/backups/aiproxy-databases/` 读取 |
+| 导出脚本 | 美国 `/usr/local/sbin/export-aiproxy-database`；恢复配置导出 `/usr/local/sbin/export-aiproxy-recovery-bundle` |
+| 数据范围 | `new-api`、`sub2api` 两个完整 PostgreSQL 数据库；小时快照另含应用配置、加密密钥、角色与恢复材料 |
+| 格式 | 对应生产容器内 `pg_dump --format=custom`；小时暂存不压缩、传输另行压缩，再进入加密去重仓库；每日归档保留原压缩格式 |
+| 加密仓库 | `/var/backups/aiproxy-restic` |
+| 保留规则 | 最近 24 个小时、14 个日、8 个周、6 个月恢复点，按实际生成的快照选取 |
+| 恢复验证 | 每周日北京时间 03:35，全仓读取及两库隔离恢复，锁占用时等待 |
+| 健康告警 | 每 15 分钟检测，完整快照超过 90 分钟、容量不足或恢复验证异常时通知，异常恢复后再通知一次 |
+| 运行日志 | `journalctl -u aiproxy-offsite-backup.service` |
 | SSH 凭据位置 | 阿里云 `/etc/aiproxy-database-backup/id_ed25519` 与 `known_hosts`，不导出私钥 |
 
-阿里云专用备份密钥连接 `root@64.90.21.44:18272`。香港 `authorized_keys` 上有 `restrict`、来源 `8.141.100.180` 和强制导出命令限制；不能用这把密钥获得普通交互终端。不要为了修复备份移除这些限制。
+阿里云专用备份密钥连接 `root@189.105.112.94:22`。美国 `authorized_keys` 上有 `restrict`、来源 `8.141.100.180` 和强制导出命令限制；不能用这把密钥获得普通交互终端。不要为了修复备份移除这些限制，不能重新切回香港旧账本。
 
-脚本有执行锁、超时、临时目录和 2 GiB 剩余空间检查；通过后再发布当天目录。完整性检查包括 `PGDMP` 文件头、SHA-256 校验，以及通过阿里云已缓存的 `postgres:18-alpine` 执行 `pg_restore --file=/dev/null`。这会完整读取归档，但**不等于恢复数据库并通过应用验证**。
+小时导出与隔离恢复共用执行锁，并有超时、暂存清理和容量守卫。完整性检查包括 `PGDMP` 文件头、SHA256、归档完整读取和仓库校验。每周验证另外从仓库流式读回两库，核对归档SHA256，在无网络、无公开端口的临时PostgreSQL中实际恢复全部表及索引，并核对全部业务表行数与关键表非空；结束后删除临时容器及匿名卷。它不启动业务应用或代发上游请求。
 
-2026-10-15 实机核查：
+2026-11-27 核验：14:58:16完整小时快照成功，15:11:17 New API78表/sub2api112表实际恢复通过，全部归档SHA256及仓库51包完整读取通过；仓库约408MiB，清理后余9.5GiB；邮件测试被SMTP接受，三定时器与健康检查通过。
+
+2026-10-15 历史核查（当时来源为香港，现已迁美国）：
 
 - 当天 `00:32:55 +08:00` 备份成功；两个归档合计约 **253 MB**。
 - `SHA256SUMS` 校验通过，两个 `pg_restore --list` 均成功，来源版本分别为 PostgreSQL 15.17、18.3。
@@ -332,12 +364,13 @@ ssh aiproxy-hk 'runuser -u aiproxy-telegram-bot -- /opt/aiproxy-telegram-bot/tel
 ### 手动检查或运行备份
 
 ```bash
-ssh aliyun 'systemctl is-active crond; cat /etc/cron.d/aiproxy-database-backup'
-ssh aliyun 'tail -n 40 /var/log/aiproxy-database-backup.log'
-ssh aliyun 'du -sh /var/backups/aiproxy-databases; df -h /'
+ssh aliyun '/usr/local/sbin/aiproxy-offsite-backup --health'
+ssh aliyun 'systemctl list-timers --all --no-pager | grep aiproxy-offsite'
+ssh aliyun 'journalctl -u aiproxy-offsite-backup.service -n 30 --no-pager'
+ssh aliyun 'du -sh /var/backups/aiproxy-restic; df -h /'
 ```
 
-在阿里云检查最近一份备份：
+在阿里云检查最近一份历史独立归档：
 
 ```bash
 cd /var/backups/aiproxy-databases
@@ -347,29 +380,30 @@ cat backup.info
 sha256sum --check SHA256SUMS
 ```
 
-手动调用现有任务：
+立即生成新的小时恢复点：
 
 ```bash
-ssh aliyun '/usr/local/sbin/backup-aiproxy-databases'
+ssh aliyun 'systemctl start --no-block aiproxy-offsite-backup.service'
 ```
 
-**若当天目录已存在，脚本只校验已有文件并退出，不会生成当下的新快照。** 数据修复前要备份时，应另存带时间戳的专用归档；不要把已有凌晨备份当作操作前备份，也不要为了重跑直接删除当天的有效副本。
+
+旧每日独立导出脚本在当天目录已存在时只校验已有文件；该调度现已停用。数据修复前应生成新的小时恢复点或另存带时间戳的专用归档，不要把旧归档当作操作前备份，也不要删除已有有效副本来强制重跑。
 
 ### 覆盖边界与恢复准备
 
-当前是**每日逻辑备份**，正常情况下的数据丢失窗口可接近 24 小时；失败未补救时可能更久。不是每 30 分钟备份，没有已部署的 WAL 归档或已验证的小时级恢复保证。
+当前为**每小时逻辑备份，日／周／月恢复点由同一仓库保留**。恢复到最近成功的快照；导出期间与快照之后的新变动仍可能丢失。未部署连续WAL归档，不承诺零数据丢失。
 
-当前脚本只备份两个数据库，**没有包含**：Compose、`.env`、应用外部配置与加密密钥、PostgreSQL 全局角色、Redis 快照、Nginx/TLS/代理配置；也没有部署 Restic、OSS 第三副本或专门的备份失败告警。恢复这些内容需要另行保管的配置和密钥。建议改进不能写成已经运行。
+小时快照已包含Compose、`.env`、运行容器环境、镜像元数据、加密配置、PostgreSQL角色、应用数据与配置、Nginx及TLS材料。Redis缓存由恢复后的服务重建；未增加OSS第三副本。仓库密码与邮件配置保存在受限目录，不能写进Git。
 
 恢复时按下面顺序操作：
 
-1. 选定阿里云上的有效日期，校验 `backup.info`、`SHA256SUMS` 和归档目录列表。
+1. 优先选定已完成的小时快照及其匹配恢复配置包，校验仓库与归档；选择原每日副本时另核验 `backup.info`、`SHA256SUMS` 和所需配置。
 2. 准备隔离的 PostgreSQL **15** 与 **18** 环境，分别恢复两个库；重建需要的角色和扩展。不能用 PostgreSQL 15 的工具直接处理 PostgreSQL 18 归档。
 3. 使用 `pg_restore` 恢复到新建空库，核对用户、渠道/账号、订阅、余额和关键记录；不把运行中的数据目录复制当作一致性备份。
 4. 恢复对应应用配置和加密密钥，选定已验证的应用镜像；不要因使用 `latest` 在恢复时顺带升级。
 5. 隔离真实上游调用及有副作用的后台任务，完成数据库和应用验证后，再安排正式切换。
 
-本次未执行隔离库或完整应用恢复演练，不能承诺恢复耗时。不要把 `pg_restore --file=/dev/null` 的成功记录描述为完整恢复演练通过。
+2026-11-27已完成两库实际隔离恢复；未演练完整业务应用启动、域名切换或正式故障迁移，不承诺完整恢复耗时。不能把数据库恢复验证写成已验证全套应用故障切换。
 
 ## 4. new-api 发布与版本核查
 
