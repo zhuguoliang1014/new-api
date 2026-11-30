@@ -48,6 +48,10 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 }
 
 func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
+	if relayInfo != nil && other != nil && relayInfo.EndpointBilling.Host != "" {
+		other.SetPublic("endpoint", relayInfo.EndpointBilling.Host)
+		other.SetPublic("endpoint_ratio", relayInfo.EndpointBilling.Multiplier())
+	}
 	if other == nil {
 		return
 	}
@@ -213,6 +217,10 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
 	if relayInfo == nil || other == nil {
 		return
+	}
+	if relayInfo.EndpointBilling.Host != "" {
+		other.SetPublic("endpoint", relayInfo.EndpointBilling.Host)
+		other.SetPublic("endpoint_ratio", relayInfo.EndpointBilling.Multiplier())
 	}
 	// billing_source: "wallet" or "subscription"
 	if relayInfo.BillingSource != "" {

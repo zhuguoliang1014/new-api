@@ -29,6 +29,7 @@ type TokenDetails struct {
 }
 
 type QuotaInfo struct {
+	EndpointRatio float64
 	InputDetails  TokenDetails
 	OutputDetails TokenDetails
 	ModelName     string
@@ -47,13 +48,14 @@ func hasCustomModelRatio(modelName string, currentRatio float64) bool {
 }
 
 func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
+	endpointRatio := decimal.NewFromFloat((types.EndpointBilling{Ratio: info.EndpointRatio}).Multiplier())
 	if info.UsePrice {
 		modelPrice := decimal.NewFromFloat(info.ModelPrice)
 		quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
 		groupRatio := decimal.NewFromFloat(info.GroupRatio)
 
 		quota := modelPrice.Mul(quotaPerUnit).Mul(groupRatio)
-		return common.QuotaFromDecimalChecked(quota)
+		return common.QuotaFromDecimalChecked(quota.Mul(endpointRatio))
 	}
 
 	completionRatio := decimal.NewFromFloat(ratio_setting.GetCompletionRatio(info.ModelName))
@@ -82,7 +84,7 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 		quota = decimal.NewFromInt(1)
 	}
 
-	return common.QuotaFromDecimalChecked(quota)
+	return common.QuotaFromDecimalChecked(quota.Mul(endpointRatio))
 }
 
 // PreWssConsumeQuota reserves cumulative usage for billing sessions, or charges
@@ -92,6 +94,7 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 		// With a billing session, usage is cumulative. Reserve through that
 		// session so subscription funding and its frozen group rate are retained.
 		quota, clamp := calculateAudioQuota(QuotaInfo{
+			EndpointRatio: relayInfo.EndpointBilling.Multiplier(),
 			InputDetails:  TokenDetails{TextTokens: usage.InputTokenDetails.TextTokens, AudioTokens: usage.InputTokenDetails.AudioTokens},
 			OutputDetails: TokenDetails{TextTokens: usage.OutputTokenDetails.TextTokens, AudioTokens: usage.OutputTokenDetails.AudioTokens},
 			ModelName:     relayInfo.OriginModelName, UsePrice: relayInfo.PriceData.UsePrice,
@@ -147,6 +150,7 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	}
 
 	quotaInfo := QuotaInfo{
+		EndpointRatio: relayInfo.EndpointBilling.Multiplier(),
 		InputDetails: TokenDetails{
 			TextTokens:  textInputTokens,
 			AudioTokens: audioInputTokens,
@@ -211,6 +215,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	usePrice := relayInfo.PriceData.UsePrice
 
 	quotaInfo := QuotaInfo{
+		EndpointRatio: relayInfo.EndpointBilling.Multiplier(),
 		InputDetails: TokenDetails{
 			TextTokens:  textInputTokens,
 			AudioTokens: audioInputTokens,
@@ -351,6 +356,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	usePrice := relayInfo.PriceData.UsePrice
 
 	quotaInfo := QuotaInfo{
+		EndpointRatio: relayInfo.EndpointBilling.Multiplier(),
 		InputDetails: TokenDetails{
 			TextTokens:  textInputTokens,
 			AudioTokens: audioInputTokens,

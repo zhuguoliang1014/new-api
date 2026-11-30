@@ -101,6 +101,8 @@ describe('usage log CSV export', () => {
       '消费',
       'prod',
       'default',
+      '',
+      '',
       'gpt-4o-mini',
       '是',
       '2008',
@@ -153,7 +155,18 @@ describe('usage log CSV export', () => {
     const row = getLogCsvRow(topup, false, t)
 
     expect(row.slice(1, 2)).toEqual(['充值'])
-    expect(row.slice(5, 12)).toEqual(['', '', '', '', '', '', ''])
+    const header = getLogCsvHeader(false, t)
+    for (const field of [
+      'Stream',
+      'Input Tokens',
+      'Output Tokens',
+      'Cache Read',
+      'Cache Write',
+      'Cost',
+      'Duration',
+    ]) {
+      expect(row[header.indexOf(field)]).toBe('')
+    }
     expect(row.at(-1)).toBe('充值 $5')
   })
 
@@ -162,4 +175,19 @@ describe('usage log CSV export', () => {
       toCsvLine(['=HYPERLINK("x")', '-12.5', '+cmd', 'a"b', 'two\nlines'])
     ).toBe(`"'=HYPERLINK(""x"")","-12.5","'+cmd","a""b","two\nlines"\r\n`)
   })
+})
+
+test('exports the frozen endpoint and multiplier without guessing historical values', async () => {
+  const t = await chineseTranslator()
+  const header = getLogCsvHeader(false, t)
+  const log = {
+    ...consumeLog,
+    other: JSON.stringify({ endpoint: 'us.example', endpoint_ratio: 0.95 }),
+  }
+  const row = getLogCsvRow(log, false, t)
+  expect(row[header.indexOf('Endpoint')]).toBe('us.example')
+  expect(row[header.indexOf('Endpoint multiplier')]).toBe('0.95')
+  const historical = getLogCsvRow(consumeLog, false, t)
+  expect(historical[header.indexOf('Endpoint')]).toBe('')
+  expect(historical[header.indexOf('Endpoint multiplier')]).toBe('')
 })

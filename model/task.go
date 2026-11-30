@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/types"
 )
 
 type TaskStatus string
@@ -191,6 +192,7 @@ type TaskPluginAuthorSnapshot struct {
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
 type TaskBillingContext struct {
+	Endpoint types.EndpointBilling `json:"endpoint,omitempty"`
 	// Keep the legacy JSON key so persisted tasks retain their rate-source metadata.
 	SubscriptionUsesPlanRatio *bool                        `json:"subscription_uses_unit_ratio,omitempty"`
 	ModelPrice                float64                      `json:"model_price,omitempty"`       // 模型单价

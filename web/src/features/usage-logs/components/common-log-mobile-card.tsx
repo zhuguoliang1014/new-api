@@ -223,7 +223,8 @@ export function CommonLogMobileCard<TData>(props: {
             </div>
           )}
       </div>
-      {visibleMetadata.length > 0 && (
+      {(visibleMetadata.length > 0 ||
+        (props.cells.has('endpoint') && !!other?.endpoint)) && (
         <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
           {visibleMetadata.map((id) => {
             const field = fields[id]
@@ -284,6 +285,11 @@ export function CommonLogMobileCard<TData>(props: {
               </div>
             )
           })}
+          {props.cells.has('endpoint') && other?.endpoint && (
+            <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
+              {t('Endpoint')}: {other.endpoint} · ×{other.endpoint_ratio ?? 1}
+            </div>
+          )}
           {props.cells.has('token_name') &&
             (billingRatio.restricted ||
               (groupRatio != null && groupRatio !== 1)) && (

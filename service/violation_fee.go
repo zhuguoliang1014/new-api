@@ -117,7 +117,7 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
-	feeQuota := calcViolationFeeQuota(settings.ViolationDeductionAmount, groupRatio)
+	feeQuota := calcViolationFeeQuota(settings.ViolationDeductionAmount, groupRatio*relayInfo.EndpointBilling.Multiplier())
 	if feeQuota <= 0 {
 		return false
 	}

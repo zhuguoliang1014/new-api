@@ -44,10 +44,14 @@ const websocketLog = usageLogSchema.parse({
   is_stream: true,
   use_time: 2,
   completion_tokens: 20,
-  other: JSON.stringify({ downstream_transport: 'websocket' }),
+  other: JSON.stringify({
+    downstream_transport: 'websocket',
+    endpoint: 'us.example',
+    endpoint_ratio: 0.95,
+  }),
 })
 
-function LogTransportFixture(props: { mobile?: boolean }) {
+function LogTransportFixture(props: { mobile?: boolean; column?: string }) {
   const columns = useCommonLogsColumns(false, false)
   const table = useReactTable({
     data: [websocketLog],
@@ -60,7 +64,7 @@ function LogTransportFixture(props: { mobile?: boolean }) {
   const cell = table
     .getRowModel()
     .rows[0].getAllCells()
-    .find((cell) => cell.column.id === 'is_stream')
+    .find((cell) => cell.column.id === (props.column ?? 'is_stream'))
   if (!cell) {
     throw new Error('Missing stream column in fixture')
   }
@@ -86,6 +90,21 @@ function renderLogDetails(other: LogOtherData, admin: boolean) {
 }
 
 describe('usage log transport evidence', () => {
+  test.each([false, true])(
+    'shows the saved endpoint multiplier on desktop and mobile: %s',
+    (mobile) => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <UsageLogsProvider>
+            <LogTransportFixture mobile={mobile} column='endpoint' />
+          </UsageLogsProvider>
+        </QueryClientProvider>
+      )
+      expect(screen.getByText('us.example', { exact: !mobile })).toBeVisible()
+      expect(screen.getByText(/×0\.95/)).toBeVisible()
+    }
+  )
+
   test.each([null, {}, { downstream_transport: 'http' }] as const)(
     'does not identify an unmarked or HTTP stream as WS: %j',
     (other) => {

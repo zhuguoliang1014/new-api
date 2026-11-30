@@ -211,6 +211,12 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		priceData.QuotaToPreConsume = quota
 	}
 
+	quotaBeforeGroup *= info.EndpointBilling.Multiplier()
+	endpointQuota, err := common.QuotaFromFloatStrict(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+	if err != nil {
+		return hosttypes.PriceData{}, err
+	}
+	priceData.QuotaToPreConsume = endpointQuota
 	priceData.PreConsumeQuotaBeforeGroup = &quotaBeforeGroup
 
 	if common.DebugEnabled {
@@ -279,6 +285,13 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 				freeModel = true
 			}
 		}
+	}
+
+	quotaBeforeGroup *= info.EndpointBilling.Multiplier()
+	var endpointErr error
+	quota, endpointErr = common.QuotaFromFloatStrict(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+	if endpointErr != nil {
+		return hosttypes.PriceData{}, endpointErr
 	}
 
 	priceData := hosttypes.PriceData{
@@ -424,6 +437,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	if trace.BillingUnit != billingexpr.BillingUnitRequest {
 		quotaBeforeGroup *= preConsumeMultiplier
 	}
+	quotaBeforeGroup *= info.EndpointBilling.Multiplier()
 	preConsumedQuota, err := billingexpr.QuotaRoundStrict(quotaBeforeGroup * groupRatioInfo.GroupRatio)
 	if err != nil {
 		return hosttypes.PriceData{}, err
@@ -438,6 +452,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	}
 
 	snapshot := &billingexpr.BillingSnapshot{
+		EndpointRatio:             info.EndpointBilling.Multiplier(),
 		EstimatedImageCount:       trace.ImageCount,
 		BillingMode:               billing_setting.BillingModeTieredExpr,
 		ModelName:                 billingModelName,

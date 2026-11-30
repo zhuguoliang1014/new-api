@@ -2734,6 +2734,7 @@
     "Endpoint": "Endpoint",
     "Endpoint config": "Cấu hình điểm cuối",
     "Endpoint Configuration": "Cấu hình điểm cuối",
+    "Endpoint multiplier": "Hệ số điểm cuối",
     "Endpoint Type": "Loại điểm cuối",
     "Endpoint, provider-specific settings, and credentials.": "Endpoint, cài đặt riêng của nhà cung cấp và thông tin xác thực.",
     "Endpoint:": "Điểm cuối:",

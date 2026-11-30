@@ -200,6 +200,8 @@ export type RequestPluginAdminStep = {
 }
 
 export interface LogOtherData {
+  endpoint?: string
+  endpoint_ratio?: number
   downstream_transport?: 'websocket' | 'http'
   admin_info?: {
     downstream_transport?: 'websocket' | 'http'

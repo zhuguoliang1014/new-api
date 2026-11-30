@@ -798,6 +798,7 @@ func executeTaskSubmissionWith(
 	task.PrivateData.TokenId = relayInfo.TokenId
 	task.PrivateData.NodeName = common.NodeName
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
+		Endpoint:                  relayInfo.EndpointBilling,
 		SubscriptionUsesPlanRatio: common.GetPointer(relayInfo.SubscriptionUsesPlanRatio),
 		ModelPrice:                relayInfo.PriceData.ModelPrice,
 		GroupRatio:                relayInfo.PriceData.GroupRatioInfo.GroupRatio,

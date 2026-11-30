@@ -542,8 +542,15 @@ This ensures that heavy cache usage doesn't cause the tier condition to incorrec
 Expression coefficients are $/1M tokens. Conversion to internal quota:
 
 ```
-quota = exprOutput / 1,000,000 * QuotaPerUnit * groupRatio
+quota = exprOutput / 1,000,000 * QuotaPerUnit * groupRatio * endpointRatio
 ```
+
+The endpoint ratio is an independent access-route multiplier. It is captured from
+the validated HTTP authority when a request starts, stored in the billing and
+asynchronous-task snapshots, and applied once to both reservation and settlement.
+Historical snapshots without it use 1. Model expressions and subscription/group
+ratios retain their own meaning; changing the access schedule never reprices an
+in-flight request or completed log.
 
 This matches the per-call billing pattern: `quota = modelPrice * QuotaPerUnit * groupRatio`.
 

@@ -160,6 +160,8 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 		if bc.ModelRatio > 0 {
 			other.SetPublic("model_ratio", bc.ModelRatio)
 		}
+		other.SetPublic("endpoint", bc.Endpoint.Host)
+		other.SetPublic("endpoint_ratio", bc.Endpoint.Multiplier())
 		other.SetPublic("group_ratio", bc.GroupRatio)
 		other.SetPublic("billing_group_ratio", bc.GroupRatio)
 		other.SetPublic("billing_source", task.PrivateData.BillingSource)
@@ -440,6 +442,10 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	otherMultiplier := 1.0
 	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
 		otherMultiplier = priceData.OtherRatioMultiplier()
+	}
+
+	if bc := task.PrivateData.BillingContext; bc != nil {
+		otherMultiplier *= bc.Endpoint.Multiplier()
 	}
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）

@@ -2734,6 +2734,7 @@
     "Endpoint": "Точка доступа",
     "Endpoint config": "Конфигурация конечной точки",
     "Endpoint Configuration": "Конфигурация конечной точки",
+    "Endpoint multiplier": "Множитель конечной точки",
     "Endpoint Type": "Тип конечной точки",
     "Endpoint, provider-specific settings, and credentials.": "Эндпоинт, настройки провайдера и учетные данные.",
     "Endpoint:": "Конечная точка:",

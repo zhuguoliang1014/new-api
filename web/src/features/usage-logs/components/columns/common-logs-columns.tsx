@@ -726,6 +726,33 @@ export function useCommonLogsColumns(
       },
       size: 160,
     })
+    columns.push({
+      id: 'endpoint',
+      header: t('Endpoint'),
+      cell: ({ row }) => {
+        const other = parseLogOther(row.original.other)
+        if (!other?.endpoint) {
+          return <span className='text-muted-foreground'>—</span>
+        }
+        return (
+          <div className='flex flex-col gap-0.5'>
+            <span
+              className='max-w-[190px] truncate text-xs'
+              title={other.endpoint}
+            >
+              {other.endpoint}
+            </span>
+            <span
+              className='text-muted-foreground text-xs tabular-nums'
+              title={t('Endpoint multiplier')}
+            >
+              ×{formatRatioCompact(other.endpoint_ratio ?? 1)}
+            </span>
+          </div>
+        )
+      },
+      size: 190,
+    })
     columns.push(
       {
         accessorKey: 'model_name',
