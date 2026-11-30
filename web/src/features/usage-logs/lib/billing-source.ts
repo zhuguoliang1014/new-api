@@ -23,6 +23,15 @@ import type {
 
 import type { LogOtherData } from '../types'
 
+/** Keep historical records without funding evidence unclassified. */
+export function getBillingSourceLabelKey(
+  other: LogOtherData | null
+): 'Wallet' | 'Subscription' | undefined {
+  if (other?.billing_source === 'wallet') return 'Wallet'
+  if (other?.billing_source === 'subscription') return 'Subscription'
+  return undefined
+}
+
 interface BillingSourceVisibilityInput {
   isAdmin: boolean
   /** Admin view only: every system plan. */

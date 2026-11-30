@@ -55,7 +55,11 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
-import { getBillingRatio, getPlanDisplayRatio } from '../../lib/billing-source'
+import {
+  getBillingRatio,
+  getBillingSourceLabelKey,
+} from '../../lib/billing-source'
+import { getEndpointLabelKey } from '../../lib/endpoint'
 import {
   formatModelName,
   decodeBillingExprB64,
@@ -93,18 +97,6 @@ function formatRatioCompact(ratio: number | undefined): string {
   return ratio % 1 === 0
     ? String(ratio)
     : ratio.toFixed(4).replace(/\.?0+$/, '')
-}
-
-function formatTokenRatio(ratio: number | undefined): string {
-  if (ratio == null || !Number.isFinite(ratio)) return '-'
-  // Slice decimal text to avoid rounding or binary multiplication errors.
-  const [integer, fraction = ''] = ratio
-    .toLocaleString('en-US', {
-      useGrouping: false,
-      maximumSignificantDigits: 21,
-    })
-    .split('.')
-  return `${integer}.${fraction.slice(0, 3).padEnd(3, '0')}`
 }
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
@@ -376,8 +368,7 @@ function buildTypeDetailSegments(
 
 export function useCommonLogsColumns(
   isAdmin: boolean,
-  isRoot: boolean,
-  showBillingSource = false
+  isRoot: boolean
 ): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -655,12 +646,6 @@ export function useCommonLogsColumns(
         const displayName = sensitiveVisible ? tokenName : '••••'
         let group = log.group
         if (!group) group = other?.group || ''
-        const billingRatio = getBillingRatio(other)
-        const planRatio = getPlanDisplayRatio(other)
-        const groupRatio =
-          billingRatio.restricted || billingRatio.value !== 1
-            ? billingRatio.value
-            : undefined
 
         return (
           <div className='flex max-w-[200px] flex-col gap-0.5'>
@@ -683,42 +668,15 @@ export function useCommonLogsColumns(
                 )}
               </Tooltip>
             </TooltipProvider>
-            {(group || groupRatio != null) && (
+            {group && (
               <span className='block max-w-full truncate text-xs leading-none'>
-                {group ? (
-                  <GroupBadge
-                    group={group}
-                    label={sensitiveVisible ? undefined : '••••'}
-                    type='text'
-                    size='sm'
-                    className='inline align-baseline text-xs leading-none [&>span]:leading-none'
-                  />
-                ) : null}
-                {group && groupRatio != null && !billingRatio.restricted
-                  ? ' '
-                  : null}
-                {groupRatio != null && !billingRatio.restricted ? (
-                  <span className='text-muted-foreground/60 relative top-px align-baseline tabular-nums'>
-                    {formatTokenRatio(groupRatio)}x
-                  </span>
-                ) : null}
-              </span>
-            )}
-            {billingRatio.restricted && (
-              <span
-                className='text-muted-foreground text-xs [overflow-wrap:anywhere] tabular-nums'
-                title={t(
-                  'The plan discount is already included in the credited quota. Usage is deducted at {{ratio}}x without applying the purchase multiplier again.',
-                  { ratio: billingRatio.value }
-                )}
-              >
-                {planRatio != null ? (
-                  <>
-                    {t('Plan multiplier')} · {formatTokenRatio(planRatio)}x
-                  </>
-                ) : (
-                  t('Restricted subscription')
-                )}
+                <GroupBadge
+                  group={group}
+                  label={sensitiveVisible ? undefined : '••••'}
+                  type='text'
+                  size='sm'
+                  className='inline align-baseline text-xs leading-none [&>span]:leading-none'
+                />
               </span>
             )}
           </div>
@@ -735,23 +693,12 @@ export function useCommonLogsColumns(
           return <span className='text-muted-foreground'>—</span>
         }
         return (
-          <div className='flex flex-col gap-0.5'>
-            <span
-              className='max-w-[190px] truncate text-xs'
-              title={other.endpoint}
-            >
-              {other.endpoint}
-            </span>
-            <span
-              className='text-muted-foreground text-xs tabular-nums'
-              title={t('Endpoint multiplier')}
-            >
-              ×{formatRatioCompact(other.endpoint_ratio ?? 1)}
-            </span>
-          </div>
+          <span className='text-xs whitespace-nowrap' title={other.endpoint}>
+            {t(getEndpointLabelKey(other.endpoint))}
+          </span>
         )
       },
-      size: 190,
+      size: 85,
     })
     columns.push(
       {
@@ -866,11 +813,34 @@ export function useCommonLogsColumns(
             <LogCostDisplay
               quota={quota}
               other={other}
-              showBillingSource={showBillingSource}
+              showSourceIcon={false}
               showSubscriptionEquivalent={isAdmin && log.type === 2}
             />
           )
         },
+      },
+
+      {
+        id: 'billing_source',
+        header: t('Billing method'),
+        cell: ({ row }) => {
+          if (!isDisplayableLogType(row.original.type)) return null
+          const label = getBillingSourceLabelKey(
+            parseLogOther(row.original.other)
+          )
+          if (!label) return <span className='text-muted-foreground'>—</span>
+          return (
+            <StatusBadge
+              type='badge'
+              variant={label === 'Wallet' ? 'green' : 'purple'}
+              label={t(label)}
+              copyable={false}
+              size='sm'
+              className='rounded-full'
+            />
+          )
+        },
+        size: 100,
       },
 
       {
@@ -985,5 +955,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, isAdmin, isRoot, currency])
 }

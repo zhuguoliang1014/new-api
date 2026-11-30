@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
+import { getBillingSourceLabelKey } from './billing-source'
 import { logTokenName, parseLogOther, renderLogContent } from './format'
 import {
   getLogTypeConfig,
@@ -49,6 +50,7 @@ export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
     t('Cache Read'),
     t('Cache Write'),
     t('Cost'),
+    t('Billing method'),
     t('Duration'),
     t('IP'),
     t('Request ID'),
@@ -69,6 +71,7 @@ export function getLogCsvRow(
       (other?.cache_creation_tokens_1h ?? 0) ||
     other?.cache_creation_tokens ||
     0
+  const billingSource = getBillingSourceLabelKey(other)
   let channel = ''
   if (log.channel) {
     channel = log.channel_name
@@ -91,6 +94,7 @@ export function getLogCsvRow(
     usage ? String(other?.cache_tokens ?? 0) : '',
     usage ? String(cacheWrite) : '',
     usage ? formatLogQuota(log.quota ?? 0) : '',
+    usage && billingSource ? t(billingSource) : '',
     isTimingLogType(log.type) ? `${log.use_time ?? 0}s` : '',
     log.ip ?? '',
     log.request_id ?? '',

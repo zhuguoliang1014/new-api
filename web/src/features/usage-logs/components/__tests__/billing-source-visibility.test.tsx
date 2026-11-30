@@ -128,69 +128,41 @@ afterEach(() => {
   localStorage.clear()
 })
 
-test.each([{ enabledPlans: [] }, { enabledPlans: [false] }])(
-  'hides the wallet icon in admin view when no plan is enabled but keeps the subscription marker ($enabledPlans)',
-  async ({ enabledPlans }) => {
-    await renderLogs({
-      role: ROLE.ADMIN,
-      enabledPlans,
-      activeSubscription: true,
-    })
-
+test.each([
+  { role: ROLE.ADMIN, enabledPlans: [], activeSubscription: false },
+  { role: ROLE.ADMIN, enabledPlans: [true], activeSubscription: true },
+  { role: ROLE.USER, enabledPlans: [], activeSubscription: false },
+  { role: ROLE.USER, enabledPlans: [true], activeSubscription: true },
+])(
+  'shows recorded billing methods regardless of current plans: %j',
+  async (scenario) => {
+    await renderLogs(scenario)
+    expect(
+      screen.getByRole('columnheader', { name: 'Billing method' })
+    ).toBeVisible()
+    expect(screen.getByText('Wallet')).toBeVisible()
+    expect(screen.getByText('Subscription')).toBeVisible()
     expect(
       screen.queryByRole('img', { name: 'Wallet' })
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
+    expect(
+      screen.queryByRole('img', { name: 'Subscription' })
+    ).not.toBeInTheDocument()
   }
 )
 
-test('shows both source icons in admin view when any system plan is enabled', async () => {
-  await renderLogs({
-    role: ROLE.ADMIN,
-    enabledPlans: [false, true],
-    activeSubscription: false,
-  })
-
-  expect(screen.getByRole('img', { name: 'Wallet' })).toBeVisible()
-  expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-})
-
-test('keeps the subscription marker on a subscription-billed log for a user with only expired subscriptions', async () => {
-  await renderLogs({
-    role: ROLE.USER,
-    enabledPlans: [true],
-    activeSubscription: false,
-  })
-
-  expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-})
-
-test('shows both source icons for a user with an active subscription', async () => {
-  await renderLogs({
-    role: ROLE.USER,
-    enabledPlans: [],
-    activeSubscription: true,
-  })
-
-  expect(screen.getByRole('img', { name: 'Wallet' })).toBeVisible()
-  expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-})
-
-test('uses personal subscriptions when an admin switches to only-self view', async () => {
+test('keeps recorded billing methods when an admin switches between all and self views', async () => {
   const user = userEvent.setup()
   const client = await renderLogs({
     role: ROLE.ADMIN,
     enabledPlans: [true],
     activeSubscription: false,
   })
-  expect(screen.getByRole('img', { name: 'Wallet' })).toBeVisible()
-
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
   await waitFor(() => expect(client.isFetching()).toBe(0))
-  expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-
+  expect(screen.getByText('Wallet')).toBeVisible()
+  expect(screen.getByText('Subscription')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
-  expect(await screen.findByRole('img', { name: 'Wallet' })).toBeVisible()
+  expect(await screen.findByText('Wallet')).toBeVisible()
+  expect(screen.getByText('Subscription')).toBeVisible()
 })

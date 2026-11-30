@@ -110,6 +110,7 @@ describe('usage log CSV export', () => {
       '1906',
       '15',
       '$0.5',
+      '',
       '3s',
       '203.0.113.9',
       'req-1',
@@ -191,3 +192,23 @@ test('exports the frozen endpoint and multiplier without guessing historical val
   expect(historical[header.indexOf('Endpoint')]).toBe('')
   expect(historical[header.indexOf('Endpoint multiplier')]).toBe('')
 })
+
+test.each(['wallet', 'subscription'])(
+  'exports the recorded %s billing method next to cost',
+  async (source) => {
+    const t = await chineseTranslator()
+    const header = getLogCsvHeader(false, t)
+    const row = getLogCsvRow(
+      { ...consumeLog, other: JSON.stringify({ billing_source: source }) },
+      false,
+      t
+    )
+    expect(header.indexOf('Billing method')).toBe(header.indexOf('Cost') + 1)
+    expect(row[header.indexOf('Billing method')]).toBe(
+      source === 'wallet' ? 'Wallet' : 'Subscription'
+    )
+    expect(
+      getLogCsvRow(consumeLog, false, t)[header.indexOf('Billing method')]
+    ).toBe('')
+  }
+)

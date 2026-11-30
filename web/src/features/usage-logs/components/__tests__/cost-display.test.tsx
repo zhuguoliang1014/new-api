@@ -57,6 +57,23 @@ describe('log cost display', () => {
     localStorage.clear()
   })
 
+  test('shows purchase and endpoint multipliers below the cost without multiplying the quota again', () => {
+    renderCost({
+      quota: 5000,
+      other: {
+        billing_source: 'subscription',
+        billing_group_ratio: 1,
+        billing_ratio_source: 'subscription_unit',
+        subscription_purchase_ratio: 0.225,
+        endpoint: 'us.aiproxycode.com',
+        endpoint_ratio: 0.95,
+      },
+    })
+    expect(screen.getByText('$0.01')).toBeVisible()
+    expect(screen.getByLabelText('Plan multiplier: ×0.225')).toBeVisible()
+    expect(screen.getByLabelText('Endpoint multiplier: ×0.95')).toBeVisible()
+  })
+
   test.each([
     { consumed: 12500, expected: '$0.025' },
     { consumed: 0, expected: '$0' },
@@ -145,7 +162,7 @@ describe('log cost display', () => {
       'tabular-nums'
     )
     expect(rendered.container.firstElementChild).toHaveClass('inline-flex')
-    expect(rendered.container.firstElementChild).not.toHaveClass('flex-col')
+    expect(amount.parentElement).not.toHaveClass('flex-col')
     expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
   })
 

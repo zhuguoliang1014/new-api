@@ -32,7 +32,7 @@ import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { getBillingRatio, getPlanDisplayRatio } from '../lib/billing-source'
+import { getEndpointLabelKey } from '../lib/endpoint'
 import {
   formatModelName,
   getLogClientTransport,
@@ -78,9 +78,6 @@ export function CommonLogMobileCard<TData>(props: {
   const model = formatModelName(log)
   const config = getLogTypeConfig(log.type)
   const group = log.group || other?.group || ''
-  const billingRatio = getBillingRatio(other)
-  const planRatio = getPlanDisplayRatio(other)
-  const groupRatio = billingRatio.restricted ? planRatio : billingRatio.value
   const fields: Record<FieldName, LogField> = {
     model: {
       label: t('Model'),
@@ -130,6 +127,7 @@ export function CommonLogMobileCard<TData>(props: {
   const metadata: FieldName[] = ['user', 'channel', 'token', 'group']
   const visibleMetadata = metadata.filter((id) => fields[id].visible)
   const costCell = props.cells.get('quota')
+  const billingSourceCell = props.cells.get('billing_source')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
   const cacheRead = other?.cache_tokens || 0
@@ -224,6 +222,7 @@ export function CommonLogMobileCard<TData>(props: {
           )}
       </div>
       {(visibleMetadata.length > 0 ||
+        !!billingSourceCell ||
         (props.cells.has('endpoint') && !!other?.endpoint)) && (
         <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
           {visibleMetadata.map((id) => {
@@ -285,27 +284,22 @@ export function CommonLogMobileCard<TData>(props: {
               </div>
             )
           })}
-          {props.cells.has('endpoint') && other?.endpoint && (
-            <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
-              {t('Endpoint')}: {other.endpoint} · ×{other.endpoint_ratio ?? 1}
+          {billingSourceCell && displayable && (
+            <div className='flex min-w-0 items-center gap-2'>
+              <span className='text-muted-foreground text-xs'>
+                {t('Billing method')}
+              </span>
+              {flexRender(
+                billingSourceCell.column.columnDef.cell,
+                billingSourceCell.getContext()
+              )}
             </div>
           )}
-          {props.cells.has('token_name') &&
-            (billingRatio.restricted ||
-              (groupRatio != null && groupRatio !== 1)) && (
-              <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
-                {billingRatio.restricted && planRatio == null ? (
-                  t('Restricted subscription')
-                ) : (
-                  <>
-                    {billingRatio.restricted
-                      ? t('Plan multiplier')
-                      : t(billingRatio.labelKey)}
-                    : {groupRatio}×
-                  </>
-                )}
-              </div>
-            )}
+          {props.cells.has('endpoint') && other?.endpoint && (
+            <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
+              {t('Endpoint')}: {t(getEndpointLabelKey(other.endpoint))}
+            </div>
+          )}
         </div>
       )}
       {showTokens && (

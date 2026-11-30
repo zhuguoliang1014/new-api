@@ -505,15 +505,76 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
 )
 
 test.each([
+  { source: 'wallet', label: 'Wallet' },
+  { source: 'subscription', label: 'Subscription' },
+])(
+  'billing method column shows $label separately from the cost',
+  ({ source, label }) => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <UsageLogsProvider>
+            <DetailPreview
+              isAdmin={false}
+              columnId='billing_source'
+              other={{ billing_source: source as 'wallet' | 'subscription' }}
+            />
+          </UsageLogsProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+    expect(screen.getByText(label)).toBeVisible()
+  }
+)
+
+test('historical rows without a billing source show a dash', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <UsageLogsProvider>
+          <DetailPreview isAdmin={false} columnId='billing_source' other={{}} />
+        </UsageLogsProvider>
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(screen.getByText('—')).toBeVisible()
+})
+
+test('token column keeps only the key and group while cost owns multipliers', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <UsageLogsProvider>
+          <DetailPreview
+            isAdmin={false}
+            columnId='token_name'
+            other={{
+              billing_source: 'subscription',
+              billing_group_ratio: 1,
+              billing_ratio_source: 'subscription_unit',
+              subscription_purchase_ratio: 0.225,
+              endpoint: 'us.aiproxycode.com',
+              endpoint_ratio: 0.95,
+            }}
+          />
+        </UsageLogsProvider>
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(screen.getByText('token')).toBeVisible()
+  expect(screen.queryByText(/0\.225|0\.95/)).not.toBeInTheDocument()
+})
+
+test.each([
   { ratio: 0.2353, expected: '0.235' },
-  { ratio: 0.2308, expected: '0.230' },
+  { ratio: 0.2308, expected: '0.23' },
   { ratio: 0.99999, expected: '0.999' },
   { ratio: 1.001, expected: '1.001' },
-  { ratio: 0.45, expected: '0.450' },
-  { ratio: 0, expected: '0.000' },
-  { ratio: 1e-7, expected: '0.000' },
+  { ratio: 0.45, expected: '0.45' },
+  { ratio: 0, expected: '0' },
+  { ratio: 1e-7, expected: '0' },
 ])(
-  'token column truncates $ratio to $expected with three decimal places',
+  'cost column truncates $ratio to $expected with at most three decimal places',
   ({ ratio, expected }) => {
     render(
       <I18nextProvider i18n={i18n}>
@@ -521,23 +582,25 @@ test.each([
           <UsageLogsProvider>
             <DetailPreview
               isAdmin={false}
-              columnId='token_name'
+              columnId='quota'
               other={{ billing_group_ratio: ratio }}
             />
           </UsageLogsProvider>
         </QueryClientProvider>
       </I18nextProvider>
     )
-    expect(screen.getByText(`${expected}x`)).toBeVisible()
+    expect(
+      screen.getByLabelText(`Billing multiplier: ×${expected}`)
+    ).toBeVisible()
   }
 )
 
 test.each([
   { ratio: 0.2353, expected: '0.235' },
-  { ratio: 0.2308, expected: '0.230' },
+  { ratio: 0.2308, expected: '0.23' },
   { ratio: 0.99999, expected: '0.999' },
 ])(
-  'token column truncates purchased plan ratio $ratio to $expected',
+  'cost column truncates purchased plan ratio $ratio to $expected',
   ({ ratio, expected }) => {
     render(
       <I18nextProvider i18n={i18n}>
@@ -545,7 +608,7 @@ test.each([
           <UsageLogsProvider>
             <DetailPreview
               isAdmin={false}
-              columnId='token_name'
+              columnId='quota'
               other={{
                 billing_source: 'subscription',
                 billing_group_ratio: 1,
@@ -557,18 +620,18 @@ test.each([
         </QueryClientProvider>
       </I18nextProvider>
     )
-    expect(screen.getByText(`Plan multiplier · ${expected}x`)).toBeVisible()
+    expect(screen.getByLabelText(`Plan multiplier: ×${expected}`)).toBeVisible()
   }
 )
 
-test('token column identifies restricted subscription rate even when legacy group fields contain 0.36', () => {
+test('cost column identifies restricted subscription rate even when legacy group fields contain 0.36', () => {
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <UsageLogsProvider>
           <DetailPreview
             isAdmin={false}
-            columnId='token_name'
+            columnId='quota'
             other={{
               billing_source: 'subscription',
               billing_group_ratio: 1,
@@ -581,18 +644,18 @@ test('token column identifies restricted subscription rate even when legacy grou
       </QueryClientProvider>
     </I18nextProvider>
   )
-  expect(screen.getByText('Restricted subscription')).toBeVisible()
+  expect(screen.getByLabelText('Billing multiplier: ×1')).toBeVisible()
   expect(screen.queryByText(/0\.36x/)).not.toBeInTheDocument()
 })
 
-test('token column shows the purchased plan multiplier and updates its explanation when switching language', async () => {
+test('cost column shows the purchased plan multiplier and updates its explanation when switching language', async () => {
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <UsageLogsProvider>
           <DetailPreview
             isAdmin={false}
-            columnId='token_name'
+            columnId='quota'
             other={{
               billing_source: 'subscription',
               billing_group_ratio: 1,
@@ -605,8 +668,8 @@ test('token column shows the purchased plan multiplier and updates its explanati
       </QueryClientProvider>
     </I18nextProvider>
   )
-  expect(screen.getByText('Plan multiplier · 0.180x')).toBeVisible()
-  expect(screen.getByText('Plan multiplier · 0.180x')).toHaveAttribute(
+  expect(screen.getByLabelText('Plan multiplier: ×0.18')).toBeVisible()
+  expect(screen.getByLabelText('Plan multiplier: ×0.18')).toHaveAttribute(
     'title',
     'The plan discount is already included in the credited quota. Usage is deducted at 1x without applying the purchase multiplier again.'
   )
@@ -614,7 +677,7 @@ test('token column shows the purchased plan multiplier and updates its explanati
   await act(async () => {
     await i18n.changeLanguage('zh')
   })
-  expect(screen.getByText('套餐倍率 · 0.180x')).toHaveAttribute(
+  expect(screen.getByLabelText('套餐倍率: ×0.18')).toHaveAttribute(
     'title',
     '套餐优惠已折算为到账额度，使用时按 1 倍扣减，不会重复计算套餐倍率。'
   )

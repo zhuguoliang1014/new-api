@@ -353,7 +353,7 @@ it('mobile log shows the restricted subscription multiplier rather than the API 
       },
     ],
   })
-  expect(screen.getByText('Restricted subscription')).toBeVisible()
+  expect(screen.getByLabelText('Billing multiplier: ×1')).toBeVisible()
   expect(screen.queryByText(/0\.36×/)).not.toBeInTheDocument()
 })
 
@@ -371,8 +371,17 @@ it('mobile log shows the purchased plan multiplier instead of the unit deduction
       },
     ],
   })
-  expect(screen.getByText('Plan multiplier: 0.18×')).toBeVisible()
+  expect(screen.getByLabelText('Plan multiplier: ×0.18')).toBeVisible()
   expect(
     screen.queryByText('Restricted subscription: 1×')
   ).not.toBeInTheDocument()
+})
+
+it('mobile log gives the recorded billing method its own field', () => {
+  renderLogs({
+    logs: [{ ...log, other: JSON.stringify({ billing_source: 'wallet' }) }],
+  })
+  expect(screen.getByText('Billing method')).toBeVisible()
+  expect(screen.getByText('Wallet')).toBeVisible()
+  expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
 })

@@ -46,15 +46,27 @@ const websocketLog = usageLogSchema.parse({
   completion_tokens: 20,
   other: JSON.stringify({
     downstream_transport: 'websocket',
-    endpoint: 'us.example',
+    endpoint: 'us.aiproxycode.com',
     endpoint_ratio: 0.95,
   }),
 })
 
-function LogTransportFixture(props: { mobile?: boolean; column?: string }) {
+function LogTransportFixture(props: {
+  mobile?: boolean
+  column?: string
+  endpoint?: string
+}) {
   const columns = useCommonLogsColumns(false, false)
   const table = useReactTable({
-    data: [websocketLog],
+    data: [
+      {
+        ...websocketLog,
+        other: JSON.stringify({
+          ...JSON.parse(websocketLog.other),
+          endpoint: props.endpoint ?? 'us.aiproxycode.com',
+        }),
+      },
+    ],
     columns,
     getCoreRowModel: getCoreRowModel(),
   })
@@ -91,7 +103,7 @@ function renderLogDetails(other: LogOtherData, admin: boolean) {
 
 describe('usage log transport evidence', () => {
   test.each([false, true])(
-    'shows the saved endpoint multiplier on desktop and mobile: %s',
+    'shows the direct route name without displaying a domain: %s',
     (mobile) => {
       render(
         <QueryClientProvider client={new QueryClient()}>
@@ -100,10 +112,27 @@ describe('usage log transport evidence', () => {
           </UsageLogsProvider>
         </QueryClientProvider>
       )
-      expect(screen.getByText('us.example', { exact: !mobile })).toBeVisible()
-      expect(screen.getByText(/×0\.95/)).toBeVisible()
+      expect(screen.getByText('Direct route', { exact: !mobile })).toBeVisible()
+      expect(screen.queryByText('us.aiproxycode.com')).not.toBeInTheDocument()
+      if (!mobile) expect(screen.queryByText(/×0\.95/)).not.toBeInTheDocument()
     }
   )
+
+  test.each([
+    ['api.aiproxycode.com', 'Optimized route'],
+    ['us.aiproxycode.com', 'Direct route'],
+    ['unrecognized.example', 'Other'],
+  ])('labels %s as %s without guessing unknown routes', (endpoint, label) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <UsageLogsProvider>
+          <LogTransportFixture endpoint={endpoint} column='endpoint' />
+        </UsageLogsProvider>
+      </QueryClientProvider>
+    )
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.queryByText(endpoint)).not.toBeInTheDocument()
+  })
 
   test.each([null, {}, { downstream_transport: 'http' }] as const)(
     'does not identify an unmarked or HTTP stream as WS: %j',

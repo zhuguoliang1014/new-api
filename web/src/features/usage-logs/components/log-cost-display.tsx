@@ -34,7 +34,7 @@ import {
 } from '@/components/ui/tooltip'
 import { formatLogQuota } from '@/lib/format'
 
-import { getPlanDisplayRatio } from '../lib/billing-source'
+import { getBillingRatio, getPlanDisplayRatio } from '../lib/billing-source'
 import { hasToolSurcharge } from '../lib/format'
 import type { LogOtherData } from '../types'
 
@@ -42,6 +42,7 @@ interface LogCostDisplayProps {
   quota: number
   other: LogOtherData | null
   showBillingSource?: boolean
+  showSourceIcon?: boolean
   showSubscriptionEquivalent?: boolean
 }
 
@@ -80,8 +81,34 @@ function ToolSurchargeMarker() {
   )
 }
 
+function formatMultiplier(ratio: number, decimalsLimit = 3): string {
+  // Retain the existing three-decimal truncation without floating-point rounding.
+  const [integer, fraction = ''] = ratio
+    .toLocaleString('en-US', {
+      useGrouping: false,
+      maximumSignificantDigits: 21,
+    })
+    .split('.')
+  const decimals = fraction.slice(0, decimalsLimit).replace(/0+$/, '')
+  return decimals ? `${integer}.${decimals}` : integer
+}
+
 export function LogCostDisplay(props: LogCostDisplayProps) {
   const { t } = useTranslation()
+  const billingRatio = getBillingRatio(props.other)
+  const planRatio = getPlanDisplayRatio(props.other)
+  const displayRatio = planRatio ?? billingRatio.value
+  const ratioLabel =
+    planRatio != null ? t('Plan multiplier') : t(billingRatio.labelKey)
+  const ratioExplanation = billingRatio.restricted
+    ? t(
+        'The plan discount is already included in the credited quota. Usage is deducted at {{ratio}}x without applying the purchase multiplier again.',
+        { ratio: billingRatio.value }
+      )
+    : ratioLabel
+  const endpointRatio = props.other?.endpoint
+    ? (props.other.endpoint_ratio ?? 1)
+    : undefined
   const isSubscription = props.other?.billing_source === 'subscription'
   const showToolSurcharge = hasToolSurcharge(props.other)
   const quota = isSubscription
@@ -109,6 +136,8 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   ) {
     source = t('Wallet')
   }
+
+  if (props.showSourceIcon === false) source = undefined
 
   const costDisplay = (
     <div className='inline-flex w-fit items-center gap-1.5'>
@@ -149,9 +178,29 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
 
   return (
     <TooltipProvider>
-      {equivalentQuota != null && Number.isFinite(equivalentQuota) ? (
-        <div className='inline-flex w-fit flex-col items-start gap-0.5'>
-          {costDisplay}
+      <div className='inline-flex w-fit flex-col items-start gap-0.5'>
+        {costDisplay}
+        {(displayRatio != null || endpointRatio != null) && (
+          <div className='ml-auto flex items-center gap-1.5 border-l-2 border-emerald-500 pl-1.5 text-[11px]! leading-4 font-medium! whitespace-nowrap text-emerald-700 tabular-nums dark:text-emerald-400'>
+            {displayRatio != null && (
+              <span
+                title={ratioExplanation}
+                aria-label={`${ratioLabel}: ×${formatMultiplier(displayRatio)}`}
+              >
+                ×{formatMultiplier(displayRatio)}
+              </span>
+            )}
+            {endpointRatio != null && Number.isFinite(endpointRatio) && (
+              <span
+                title={t('Endpoint multiplier')}
+                aria-label={`${t('Endpoint multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
+              >
+                ×{formatMultiplier(endpointRatio, 4)}
+              </span>
+            )}
+          </div>
+        )}
+        {equivalentQuota != null && Number.isFinite(equivalentQuota) && (
           <span
             data-table-text='secondary'
             className='text-muted-foreground w-full pr-2 text-right text-[11px]! leading-4 font-normal! whitespace-nowrap tabular-nums'
@@ -160,10 +209,8 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
           >
             ≈ {formatLogQuota(equivalentQuota)}
           </span>
-        </div>
-      ) : (
-        costDisplay
-      )}
+        )}
+      </div>
     </TooltipProvider>
   )
 }
