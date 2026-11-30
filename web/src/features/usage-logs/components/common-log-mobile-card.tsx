@@ -297,7 +297,7 @@ export function CommonLogMobileCard<TData>(props: {
           )}
           {props.cells.has('endpoint') && other?.endpoint && (
             <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
-              {t('Endpoint')}: {t(getEndpointLabelKey(other.endpoint))}
+              {t('Network route')}: {t(getEndpointLabelKey(other.endpoint))}
             </div>
           )}
         </div>

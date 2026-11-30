@@ -114,6 +114,7 @@ describe('usage log transport evidence', () => {
       )
       expect(screen.getByText('Direct route', { exact: !mobile })).toBeVisible()
       expect(screen.queryByText('us.aiproxycode.com')).not.toBeInTheDocument()
+      if (mobile) expect(screen.getByText(/Network route:/)).toBeVisible()
       if (!mobile) expect(screen.queryByText(/×0\.95/)).not.toBeInTheDocument()
     }
   )

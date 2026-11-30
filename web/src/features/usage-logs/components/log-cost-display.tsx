@@ -192,8 +192,8 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
             )}
             {endpointRatio != null && Number.isFinite(endpointRatio) && (
               <span
-                title={t('Endpoint multiplier')}
-                aria-label={`${t('Endpoint multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
+                title={t('Route multiplier')}
+                aria-label={`${t('Route multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
               >
                 ×{formatMultiplier(endpointRatio, 4)}
               </span>

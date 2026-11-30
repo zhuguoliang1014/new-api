@@ -686,7 +686,7 @@ export function useCommonLogsColumns(
     })
     columns.push({
       id: 'endpoint',
-      header: t('Endpoint'),
+      header: t('Network route'),
       cell: ({ row }) => {
         const other = parseLogOther(row.original.other)
         if (!other?.endpoint) {

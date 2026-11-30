@@ -140,6 +140,9 @@ test.each([
     expect(
       screen.getByRole('columnheader', { name: 'Billing method' })
     ).toBeVisible()
+    expect(
+      screen.getByRole('columnheader', { name: 'Network route' })
+    ).toBeVisible()
     expect(screen.getByText('Balance')).toBeVisible()
     expect(screen.getByText('Subscription')).toBeVisible()
     expect(

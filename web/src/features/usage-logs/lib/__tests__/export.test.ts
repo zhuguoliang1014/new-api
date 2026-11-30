@@ -186,11 +186,11 @@ test('exports the frozen endpoint and multiplier without guessing historical val
     other: JSON.stringify({ endpoint: 'us.example', endpoint_ratio: 0.95 }),
   }
   const row = getLogCsvRow(log, false, t)
-  expect(row[header.indexOf('Endpoint')]).toBe('us.example')
-  expect(row[header.indexOf('Endpoint multiplier')]).toBe('0.95')
+  expect(row[header.indexOf('Network route')]).toBe('us.example')
+  expect(row[header.indexOf('Route multiplier')]).toBe('0.95')
   const historical = getLogCsvRow(consumeLog, false, t)
-  expect(historical[header.indexOf('Endpoint')]).toBe('')
-  expect(historical[header.indexOf('Endpoint multiplier')]).toBe('')
+  expect(historical[header.indexOf('Network route')]).toBe('')
+  expect(historical[header.indexOf('Route multiplier')]).toBe('')
 })
 
 test.each(['wallet', 'subscription'])(

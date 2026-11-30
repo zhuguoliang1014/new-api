@@ -71,7 +71,7 @@ describe('log cost display', () => {
     })
     expect(screen.getByText('$0.01')).toBeVisible()
     expect(screen.getByLabelText('Plan multiplier: ×0.225')).toBeVisible()
-    expect(screen.getByLabelText('Endpoint multiplier: ×0.95')).toBeVisible()
+    expect(screen.getByLabelText('Route multiplier: ×0.95')).toBeVisible()
   })
 
   test.each([
