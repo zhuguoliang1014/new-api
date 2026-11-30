@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { getUserSubscriptions } from '@/features/subscriptions/api'
 import type { UserSubscriptionRecord } from '@/features/subscriptions/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatQuota, formatCompactNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
@@ -66,10 +67,12 @@ function SubscriptionCard({
   record: UserSubscriptionRecord
   nowSec: number
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const sub = record.subscription
-  const isExpired = (sub.end_time || 0) > 0 && sub.end_time < nowSec
+  const isExpired = (sub.end_time || 0) > 0 && sub.end_time <= nowSec
   const isCancelled = sub.status === 'cancelled'
+  const isFrozen = sub.status === 'frozen'
   const isActive = sub.status === 'active' && !isExpired
   const total = Number(sub.amount_total || 0)
   const used = Number(sub.amount_used || 0)
@@ -78,14 +81,22 @@ function SubscriptionCard({
     total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0
   const planTitle = record.plan_title || `#${sub.plan_id}`
   let statusLabel = t('Expired')
-  if (isActive) {
+  let statusVariant: 'success' | 'info' | 'neutral' = 'neutral'
+  if (isFrozen) {
+    statusLabel = t('Frozen')
+    statusVariant = 'info'
+  } else if (isActive) {
     statusLabel = t('Active')
+    statusVariant = 'success'
   } else if (isCancelled) {
     statusLabel = t('Cancelled')
   }
 
   let endTimeLabel = t('Expired at')
-  if (isActive) {
+  const displayTime = isFrozen ? sub.frozen_at || 0 : sub.end_time
+  if (isFrozen) {
+    endTimeLabel = t('Frozen since')
+  } else if (isActive) {
     endTimeLabel = t('Until')
   } else if (isCancelled) {
     endTimeLabel = t('Cancelled at')
@@ -95,24 +106,24 @@ function SubscriptionCard({
     <div
       className={cn(
         'bg-background rounded-lg border px-3 py-2.5',
-        !isActive && 'border-dashed opacity-70'
+        !isActive && !isFrozen && 'border-dashed opacity-70'
       )}
     >
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <span className='truncate text-sm font-semibold'>{planTitle}</span>
         <StatusBadge
           label={statusLabel}
-          variant={isActive ? 'success' : 'neutral'}
+          variant={statusVariant}
           copyable={false}
         />
       </div>
 
-      {sub.end_time > 0 && (
+      {displayTime > 0 && (
         <div className='text-muted-foreground mt-1.5 inline-flex items-center gap-1 text-[11px]'>
           <CalendarClock className='size-3' />
           {endTimeLabel}{' '}
           <span className='text-foreground/80'>
-            {new Date(sub.end_time * 1000).toLocaleDateString()}
+            {new Date(displayTime * 1000).toLocaleDateString(locale)}
           </span>
         </div>
       )}
@@ -199,14 +210,16 @@ export function UserInfoDialog({
     }
   }, [open, userId, fetchAll])
 
-  const { active, inactive } = useMemo(() => {
+  const { active, frozen, inactive } = useMemo(() => {
     const a: UserSubscriptionRecord[] = []
+    const f: UserSubscriptionRecord[] = []
     const i: UserSubscriptionRecord[] = []
     for (const record of subscriptions) {
       const sub = record.subscription
-      const isExpired = (sub.end_time || 0) > 0 && sub.end_time < nowSec
+      const isExpired = (sub.end_time || 0) > 0 && sub.end_time <= nowSec
       const isActive = sub.status === 'active' && !isExpired
-      if (isActive) a.push(record)
+      if (sub.status === 'frozen') f.push(record)
+      else if (isActive) a.push(record)
       else i.push(record)
     }
     a.sort((x, y) => {
@@ -221,7 +234,7 @@ export function UserInfoDialog({
       if (eb !== ea) return eb - ea
       return y.subscription.id - x.subscription.id
     })
-    return { active: a, inactive: i }
+    return { active: a, frozen: f, inactive: i }
   }, [subscriptions, nowSec])
 
   return (
@@ -321,7 +334,7 @@ export function UserInfoDialog({
           {/* Subscriptions */}
           {subscriptions.length > 0 && (
             <div className='space-y-2'>
-              <div className='flex items-center gap-2'>
+              <div className='flex flex-wrap items-center gap-2'>
                 <Layers className='text-muted-foreground size-4' />
                 <Label className='text-muted-foreground text-xs'>
                   {t('Subscriptions')}
@@ -333,15 +346,24 @@ export function UserInfoDialog({
                     label={`${active.length} ${t('active')}`}
                   />
                 )}
-                {inactive.length > 0 && (
-                  <span className='text-muted-foreground text-[11px]'>
-                    · {inactive.length} {t('expired')}
-                  </span>
+                {frozen.length > 0 && (
+                  <StatusBadge
+                    copyable={false}
+                    variant='info'
+                    label={t('{{count}} frozen', { count: frozen.length })}
+                  />
                 )}
               </div>
 
               <div className='space-y-2'>
                 {active.map((record) => (
+                  <SubscriptionCard
+                    key={record.subscription.id}
+                    record={record}
+                    nowSec={nowSec}
+                  />
+                ))}
+                {frozen.map((record) => (
                   <SubscriptionCard
                     key={record.subscription.id}
                     record={record}
@@ -354,7 +376,7 @@ export function UserInfoDialog({
                 <Collapsible key={userId ?? 'none'}>
                   <CollapsibleTrigger className='hover:bg-muted/50 group flex w-full cursor-pointer items-center justify-between rounded-md border border-dashed px-3 py-1.5 text-xs'>
                     <span className='text-muted-foreground'>
-                      {t('Show expired subscriptions')} ({inactive.length})
+                      {t('Subscription History')} ({inactive.length})
                     </span>
                     <ChevronDown className='text-muted-foreground size-3.5 transition-transform group-data-[panel-open]:rotate-180' />
                   </CollapsibleTrigger>
