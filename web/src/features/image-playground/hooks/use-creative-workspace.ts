@@ -44,7 +44,6 @@ import {
 } from '../lib/portrait-elements'
 import { isRetiredPoseId, withoutRetiredPoses } from '../lib/pose-availability'
 import { referenceDisplayName } from '../lib/reference-names'
-import { trackStudioEvent } from '../lib/studio-events'
 import { useImagePlaygroundStore } from '../store'
 import {
   getImageModelOptions,
@@ -329,7 +328,6 @@ export function useCreativeWorkspace(options?: {
         })),
       })
     }
-    trackStudioEvent({ action: 'mode_selected', mode: next })
     setMode(next)
     setProjectId(draft?.projectId ?? nanoid())
     setBrief(draft?.brief ?? '')

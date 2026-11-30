@@ -17,7 +17,7 @@ import {
   Sparkles,
   UserRound,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -35,7 +35,6 @@ import { useStudioCatalog } from '../hooks/use-studio-catalog'
 import { useStudioGroups } from '../hooks/use-studio-groups'
 import type { PortraitSlot } from '../lib/portrait-elements'
 import { savedReferenceTitle } from '../lib/reference-names'
-import { trackStudioEvent } from '../lib/studio-events'
 import { useImagePlaygroundStore } from '../store'
 import { CreativeSettings } from './creative-settings'
 import { FashionReferencePicker } from './fashion-reference-picker'
@@ -66,17 +65,12 @@ export function CreativeWorkspace() {
   const [review, setReview] = useState(false)
   const [history, setHistory] = useState(false)
   const [projects, setProjects] = useState(false)
-  useEffect(
-    () => trackStudioEvent({ action: 'page_opened', mode: 'general' }),
-    []
-  )
   useCreativeModelSelection(groups.data)
   const group = groups.data?.find((g) => g.id === parameters.group)
   const busy = state.executing || state.selectingElements || state.planning
   const openPicker = (role: PortraitSlot) => {
     if (busy) return
     state.switchMode('portrait')
-    trackStudioEvent({ action: 'library_opened', mode: 'portrait', role })
     setPicker(role)
   }
   return (
@@ -228,10 +222,6 @@ export function CreativeWorkspace() {
                         size='sm'
                         disabled={!state.canPlan || busy || state.inputPending}
                         onClick={async () => {
-                          trackStudioEvent({
-                            action: 'assistant_opened',
-                            mode: state.mode,
-                          })
                           await state.createPlan('manual')
                           setReview(true)
                         }}

@@ -54,8 +54,6 @@ import {
 import { useImagePlaygroundStore } from '../store'
 import { defaultImageParameters } from '../types'
 
-vi.mock('../lib/studio-events', () => ({ trackStudioEvent: vi.fn() }))
-
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
   getStatus: vi.fn().mockResolvedValue({ price: 1, quota_per_unit: 500000 }),

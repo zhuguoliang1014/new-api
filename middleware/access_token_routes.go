@@ -350,7 +350,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/image-playground/tasks/create/:kind":                  accessTokenSessionRule,
 	"POST /api/image-playground/bootstrap":                           accessTokenSessionRule,
 	"GET /api/image-playground/assets/:version/:kind/:variant/:file": accessTokenSessionRule,
-	"POST /api/image-playground/events":                              accessTokenSessionRule,
 	"GET /api/image-playground/catalog":                              accessTokenSessionRule,
 	"GET /api/image-playground/settings":                             accessTokenSessionRule,
 	"PUT /api/image-playground/settings":                             accessTokenSessionRule,

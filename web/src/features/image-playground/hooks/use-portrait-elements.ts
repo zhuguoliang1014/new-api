@@ -30,7 +30,6 @@ import {
   portraitAssetName,
   portraitViewName,
 } from '../lib/reference-catalog'
-import { trackStudioEvent } from '../lib/studio-events'
 import { useImagePlaygroundStore } from '../store'
 import { getImageModelOptions, type ImageReference } from '../types'
 
@@ -128,12 +127,6 @@ export function usePortraitElements(
       const prepared = await prepare(asset, viewId, controller.signal)
       if (controller.signal.aborted || getImageAuthScope() !== scope) return
       apply(prepared.role, prepared.file, prepared.metadata)
-      trackStudioEvent({
-        action: 'reference_selected',
-        mode: 'portrait',
-        role: asset.role,
-        asset_id: asset.id,
-      })
       return true
     } catch {
       if (!controller.signal.aborted) {
@@ -185,14 +178,6 @@ export function usePortraitElements(
       }))
       useImagePlaygroundStore.setState({ references: [...added, ...kept] })
       for (const ref of removed) URL.revokeObjectURL(ref.preview)
-      for (const { asset } of chosen) {
-        trackStudioEvent({
-          action: 'reference_selected',
-          mode: 'portrait',
-          role: asset.role,
-          asset_id: asset.id,
-        })
-      }
       return true
     } catch {
       const cancelled = controller.signal.aborted
@@ -219,7 +204,6 @@ export function usePortraitElements(
     setError(undefined)
     try {
       apply(role, file)
-      trackStudioEvent({ action: 'reference_selected', mode: 'portrait', role })
       return true
     } catch (e) {
       setError(

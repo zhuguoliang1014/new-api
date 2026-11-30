@@ -36,7 +36,6 @@ func StartImageStudioTasks() error {
 	if err != nil {
 		return err
 	}
-	store.SetObserver(recordStudioTaskEvent)
 	imageStudioTasks = store
 	go store.Run(context.Background())
 	return nil

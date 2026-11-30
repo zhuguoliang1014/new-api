@@ -13,7 +13,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import type { CreativeWorkspaceState } from '../hooks/use-creative-workspace'
-import { trackStudioEvent } from '../lib/studio-events'
 import { useImagePlaygroundStore } from '../store'
 import { getImageModelOptions } from '../types'
 import { StudioReferences } from './studio-references'
@@ -30,11 +29,6 @@ export function FreeCreationControls(props: { state: CreativeWorkspaceState }) {
     if (disabled) return
     try {
       useImagePlaygroundStore.getState().addReferences(files)
-      trackStudioEvent({
-        action: 'reference_selected',
-        mode: 'general',
-        role: 'subject',
-      })
     } catch (error) {
       handleServerError(error)
     }

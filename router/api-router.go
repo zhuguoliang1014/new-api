@@ -46,7 +46,6 @@ func SetApiRouter(router *gin.Engine) {
 		c.Next()
 	}, middleware.PlaygroundAgent(middleware.PlaygroundAgentImage), controller.CreateImageStudioTask)
 	apiRouter.GET("/image-playground/assets/:version/:kind/:variant/:file", controller.GetImageStudioAsset)
-	apiRouter.POST("/image-playground/events", middleware.UserAuth(), middleware.ImageStudioEventRateLimit(), controller.RecordImageStudioEvent)
 	apiRouter.GET("/image-playground/catalog", middleware.UserAuth(), controller.GetImageStudioCatalog)
 	apiRouter.POST("/image-playground/bootstrap", middleware.UserAuth(), middleware.DisableCache(), controller.BootstrapImageStudio)
 	apiRouter.GET("/image-playground/settings", middleware.UserAuth(), middleware.DisableCache(), controller.GetPlaygroundAgentConfig)
