@@ -832,7 +832,7 @@ export function useCommonLogsColumns(
           return (
             <StatusBadge
               type='badge'
-              variant={label === 'Wallet' ? 'green' : 'purple'}
+              variant={label === 'Balance' ? 'green' : 'purple'}
               label={t(label)}
               copyable={false}
               size='sm'

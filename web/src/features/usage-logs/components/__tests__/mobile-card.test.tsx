@@ -382,6 +382,6 @@ it('mobile log gives the recorded billing method its own field', () => {
     logs: [{ ...log, other: JSON.stringify({ billing_source: 'wallet' }) }],
   })
   expect(screen.getByText('Billing method')).toBeVisible()
-  expect(screen.getByText('Wallet')).toBeVisible()
+  expect(screen.getByText('Balance')).toBeVisible()
   expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
 })

@@ -505,7 +505,7 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
 )
 
 test.each([
-  { source: 'wallet', label: 'Wallet' },
+  { source: 'wallet', label: 'Balance' },
   { source: 'subscription', label: 'Subscription' },
 ])(
   'billing method column shows $label separately from the cost',

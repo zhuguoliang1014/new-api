@@ -26,8 +26,8 @@ import type { LogOtherData } from '../types'
 /** Keep historical records without funding evidence unclassified. */
 export function getBillingSourceLabelKey(
   other: LogOtherData | null
-): 'Wallet' | 'Subscription' | undefined {
-  if (other?.billing_source === 'wallet') return 'Wallet'
+): 'Balance' | 'Subscription' | undefined {
+  if (other?.billing_source === 'wallet') return 'Balance'
   if (other?.billing_source === 'subscription') return 'Subscription'
   return undefined
 }

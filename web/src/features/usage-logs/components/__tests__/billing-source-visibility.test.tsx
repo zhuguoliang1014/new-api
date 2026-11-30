@@ -140,7 +140,7 @@ test.each([
     expect(
       screen.getByRole('columnheader', { name: 'Billing method' })
     ).toBeVisible()
-    expect(screen.getByText('Wallet')).toBeVisible()
+    expect(screen.getByText('Balance')).toBeVisible()
     expect(screen.getByText('Subscription')).toBeVisible()
     expect(
       screen.queryByRole('img', { name: 'Wallet' })
@@ -160,9 +160,9 @@ test('keeps recorded billing methods when an admin switches between all and self
   })
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
   await waitFor(() => expect(client.isFetching()).toBe(0))
-  expect(screen.getByText('Wallet')).toBeVisible()
+  expect(screen.getByText('Balance')).toBeVisible()
   expect(screen.getByText('Subscription')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
-  expect(await screen.findByText('Wallet')).toBeVisible()
+  expect(await screen.findByText('Balance')).toBeVisible()
   expect(screen.getByText('Subscription')).toBeVisible()
 })

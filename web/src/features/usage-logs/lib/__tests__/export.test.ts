@@ -205,7 +205,7 @@ test.each(['wallet', 'subscription'])(
     )
     expect(header.indexOf('Billing method')).toBe(header.indexOf('Cost') + 1)
     expect(row[header.indexOf('Billing method')]).toBe(
-      source === 'wallet' ? 'Wallet' : 'Subscription'
+      source === 'wallet' ? 'Balance' : 'Subscription'
     )
     expect(
       getLogCsvRow(consumeLog, false, t)[header.indexOf('Billing method')]
