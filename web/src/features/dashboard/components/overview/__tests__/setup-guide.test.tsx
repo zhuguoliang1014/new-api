@@ -25,7 +25,16 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -33,9 +42,33 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { OverviewDashboard } from '../overview-dashboard'
 
+const originalGetAnimations = Object.getOwnPropertyDescriptor(
+  Element.prototype,
+  'getAnimations'
+)
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+})
+afterAll(() => {
+  if (originalGetAnimations) {
+    Object.defineProperty(
+      Element.prototype,
+      'getAnimations',
+      originalGetAnimations
+    )
+  } else {
+    Reflect.deleteProperty(Element.prototype, 'getAnimations')
+  }
+})
+
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
 let keyLookupError: Error | null
+let announcementsEnabled: boolean
+let apiInfoEnabled: boolean
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -52,6 +85,8 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false } },
   })
   keyLookupError = null
+  announcementsEnabled = false
+  apiInfoEnabled = false
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
       case '/api/token/?p=1&size=10':
@@ -68,8 +103,23 @@ beforeEach(() => {
         return {
           data: {
             data: {
-              api_info_enabled: false,
-              announcements_enabled: false,
+              api_info_enabled: apiInfoEnabled,
+              api_info: [
+                {
+                  route: 'Direct API',
+                  url: 'https://us.aiproxycode.com',
+                  description: 'API access',
+                  color: 'blue',
+                },
+              ],
+              announcements_enabled: announcementsEnabled,
+              announcements: [
+                {
+                  id: 1,
+                  content: 'Important system update',
+                  publishDate: '2026-12-01T00:00:00Z',
+                },
+              ],
               faq_enabled: false,
               uptime_kuma_enabled: false,
             },
@@ -236,6 +286,37 @@ describe('overview setup guide', () => {
     ).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'Setup guide' })
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe('overview announcement removal', () => {
+  it('does not render announcements even while global notifications remain enabled', async () => {
+    announcementsEnabled = true
+    await renderOverview()
+    await screen.findByRole('heading', { name: 'Usage at a glance' })
+    await waitFor(() => expect(client.getQueryData(['status'])).toBeDefined())
+    expect(
+      screen.queryByText('Important system update')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Announcements' })
+    ).not.toBeInTheDocument()
+    expect(client.getQueryData(['status'])).toMatchObject({
+      announcements_enabled: true,
+    })
+  })
+
+  it('keeps the API panel across both columns after the announcement card is removed', async () => {
+    announcementsEnabled = true
+    apiInfoEnabled = true
+    await renderOverview()
+    const route = await screen.findByText('Direct API')
+    expect(route).toBeVisible()
+    const widePanel = route.closest('[class~="xl:col-span-2"]')
+    expect(widePanel).toBeInTheDocument()
+    expect(
+      screen.queryByText('Important system update')
     ).not.toBeInTheDocument()
   })
 })

@@ -63,7 +63,6 @@ import {
   useApiInfo,
   useDashboardContentVisibility,
 } from '../../hooks/use-status-data'
-import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
 import { FAQPanel } from './faq-panel'
 import { PerformanceHealthPanel } from './performance-health-panel'
@@ -468,7 +467,6 @@ export function OverviewDashboard() {
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,
-    announcements: showAnnouncementsPanel,
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
   } = useDashboardContentVisibility()
@@ -614,8 +612,7 @@ export function OverviewDashboard() {
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
   const setupGuideExpanded =
     manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete)
-  const showLeftContentPanels =
-    isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
+  const showLeftContentPanels = isAdmin || showApiInfoPanel || showFAQPanel
   const showContentPanels = showLeftContentPanels || showUptimePanel
 
   const handleSetupGuideToggle = () => {
@@ -806,23 +803,8 @@ export function OverviewDashboard() {
                 </CardStaggerItem>
               )}
               {showApiInfoPanel && (
-                <CardStaggerItem
-                  className={cn(
-                    'min-w-0',
-                    !showAnnouncementsPanel && 'xl:col-span-2'
-                  )}
-                >
+                <CardStaggerItem className='min-w-0 xl:col-span-2'>
                   <ApiInfoPanel />
-                </CardStaggerItem>
-              )}
-              {showAnnouncementsPanel && (
-                <CardStaggerItem
-                  className={cn(
-                    'min-w-0',
-                    !showApiInfoPanel && 'xl:col-span-2'
-                  )}
-                >
-                  <AnnouncementsPanel />
                 </CardStaggerItem>
               )}
               {showFAQPanel && (
