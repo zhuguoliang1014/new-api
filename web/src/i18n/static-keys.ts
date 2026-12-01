@@ -1016,4 +1016,6 @@ export const STATIC_I18N_KEYS = [
   // Image studio task errors returned by the server.
   'The upstream did not return an animated GIF. Try a prompt that describes motion.',
   'The upstream did not return an SVG image.',
+  'Content cannot exceed 20,000 characters',
+  'Announcement #{{index}} content cannot exceed 20,000 characters',
 ] as const

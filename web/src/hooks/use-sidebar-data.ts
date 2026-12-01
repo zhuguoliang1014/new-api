@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Activity,
+  Bell,
   Box,
   ClipboardList,
   CreditCard,
@@ -105,6 +106,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Audit Logs'),
             url: '/usage-logs/audit',
             icon: ClipboardList,
+          },
+          {
+            title: t('System Announcements'),
+            url: '/notifications',
+            icon: Bell,
           },
           {
             title: t('Task Logs'),

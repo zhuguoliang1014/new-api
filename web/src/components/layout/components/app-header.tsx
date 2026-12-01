@@ -128,16 +128,7 @@ export function AppHeader({
             <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
           )}
           {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
+            <NotificationPopover notifications={notifications} />
           )}
           <LanguageSwitcher />
           {showProfileDropdown && <ProfileDropdown />}

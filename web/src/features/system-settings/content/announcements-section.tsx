@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { AnnouncementEditor } from '@/components/announcement-editor'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { DateTimePicker } from '@/components/datetime-picker'
@@ -59,7 +60,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampRelative } from '@/lib/format'
@@ -86,7 +86,7 @@ const announcementSchema = z.object({
   content: z
     .string()
     .min(1, 'Content is required')
-    .max(500, 'Content must be less than 500 characters'),
+    .max(20000, 'Content cannot exceed 20,000 characters'),
   publishDate: z.string().min(1, 'Publish date is required'),
   type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
   extra: z
@@ -261,7 +261,10 @@ export function AnnouncementsSection({
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
     } else {
-      const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
+      const newId = Math.max(
+        Date.now(),
+        ...announcements.map((item) => item.id + 1)
+      )
       setAnnouncements((prev) => [...prev, { id: newId, ...values }])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
@@ -471,17 +474,14 @@ export function AnnouncementsSection({
                 <FormItem>
                   <FormLabel>{t('Content')}</FormLabel>
                   <FormControl>
-                    <Textarea
+                    <AnnouncementEditor
                       placeholder={t(
                         'Enter announcement content (supports Markdown/HTML)'
                       )}
-                      rows={4}
+                      maxLength={20000}
                       {...field}
                     />
                   </FormControl>
-                  <FormDescription>
-                    {t('Maximum 500 characters. Supports Markdown and HTML.')}
-                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

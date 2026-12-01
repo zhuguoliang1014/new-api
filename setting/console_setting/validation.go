@@ -198,8 +198,8 @@ func validateAnnouncements(announcementsStr string) error {
 				}
 			}
 		}
-		if exceedsMaxCharacters(content, 500) {
-			return common.NewMessage("Announcement #{{index}} content cannot exceed 500 characters", map[string]any{"index": i + 1})
+		if exceedsMaxCharacters(content, 20000) {
+			return common.NewMessage("Announcement #{{index}} content cannot exceed 20,000 characters", map[string]any{"index": i + 1})
 		}
 		if extra, exists := ann["extra"]; exists {
 			if extraStr, ok := extra.(string); ok && exceedsMaxCharacters(extraStr, 100) {
