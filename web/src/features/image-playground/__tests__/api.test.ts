@@ -513,3 +513,24 @@ it('keeps every mixed GIF and static result even when the provider exceeds reque
     'image/png',
   ])
 })
+
+it('loads an older recovered API task by ID without generating again', async () => {
+  const recovered = {
+    ...accepted,
+    metadata: {
+      ...metadata,
+      parameters: { ...parameters, prompt: '', count: 8, size: '2048x2048' },
+    },
+  }
+  const get = vi.spyOn(imageRelayClient, 'get').mockResolvedValue({
+    data: { success: true, data: [recovered] },
+  })
+  const post = vi.spyOn(imageRelayClient, 'post')
+  const signal = new AbortController().signal
+  await expect(listStudioTasks(signal, taskID)).resolves.toEqual([recovered])
+  expect(get).toHaveBeenCalledWith('/api/image-playground/tasks', {
+    signal,
+    params: { include: taskID },
+  })
+  expect(post).not.toHaveBeenCalled()
+})

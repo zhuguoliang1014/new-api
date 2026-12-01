@@ -30,9 +30,9 @@ import { useImagePlaygroundStore } from './store'
 import '@/styles/image-studio.css'
 import '@/styles/fashion-studio.css'
 
-export function ImagePlayground() {
+export function ImagePlayground(props: { recoveryId?: string }) {
   const scope = useAuthStore((state) => state.auth.session?.sid)
-  return <CreativeWorkspace key={scope} />
+  return <CreativeWorkspace key={scope} recoveryId={props.recoveryId} />
 }
 
 export function QuickImageStudio() {

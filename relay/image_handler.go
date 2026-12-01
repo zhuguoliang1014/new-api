@@ -2,11 +2,14 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -28,6 +31,71 @@ import (
 type outboundImageCounter interface {
 	OutboundImageCount(body []byte) (*uint, error)
 }
+
+// Once an image has been submitted, losing the downstream connection must not
+// stop reading the paid upstream result. Discard further client writes while
+// allowing response handlers to finish usage collection and settlement.
+type imageSettlementWriter struct {
+	gin.ResponseWriter
+	clientContext context.Context
+	disconnected  atomic.Bool
+	recovery      *service.ImageRecovery
+}
+
+func (w *imageSettlementWriter) Write(p []byte) (int, error) {
+	w.recovery.Write(p)
+	if w.recovery != nil {
+		return len(p), nil
+	}
+	if w.clientContext.Err() != nil {
+		w.disconnected.Store(true)
+	}
+	if !w.disconnected.Load() {
+		n, err := w.ResponseWriter.Write(p)
+		if err != nil || n != len(p) {
+			w.disconnected.Store(true)
+		}
+	}
+	return len(p), nil
+}
+
+func (w *imageSettlementWriter) WriteString(s string) (int, error) {
+	w.recovery.Write(common.StringToByteSlice(s))
+	if w.recovery != nil {
+		return len(s), nil
+	}
+	if w.clientContext.Err() != nil {
+		w.disconnected.Store(true)
+	}
+	if !w.disconnected.Load() {
+		n, err := w.ResponseWriter.WriteString(s)
+		if err != nil || n != len(s) {
+			w.disconnected.Store(true)
+		}
+	}
+	return len(s), nil
+}
+
+func (w *imageSettlementWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *imageSettlementWriter) FlushError() error {
+	if w.recovery != nil {
+		return nil
+	}
+	if w.clientContext.Err() != nil {
+		w.disconnected.Store(true)
+	}
+	if !w.disconnected.Load() {
+		if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
+			w.disconnected.Store(true)
+		}
+	}
+	return nil
+}
+
+func (w *imageSettlementWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
@@ -202,17 +270,53 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if billingErr := service.PrepareImageBillingForRequest(c, info, imageCount); billingErr != nil {
 		return billingErr
 	}
+	recovery, recoveryErr := service.BeginImageRecovery(info, imageReq)
+	if recoveryErr != nil {
+		return types.NewErrorWithStatusCode(recoveryErr, types.ErrorCodeBadResponse, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
+	defer recovery.Abort()
+	if recovery != nil {
+		c.Header("X-Image-Result-ID", info.RequestId)
+		c.Header("X-Image-Result-URL", "/v1/images/results/"+info.RequestId)
+		c.Writer.Header().Add("Access-Control-Expose-Headers", "X-Image-Result-ID, X-Image-Result-URL")
+	}
 
 	statusCodeMappingStr := c.GetString("status_code_mapping")
-	// Synchronous image wrappers may have accepted a paid task before a timeout
-	// or malformed response. Never submit the same generation automatically.
-	if info.GetUpstreamModelName() == "mj-v8.2" || geminiImage {
-		defer func() {
-			if newAPIError != nil {
-				types.ErrOptionWithSkipRetry()(newAPIError)
-			}
-		}()
+	clientRequest, clientWriter := c.Request, c.Writer
+	if err := clientRequest.Context().Err(); err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCode("request_cancelled"), 499, types.ErrOptionWithSkipRetry())
 	}
+	// Images can keep generating (and charging) after client cancellation.
+	// Preserve request values but give submission, result reading and settlement
+	// a server-owned lifetime. The configured relay timeout remains effective;
+	// bound it here as well when the shared HTTP client has no timeout.
+	timeout := 30 * time.Minute
+	if common.RelayTimeout > 0 {
+		timeout = time.Duration(common.RelayTimeout) * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	// Internal callers such as the studio worker already have a server-owned
+	// deadline. Detaching cancellation must not extend that processing budget.
+	if parentDeadline, ok := clientRequest.Context().Deadline(); ok && parentDeadline.Before(deadline) {
+		deadline = parentDeadline
+	}
+	settlementContext, cancel := context.WithDeadline(context.WithoutCancel(clientRequest.Context()), deadline)
+	writer := &imageSettlementWriter{ResponseWriter: clientWriter, clientContext: clientRequest.Context(), recovery: recovery}
+	upstreamRejected := false
+	c.Request, c.Writer = clientRequest.WithContext(settlementContext), writer
+	defer func() {
+		cancel()
+		c.Request, c.Writer = clientRequest, clientWriter
+		if writer.disconnected.Load() || clientRequest.Context().Err() != nil {
+			c.Set("image_client_disconnected", true)
+		}
+		// Only a definite rejection can use the normal retry policy. A timeout,
+		// 5xx or malformed answer may follow an accepted, paid generation.
+		// Also avoid starting a replacement after the client has gone away.
+		if newAPIError != nil && (!upstreamRejected || clientRequest.Context().Err() != nil || writer.disconnected.Load()) {
+			types.ErrOptionWithSkipRetry()(newAPIError)
+		}
+	}()
 
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
@@ -227,6 +331,15 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				// replicate channel returns 201 Created when using Prefer: wait, treat it as success.
 				httpResp.StatusCode = http.StatusOK
 			} else {
+				// Classify the actual upstream status before administrator mappings.
+				// In particular, 408/499 and proxy 5xx responses do not prove that
+				// the provider stopped generating or did not charge.
+				switch httpResp.StatusCode {
+				case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
+					http.StatusNotFound, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType,
+					http.StatusUnprocessableEntity, http.StatusTooManyRequests:
+					upstreamRejected = true
+				}
 				newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 				// reset status code 重置状态码
 				service.ResetStatusCode(newAPIError, statusCodeMappingStr)
@@ -236,10 +349,24 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	}
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
+	if writer.disconnected.Load() || clientRequest.Context().Err() != nil {
+		c.Set("image_client_disconnected", true)
+	}
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
+	}
+	if err := recovery.Commit(settlementContext, c.Writer.Header().Get("Content-Type")); err != nil {
+		// The captured success was not delivered. Its entity headers must not
+		// constrain the JSON error that the controller returns instead.
+		c.Writer.Header().Del("Content-Length")
+		c.Writer.Header().Del("Content-Type")
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeBadResponse, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+	}
+	if recovery != nil {
+		c.Set("image_recovery_id", info.RequestId)
+		c.Set("image_recovery_expires_at", recovery.ExpiresAt())
 	}
 
 	// The log content shows the settled count: the count the handler derived
@@ -276,5 +403,13 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	}
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), logContent)
+	if recovery != nil && clientRequest.Context().Err() == nil {
+		// Do not deliver a successful synchronous reply until its images are
+		// safely archived. Replaying stored bytes here is delivery, not a new
+		// generation or billing attempt.
+		if err := recovery.Deliver(clientWriter); err != nil {
+			logger.LogError(c, common.LogText("failed to copy response body: %s", err.Error()))
+		}
+	}
 	return nil
 }

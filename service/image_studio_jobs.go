@@ -52,13 +52,16 @@ type StudioTask struct {
 	Error              string            `json:"error,omitempty"`
 }
 type StudioTaskRequest struct {
-	OwnerID     int    `json:"owner_id"`
-	ClientIP    string `json:"client_ip"`
-	Group       string `json:"group"`
-	Model       string `json:"model"`
-	ContentType string `json:"content_type"`
-	Edit        bool   `json:"edit"`
-	Hash        string `json:"hash"`
+	TokenID             int    `json:"token_id,omitempty"`
+	APIResult           bool   `json:"api_result,omitempty"`
+	ResponseContentType string `json:"response_content_type,omitempty"`
+	OwnerID             int    `json:"owner_id"`
+	ClientIP            string `json:"client_ip"`
+	Group               string `json:"group"`
+	Model               string `json:"model"`
+	ContentType         string `json:"content_type"`
+	Edit                bool   `json:"edit"`
+	Hash                string `json:"hash"`
 }
 type studioTaskEntry struct {
 	Task    StudioTask        `json:"task"`
@@ -424,7 +427,7 @@ func (s *StudioTaskStore) runNext(ctx context.Context) {
 	}
 	if err := s.save(selected); err != nil {
 		common.SysLog("failed to persist image studio task result")
-	} else if selected.Task.Status == "ready" {
+	} else if selected.Task.Status == "ready" && !selected.Request.APIResult {
 		_ = os.Remove(filepath.Join(s.root, selected.Task.ID, "response.json"))
 	}
 	if time.Now().Unix() >= selected.Task.ExpiresAt {

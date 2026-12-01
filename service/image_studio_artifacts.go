@@ -134,12 +134,13 @@ func (s *StudioTaskStore) process(parent context.Context, e *studioTaskEntry, ge
 		return err
 	}
 	var payload struct {
-		Data []struct {
-			URL    string `json:"url"`
-			Base64 string `json:"b64_json"`
-		} `json:"data"`
+		Data []recoveredImagePayload `json:"data"`
 	}
-	err = common.DecodeJson(io.LimitReader(response, studioMaxResponseBytes), &payload)
+	if e.Request.APIResult {
+		payload.Data, err = decodeRecoveredImagePayloads(io.LimitReader(response, studioMaxResponseBytes), e.Request.ResponseContentType)
+	} else {
+		err = common.DecodeJson(io.LimitReader(response, studioMaxResponseBytes), &payload)
+	}
 	response.Close()
 	if err != nil {
 		return err

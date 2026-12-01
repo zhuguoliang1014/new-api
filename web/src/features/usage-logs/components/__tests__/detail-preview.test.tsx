@@ -40,6 +40,20 @@ import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 vi.mock('@lobehub/icons', () => ({}))
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  Link: (props: {
+    to: string
+    search?: { image_result?: string }
+    children?: React.ReactNode
+  }) => (
+    <a
+      href={`${props.to}${props.search?.image_result ? `?image_result=${props.search.image_result}` : ''}`}
+    >
+      {props.children}
+    </a>
+  ),
+}))
 vi.hoisted(() => {
   vi.stubGlobal('localStorage', {
     getItem: () => null,
@@ -814,4 +828,35 @@ test('shows zero equivalent for a subscription request with no deduction', () =>
   )
   expect(screen.getByText('$0')).toBeVisible()
   expect(screen.getByLabelText('Subscription equivalent: $0')).toBeVisible()
+})
+
+test('offers a free recovery link only for logs with saved image results', async () => {
+  const id = 'image-recovery-fixture-0001'
+  fireEvent.click(renderPreview({ image_recovery_id: id }, false))
+  const dialog = screen.getByRole('dialog')
+  expect(
+    within(dialog).getByRole('link', { name: 'View saved images' })
+  ).toHaveAttribute('href', `/image-playground?image_result=${id}`)
+  expect(
+    within(dialog).getByText(
+      'Images are kept for 10 hours after submission. Retrieving them does not generate or charge again.'
+    )
+  ).toBeVisible()
+})
+
+test('does not offer retrieval after the saved image has expired', async () => {
+  fireEvent.click(
+    renderPreview(
+      {
+        image_recovery_id: 'image-recovery-fixture-0001',
+        image_recovery_expires_at: 1,
+      },
+      false
+    )
+  )
+  const dialog = screen.getByRole('dialog')
+  expect(
+    within(dialog).queryByRole('link', { name: 'View saved images' })
+  ).not.toBeInTheDocument()
+  expect(within(dialog).getByText('Expired')).toBeVisible()
 })

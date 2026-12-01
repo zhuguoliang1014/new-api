@@ -100,7 +100,7 @@ export async function persistStudioRecord(
   }
 }
 
-export function useImageStudio() {
+export function useImageStudio(recoveryId?: string) {
   const queryClient = useQueryClient()
   const refineControllerRef = useRef<AbortController | null>(null)
   const scope = useAuthStore((state) =>
@@ -110,6 +110,16 @@ export function useImageStudio() {
   )
   const ownerId = useAuthStore((state) => state.auth.user?.id)
   const historyLoaded = useImagePlaygroundStore((state) => state.historyLoaded)
+
+  useEffect(() => {
+    if (!recoveryId) return
+    useImagePlaygroundStore.setState((state) => ({
+      records: [
+        ...state.records.filter((record) => record.id === recoveryId),
+        ...state.records.filter((record) => record.id !== recoveryId),
+      ],
+    }))
+  }, [recoveryId])
   useEffect(() => {
     // Prompt refinement is session-bound too. Abort an in-flight request when
     // the account changes so a late response cannot update a new session's
@@ -201,8 +211,8 @@ export function useImageStudio() {
   }, [scope, historyLoaded])
 
   const tasks = useQuery({
-    queryKey: ['image-studio-tasks', scope],
-    queryFn: ({ signal }) => listStudioTasks(signal),
+    queryKey: ['image-studio-tasks', scope, recoveryId],
+    queryFn: ({ signal }) => listStudioTasks(signal, recoveryId),
     enabled: Boolean(scope && ownerId && historyLoaded),
     refetchInterval: 2000,
     retry: 1,
@@ -300,7 +310,11 @@ export function useImageStudio() {
           record,
           ...state.records.filter((item) => item.id !== task.id),
         ]
-          .sort((a, b) => b.createdAt - a.createdAt)
+          .sort((a, b) => {
+            if (a.id === recoveryId) return -1
+            if (b.id === recoveryId) return 1
+            return b.createdAt - a.createdAt
+          })
           .slice(0, 30),
       }))
       // Save server references first so failed browser caching remains recoverable.
@@ -358,7 +372,7 @@ export function useImageStudio() {
         .then(() => cacheTask(task))
         .catch(() => undefined)
     }
-  }, [tasks.data, scope, ownerId])
+  }, [tasks.data, scope, ownerId, recoveryId])
 
   const refineMutation = useMutation({
     retry: false,

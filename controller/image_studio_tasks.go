@@ -37,6 +37,7 @@ func StartImageStudioTasks() error {
 		return err
 	}
 	imageStudioTasks = store
+	service.SetImageRecoveryStore(store)
 	go store.Run(context.Background())
 	return nil
 }
@@ -368,7 +369,13 @@ func CreateImageStudioTask(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": task})
 }
 func ListImageStudioTasks(c *gin.Context) {
-	c.JSON(200, gin.H{"success": true, "data": imageStudioTasks.List(c.GetInt("id"))})
+	tasks := imageStudioTasks.List(c.GetInt("id"))
+	if id := c.Query("include"); id != "" && !slices.ContainsFunc(tasks, func(task service.StudioTask) bool { return task.ID == id }) {
+		if task, err := imageStudioTasks.Get(c.GetInt("id"), id); err == nil {
+			tasks = append(tasks, task)
+		}
+	}
+	c.JSON(200, gin.H{"success": true, "data": tasks})
 }
 func GetImageStudioTask(c *gin.Context) {
 	task, err := imageStudioTasks.Get(c.GetInt("id"), c.Param("id"))

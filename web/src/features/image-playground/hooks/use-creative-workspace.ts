@@ -67,11 +67,12 @@ type ModeDraft = {
 }
 
 export function useCreativeWorkspace(options?: {
+  recoveryId?: string
   catalog?: PortraitAsset[]
   groups?: StudioGroup[]
 }) {
   const { t, i18n } = useTranslation()
-  const studio = useImageStudio()
+  const studio = useImageStudio(options?.recoveryId)
   const ownerId = useAuthStore((s) => s.auth.user?.id)
   const parameters = useImagePlaygroundStore((s) => s.parameters)
   const references = useImagePlaygroundStore((s) => s.references)

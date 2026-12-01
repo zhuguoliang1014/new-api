@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"maps"
 	"mime"
@@ -142,6 +144,10 @@ func newRelayHarness(t *testing.T) *relayHarness {
 		common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = previousMemory, previousLog, previousBatch, previousTimeout
 	})
 	service.InitHttpClient()
+	recoveryStore, err := service.NewStudioTaskStore(t.TempDir(), nil)
+	require.NoError(t, err)
+	service.SetImageRecoveryStore(recoveryStore)
+	t.Cleanup(func() { service.SetImageRecoveryStore(nil) })
 	user := model.User{Username: "provider-relay", Status: common.UserStatusEnabled, Group: "default", Quota: 100_000_000}
 	require.NoError(t, model.DB.Create(&user).Error)
 	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000_000, Group: "default"}
@@ -1543,7 +1549,15 @@ func wrapForVendor(t *testing.T, standard string, stream bool) string {
 
 // Every relayed endpoint but realtime takes a plugin converter, and the reply
 // it converts is billed as an Advanced Custom channel bills the same reply.
+func relayFixturePNG(t *testing.T) string {
+	t.Helper()
+	var data bytes.Buffer
+	require.NoError(t, png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	return base64.StdEncoding.EncodeToString(data.Bytes())
+}
+
 func TestPluginConverterEndpointsBillLikeAdvancedCustom(t *testing.T) {
+	imageData := relayFixturePNG(t)
 	const (
 		embeddingBody = `{"model":"` + relayTestModel + `","input":"hello there"}`
 		embedding     = `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],"model":"m","usage":{"prompt_tokens":500,"total_tokens":500}}`
@@ -1572,7 +1586,7 @@ func TestPluginConverterEndpointsBillLikeAdvancedCustom(t *testing.T) {
 		"completions":        {path: "/v1/completions", body: `{"model":"` + relayTestModel + `","prompt":"hello there","max_tokens":16}`, standard: completion},
 		"completions stream": {path: "/v1/completions", body: `{"model":"` + relayTestModel + `","prompt":"hello there","max_tokens":16,"stream":true}`, standard: completions, stream: true},
 		"image generations": {path: "/v1/images/generations", body: `{"model":"` + relayTestModel + `","prompt":"a cat","n":2}`,
-			standard: `{"created":1730000000,"data":[{"url":"https://img.example/1.png"},{"url":"https://img.example/2.png"}]}`},
+			standard: fmt.Sprintf(`{"created":1730000000,"data":[{"b64_json":"%s"},{"b64_json":"%s"}]}`, imageData, imageData)},
 		"responses compact": {path: "/v1/responses/compact", body: `{"model":"` + relayTestModel + `","input":"hello there"}`,
 			standard: `{"id":"resp_1","object":"response.compaction","created_at":1730000000,"output":[],"usage":{"input_tokens":1000,"output_tokens":200,"total_tokens":1200}}`},
 		"alpha search": {path: "/v1/alpha/search", body: `{"model":"` + relayTestModel + `","query":"weather"}`, standard: `{"results":[{"title":"Weather","url":"https://w.example"}]}`},
@@ -1846,6 +1860,7 @@ func TestPluginConverterMultipartRequests(t *testing.T) {
 	}
 
 	t.Run("an image edit", func(t *testing.T) {
+		imageData := relayFixturePNG(t)
 		images := []formFile{
 			{field: "image[]", filename: "a.png", contentType: "image/png", content: []byte("\x89PNG\r\n\x1a\nfirst")},
 			{field: "image[]", filename: "b.png", contentType: "image/png", content: []byte("\x89PNG\r\n\x1a\nsecond")},
@@ -1854,10 +1869,10 @@ func TestPluginConverterMultipartRequests(t *testing.T) {
 		harness.upstream.respond = func(w http.ResponseWriter, _ int, request capturedRequest) {
 			w.Header().Set("Content-Type", "application/json")
 			if strings.HasPrefix(request.URL, "/std") {
-				_, _ = io.WriteString(w, `{"created":1730000000,"data":[{"b64_json":"aW1n"}]}`)
+				_, _ = io.WriteString(w, fmt.Sprintf(`{"created":1730000000,"data":[{"b64_json":"%s"}]}`, imageData))
 				return
 			}
-			_, _ = io.WriteString(w, `{"images":["aW1n"]}`)
+			_, _ = io.WriteString(w, fmt.Sprintf(`{"images":["%s"]}`, imageData))
 		}
 		harness.install(t, advanced)
 		want := harness.send(t, "/v1/images/edits", contentType, body)

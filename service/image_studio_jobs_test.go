@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -279,6 +282,63 @@ func TestStudioGIFRequestRejectsStaticOutputWithoutRegeneration(t *testing.T) {
 			require.Len(t, task.Images, 1) // Preserve the billed original even when the requested format is absent.
 			store.runNext(context.Background())
 			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestAPIImageRecoveryPersistsOriginalAndChecksOwnership(t *testing.T) {
+	original := studioTestPNG(t)
+	encoded := base64.StdEncoding.EncodeToString(original)
+	for _, tc := range []struct{ name, body, contentType string }{
+		{"array", fmt.Sprintf(`{"data":[{"b64_json":"%s"}]}`, encoded), "application/json"},
+		{"object", fmt.Sprintf(`{"data":{"b64_json":"%s"}}`, encoded), "application/json"},
+		{"split", fmt.Sprintf(`{"data":[{"url":"https://must-not-download.invalid/image"},{"b64_json":"%s"},{"revised_prompt":"metadata"}]}`, encoded), "application/json"},
+		{"unexpected SSE", fmt.Sprintf("data: {\"type\":\"image_generation.completed\",\"b64_json\":\"%s\"}\n\ndata: [DONE]\n\n", encoded), "text/event-stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := studioTestStore(t, func(context.Context, StudioTaskRequest, io.Reader, http.ResponseWriter) error {
+				t.Error("recovering a saved image must never generate again")
+				return nil
+			})
+			SetImageRecoveryStore(store)
+			t.Cleanup(func() { SetImageRecoveryStore(nil) })
+			info := &relaycommon.RelayInfo{UserId: 1, TokenId: 11, RequestId: studioTestID, OriginModelName: "gpt-image-2", RequestURLPath: "/v1/images/generations?trace=1", ImageRequestCount: 1}
+			recovery, err := BeginImageRecovery(info, &dto.ImageRequest{Prompt: "cat"})
+			require.NoError(t, err)
+			defer recovery.Abort()
+			recovery.Write([]byte(tc.body))
+			require.NoError(t, recovery.Commit(context.Background(), tc.contentType))
+			store.runNext(context.Background())
+			task, err := store.GetAPIResult(1, 11, studioTestID)
+			require.NoError(t, err)
+			require.Equal(t, "ready", task.Status)
+			require.Len(t, task.Images, 1)
+			file, _, err := store.Image(1, studioTestID, 0, false)
+			require.NoError(t, err)
+			data, err := io.ReadAll(file)
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			assert.Equal(t, original, data)
+			reloaded, err := NewStudioTaskStore(store.root, store.relay)
+			require.NoError(t, err)
+			file, contentType, err := reloaded.APIResultResponse(1, 11, studioTestID)
+			require.NoError(t, err)
+			data, err = io.ReadAll(file)
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			assert.Equal(t, tc.body, string(data))
+			assert.Equal(t, tc.contentType, contentType)
+			for _, identity := range [][2]int{{2, 11}, {1, 12}, {0, 11}, {1, 0}} {
+				_, err = reloaded.GetAPIResult(identity[0], identity[1], studioTestID)
+				assert.ErrorIs(t, err, ErrStudioTaskNotFound)
+				_, _, err = reloaded.APIResultResponse(identity[0], identity[1], studioTestID)
+				assert.ErrorIs(t, err, ErrStudioTaskNotFound)
+				assert.Empty(t, reloaded.ListAPIResults(identity[0], identity[1]))
+			}
+			require.Len(t, reloaded.ListAPIResults(1, 11), 1)
+			reloaded.entries[studioTestID].Task.ExpiresAt = time.Now().Unix() - 1
+			_, _, err = reloaded.APIResultResponse(1, 11, studioTestID)
+			assert.ErrorIs(t, err, ErrStudioTaskNotFound)
 		})
 	}
 }

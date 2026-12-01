@@ -17,6 +17,11 @@ func SetRelayRouter(router *gin.Engine) {
 	router.Use(middleware.DecompressRequestMiddleware())
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	router.Use(middleware.StatsMiddleware())
+	imageResults := router.Group("/v1/images/results", middleware.RouteTag("relay"), middleware.TokenAuthReadOnly(), controller.ImageRecoveryAvailable)
+	imageResults.GET("", controller.ListImageRecoveryResults)
+	imageResults.GET("/:id", controller.GetImageRecoveryResult)
+	imageResults.GET("/:id/response", controller.DownloadImageRecoveryResponse)
+	imageResults.GET("/:id/images/:index", controller.DownloadImageRecoveryImage)
 	// https://platform.openai.com/docs/api-reference/introduction
 	modelsRouter := router.Group("/v1/models")
 	modelsRouter.Use(middleware.RouteTag("relay"))

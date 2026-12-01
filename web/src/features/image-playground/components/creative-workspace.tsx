@@ -48,11 +48,12 @@ const StudioGallery = lazy(() =>
   import('./studio-gallery').then((m) => ({ default: m.StudioGallery }))
 )
 const modes: StudioMode[] = ['general', 'portrait']
-export function CreativeWorkspace() {
+export function CreativeWorkspace(props: { recoveryId?: string }) {
   const { t, i18n } = useTranslation()
   const catalog = useStudioCatalog()
   const groups = useStudioGroups()
   const state = useCreativeWorkspace({
+    recoveryId: props.recoveryId,
     catalog: catalog.data,
     groups: groups.data,
   })

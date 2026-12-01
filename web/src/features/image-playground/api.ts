@@ -231,7 +231,14 @@ const studioTaskSchema = z.object({
   created_at: z.number(),
   expires_at: z.number(),
   metadata: z.object({
-    parameters: imageParametersSchema,
+    // Recovery records describe API requests, whose image counts and sizes
+    // can exceed the studio composer limits. Submission still uses the
+    // original imageParametersSchema below.
+    parameters: imageParametersSchema.extend({
+      prompt: z.string(),
+      size: z.string(),
+      count: z.number().int().min(1).max(128),
+    }),
     styleId: z.string().nullable(),
     referenceCount: z.number().int().min(0).max(5),
     creativeContext: creativeContextSchema.optional(),
@@ -354,9 +361,13 @@ export async function createStudioTask(
 }
 
 export async function listStudioTasks(
-  signal: AbortSignal
+  signal: AbortSignal,
+  recoveryId?: string
 ): Promise<StudioTask[]> {
-  const response = await api.get('/api/image-playground/tasks', { signal })
+  const response = await api.get('/api/image-playground/tasks', {
+    signal,
+    ...(recoveryId ? { params: { include: recoveryId } } : {}),
+  })
   return z
     .array(studioTaskSchema)
     .parse((requireServerSuccess(response.data) as { data: unknown }).data)

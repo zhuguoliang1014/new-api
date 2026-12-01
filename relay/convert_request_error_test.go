@@ -1,17 +1,26 @@
 package relay
 
 import (
+	"bytes"
 	"cmp"
+	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"image"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -44,6 +53,301 @@ func (*imageReservation) Refund(*gin.Context)        {}
 func (*imageReservation) NeedsRefund() bool          { return false }
 
 func (s *imageReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+
+type brokenImageClientWriter struct {
+	gin.ResponseWriter
+	flushOnly bool
+}
+
+func (w *brokenImageClientWriter) Write(p []byte) (int, error) {
+	if w.flushOnly {
+		return w.ResponseWriter.Write(p)
+	}
+	return 0, io.ErrClosedPipe
+}
+func (w *brokenImageClientWriter) WriteString(s string) (int, error) {
+	if w.flushOnly {
+		return w.ResponseWriter.WriteString(s)
+	}
+	return 0, io.ErrClosedPipe
+}
+func (*brokenImageClientWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestImageHelperSettlesAfterClientDisconnect(t *testing.T) {
+	service.InitHttpClient()
+	var pngBytes bytes.Buffer
+	require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	imageData := base64.StdEncoding.EncodeToString(pngBytes.Bytes())
+	store, err := service.NewStudioTaskStore(t.TempDir(), nil)
+	require.NoError(t, err)
+	service.SetImageRecoveryStore(store)
+	t.Cleanup(func() { service.SetImageRecoveryStore(nil) })
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}))
+	oldLogDB := model.LOG_DB
+	model.LOG_DB = database
+	oldBatch, oldLog, oldRedis, oldStreamTimeout := common.BatchUpdateEnabled, common.LogConsumeEnabled, common.RedisEnabled, constant.StreamingTimeout
+	common.BatchUpdateEnabled, common.LogConsumeEnabled, common.RedisEnabled, constant.StreamingTimeout = false, true, false, 30
+	t.Cleanup(func() {
+		model.LOG_DB = oldLogDB
+		common.BatchUpdateEnabled, common.LogConsumeEnabled, common.RedisEnabled, constant.StreamingTimeout = oldBatch, oldLog, oldRedis, oldStreamTimeout
+	})
+	for _, tc := range []struct {
+		name                                 string
+		stream, sse, edit, before, bodyAbort bool
+		brokenWrite, brokenFlush             bool
+		connected                            bool
+		response, statusMapping              string
+		allowRetry                           bool
+		serverDeadline                       bool
+		status, charge                       int
+	}{
+		{name: "connected client still receives JSON", connected: true, charge: 20000},
+		{name: "connected client still receives SSE", connected: true, stream: true, sse: true, charge: 40000},
+		{name: "JSON disconnect before headers", charge: 20000},
+		{name: "multipart edit disconnect before headers", edit: true, charge: 20000},
+		{name: "disconnect while reading JSON body", bodyAbort: true, charge: 20000},
+		{name: "JSON returned to streaming client", stream: true, charge: 20000},
+		{name: "SSE drains all completions after disconnect", stream: true, sse: true, bodyAbort: true, charge: 40000},
+		{name: "SSE drains after client write failure", stream: true, sse: true, brokenWrite: true, charge: 40000},
+		{name: "SSE drains after client flush failure", stream: true, sse: true, brokenFlush: true, charge: 40000},
+		{name: "explicit rate limit retains failover", connected: true, status: http.StatusTooManyRequests, response: `{"error":{"type":"rate_limit_error","message":"rate limited"}}`, allowRetry: true},
+		{name: "disconnected client cannot retry rate limit", status: http.StatusTooManyRequests, response: `{"error":{"type":"rate_limit_error","message":"rate limited"}}`},
+		{name: "mapped proxy error stays uncertain", connected: true, status: http.StatusBadGateway, statusMapping: `{"502":"429"}`, response: `{"error":{"type":"upstream_error","message":"proxy error"}}`},
+		{name: "mapped rejection retains failover", connected: true, status: http.StatusTooManyRequests, statusMapping: `{"429":"502"}`, response: `{"error":{"type":"rate_limit_error","message":"rate limited"}}`, allowRetry: true},
+		{name: "upstream failure still refunds", status: http.StatusBadGateway, response: `{"error":{"type":"upstream_error","message":"generation failed"}}`},
+		{name: "malformed upstream answer is not replayed", response: `{"data":`, status: http.StatusOK},
+		{name: "invalid image cannot be charged without recoverable originals", connected: true, response: `{"data":[{"b64_json":"bm90IGFuIGltYWdl"}]}`, status: http.StatusOK},
+		{name: "cancelled before submission sends nothing", before: true},
+		{name: "JSON keeps worker deadline", connected: true, serverDeadline: true},
+		{name: "multipart keeps worker deadline", connected: true, edit: true, serverDeadline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := model.User{Username: tc.name, AffCode: common.NewRequestId(), Quota: 200000, Status: common.UserStatusEnabled}
+			require.NoError(t, database.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: common.NewRequestId(), RemainQuota: 200000, Status: common.TokenStatusEnabled}
+			require.NoError(t, database.Create(&token).Error)
+			channel := model.Channel{Name: tc.name, Type: constant.ChannelTypeOpenAI}
+			require.NoError(t, database.Create(&channel).Error)
+			clientContext, cancel := context.WithCancel(context.Background())
+			if tc.serverDeadline {
+				cancel()
+				clientContext, cancel = context.WithTimeout(context.Background(), 250*time.Millisecond)
+			}
+			defer cancel()
+			submitted := make(chan struct{}, 1)
+			deadlineObserved := make(chan bool, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, err := io.Copy(io.Discard, r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				submitted <- struct{}{}
+				if tc.serverDeadline {
+					select {
+					case <-r.Context().Done():
+						deadlineObserved <- true
+					case <-time.After(3 * time.Second):
+						deadlineObserved <- false
+					}
+					return
+				}
+				contentType, response := "application/json", tc.response
+				if response == "" {
+					response = `{"data":[{"b64_json":"` + imageData + `"}]}`
+				}
+				if tc.sse {
+					contentType = "text/event-stream"
+					response = fmt.Sprintf("data: {\"type\":\"image_generation.completed\",\"b64_json\":\"%s\"}\n\ndata: {\"type\":\"image_generation.completed\",\"b64_json\":\"%s\"}\n\ndata: [DONE]\n\n", imageData, imageData)
+				}
+				w.Header().Set("Content-Type", contentType)
+				if !tc.connected && !tc.brokenWrite && !tc.brokenFlush && !tc.bodyAbort {
+					cancel()
+				}
+				status := cmp.Or(tc.status, http.StatusOK)
+				w.WriteHeader(status)
+				if tc.bodyAbort {
+					_, _ = io.WriteString(w, response[:10])
+					w.(http.Flusher).Flush()
+					cancel()
+					response = response[10:]
+				}
+				_, _ = io.WriteString(w, response)
+			}))
+			t.Cleanup(upstream.Close)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			path, mode := "/v1/images/generations", relayconstant.RelayModeImagesGenerations
+			body := `{"model":"gpt-image-2","prompt":"cat","n":2}`
+			if tc.stream {
+				body = `{"model":"gpt-image-2","prompt":"cat","n":2,"stream":true}`
+			}
+			c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)).WithContext(clientContext)
+			c.Request.Header.Set("Content-Type", "application/json")
+			if tc.edit {
+				path, mode = "/v1/images/edits", relayconstant.RelayModeImagesEdits
+				var form strings.Builder
+				writer := multipart.NewWriter(&form)
+				require.NoError(t, writer.WriteField("model", "gpt-image-2"))
+				require.NoError(t, writer.WriteField("prompt", "cat"))
+				require.NoError(t, writer.WriteField("n", "2"))
+				file, err := writer.CreateFormFile("image", "reference.png")
+				require.NoError(t, err)
+				_, err = file.Write([]byte("fixture"))
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+				c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.String())).WithContext(clientContext)
+				c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			}
+			if tc.brokenWrite || tc.brokenFlush {
+				c.Writer = &brokenImageClientWriter{ResponseWriter: c.Writer, flushOnly: tc.brokenFlush}
+			}
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+			common.SetContextKey(c, constant.ContextKeyChannelKey, "fixture-key")
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-image-2")
+			request, err := helper.GetAndValidOpenAIImageRequest(c, mode)
+			require.NoError(t, err)
+			requestID := common.NewRequestId()
+			c.Set(common.RequestIdKey, requestID)
+			c.Set("status_code_mapping", tc.statusMapping)
+			common.SetContextKey(c, constant.ContextKeyChannelId, channel.Id)
+			info := &relaycommon.RelayInfo{Request: request, OriginModelName: "gpt-image-2", RelayMode: mode, RelayFormat: types.RelayFormatOpenAIImage,
+				RequestURLPath: path, IsStream: tc.stream,
+				RequestId: requestID, UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ForcePreConsume: true,
+				UserSetting: dto.UserSetting{QuotaWarningEnabled: common.GetPointer(false)},
+				PriceData:   hosttypes.PriceData{UsePrice: true, ModelPrice: 0.04, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+			}
+			require.Nil(t, service.PreConsumeBilling(c, 40000, info))
+			require.NoError(t, database.First(&user, user.Id).Error)
+			require.NoError(t, database.First(&token, token.Id).Error)
+			require.Equal(t, 160000, user.Quota)
+			require.Equal(t, 160000, token.RemainQuota)
+			originalRequest, originalWriter := c.Request, c.Writer
+			if tc.before {
+				cancel()
+			}
+			apiErr := ImageHelper(c, info)
+			if tc.serverDeadline {
+				require.True(t, <-deadlineObserved, "the worker deadline must cancel upstream I/O")
+			}
+			apiErr = RefundFailedRequestBilling(c, info, apiErr)
+			assert.Same(t, originalRequest, c.Request)
+			assert.Same(t, originalWriter, c.Writer)
+			if tc.charge == 0 {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, !tc.allowRetry, types.IsSkipRetryError(apiErr))
+				if tc.allowRetry {
+					assert.Equal(t, "retry", service.DecideRelayRetry(c, apiErr, 1).Action)
+				}
+				info.Billing.Refund(c) // A repeated failure cleanup must not credit twice.
+			} else {
+				require.Nil(t, apiErr)
+				require.NoError(t, info.Billing.Settle(tc.charge)) // Settlement is idempotent.
+				info.Billing.Refund(c)                             // A settled request cannot be refunded by later cleanup.
+				assert.Equal(t, !tc.connected, c.GetBool("image_client_disconnected"))
+				value, exists := common.GetContextKey(c, constant.ContextKeyConsumeLog)
+				require.True(t, exists)
+				consumeLog, ok := value.(*model.RecordConsumeLogParams)
+				require.True(t, ok)
+				assert.Equal(t, tc.charge, consumeLog.Quota)
+				assert.Equal(t, !tc.connected, ojson.Get(consumeLog.Other.JSONString(), "admin_info.image_client_disconnected").Bool())
+				if tc.connected {
+					assert.Greater(t, originalWriter.Size(), 0)
+				}
+			}
+			// Refunds are asynchronous; wait for the actual wallet and token rows.
+			require.Eventually(t, func() bool {
+				return database.First(&user, user.Id).Error == nil && database.First(&token, token.Id).Error == nil &&
+					user.Quota == 200000-tc.charge && token.RemainQuota == 200000-tc.charge && token.UsedQuota == tc.charge
+			}, 3*time.Second, time.Millisecond)
+			assert.Equal(t, tc.charge, user.UsedQuota)
+			require.NoError(t, database.First(&channel, channel.Id).Error)
+			assert.Equal(t, int64(tc.charge), channel.UsedQuota)
+			var logs []model.Log
+			require.NoError(t, database.Where("request_id = ?", requestID).Find(&logs).Error)
+			if tc.charge > 0 {
+				require.Len(t, logs, 1)
+				assert.Equal(t, tc.charge, logs[0].Quota)
+				assert.Equal(t, user.Id, logs[0].UserId)
+				assert.Equal(t, token.Id, logs[0].TokenId)
+				assert.Equal(t, model.LogTypeConsume, logs[0].Type)
+				assert.Equal(t, 1, user.RequestCount)
+				if !tc.stream {
+					task, err := store.GetAPIResult(user.Id, token.Id, requestID)
+					require.NoError(t, err)
+					assert.Equal(t, "ready", task.Status)
+					assert.Equal(t, requestID, ojson.Get(logs[0].Other, "image_recovery_id").String())
+					file, _, err := store.APIResultResponse(user.Id, token.Id, requestID)
+					require.NoError(t, err)
+					payload, err := io.ReadAll(file)
+					require.NoError(t, err)
+					require.NoError(t, file.Close())
+					assert.Contains(t, string(payload), imageData)
+				}
+			} else {
+				assert.Empty(t, logs)
+				assert.Zero(t, user.RequestCount)
+			}
+			if tc.before {
+				assert.Empty(t, submitted)
+				assert.Equal(t, 499, apiErr.StatusCode)
+			} else {
+				assert.Len(t, submitted, 1)
+			}
+		})
+	}
+}
+
+// Exercise both image transports with a real HTTP connection. Neither an
+// expired deadline nor cancellation while reading may leave upstream I/O live.
+func TestImageTransportHonorsServerContext(t *testing.T) {
+	service.InitHttpClient()
+	for _, contentType := range []string{"application/json", "multipart/form-data; boundary=fixture"} {
+		for _, readingBody := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/body=%t", contentType, readingBody), func(t *testing.T) {
+				submitted := make(chan struct{}, 1)
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					submitted <- struct{}{}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"data":[`)
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				}))
+				defer upstream.Close()
+				ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(5*time.Second))
+				if !readingBody {
+					cancel()
+					ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+				}
+				defer cancel()
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil).WithContext(ctx)
+				c.Request.Header.Set("Content-Type", contentType)
+				info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeImagesEdits, RequestURLPath: "/v1/images/edits", ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI, ChannelBaseUrl: upstream.URL, UpstreamModelName: "gpt-image-2"}}
+				adaptor := GetAdaptor(constant.APITypeOpenAI)
+				adaptor.Init(info)
+				response, err := adaptor.DoRequest(c, info, strings.NewReader("fixture"))
+				if !readingBody {
+					require.Error(t, err)
+					assert.Empty(t, submitted)
+					return
+				}
+				require.NoError(t, err)
+				resp, ok := response.(*http.Response)
+				require.True(t, ok)
+				require.NotNil(t, resp)
+				defer resp.Body.Close()
+				cancel()
+				_, err = io.ReadAll(resp.Body)
+				require.ErrorIs(t, err, context.Canceled)
+				assert.Len(t, submitted, 1)
+			})
+		}
+	}
+}
 
 func TestPlaygroundConvertsChatRequestsThroughPassThroughChannels(t *testing.T) {
 	service.InitHttpClient()

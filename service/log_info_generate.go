@@ -77,6 +77,13 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		return
 	}
 	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
+	if id := ctx.GetString("image_recovery_id"); id != "" {
+		other.SetPublic("image_recovery_id", id)
+		other.SetPublic("image_recovery_expires_at", ctx.GetInt64("image_recovery_expires_at"))
+	}
+	if ctx.GetBool("image_client_disconnected") {
+		other.SetAdmin("image_client_disconnected", true)
+	}
 	if ctx.GetString("responses_downstream_transport") == "websocket" {
 		other.SetPublic("downstream_transport", "websocket")
 		other.SetAdmin("downstream_transport", "websocket")

@@ -416,6 +416,11 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
+	if info.RelayMode == constant.RelayModeImagesEdits {
+		// ImageHelper owns this context after submission: client disconnects do
+		// not cancel generation, but the server's deadline must still stop I/O.
+		req = req.WithContext(c.Request.Context())
+	}
 	ApplyUpstreamBodyMetadata(req, requestBody)
 	// set form data
 	req.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))

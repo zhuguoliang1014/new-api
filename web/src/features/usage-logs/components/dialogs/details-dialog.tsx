@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
 /*
 Copyright (C) 2023-2026 QuantumNous
@@ -740,6 +741,34 @@ export function DetailsDialog(props: DetailsDialogProps) {
               value={props.log.request_id}
               mono
             />
+          )}
+          {other?.image_recovery_id && (
+            <DetailSection label={t('Saved image result')}>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Images are kept for 10 hours after submission. Retrieving them does not generate or charge again.'
+                )}
+              </p>
+              {other.image_recovery_expires_at &&
+              other.image_recovery_expires_at * 1000 <= Date.now() ? (
+                <span className='text-muted-foreground text-xs'>
+                  {t('Expired')}
+                </span>
+              ) : (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  render={
+                    <Link
+                      to='/image-playground'
+                      search={{ image_result: other.image_recovery_id }}
+                    />
+                  }
+                >
+                  {t('View saved images')}
+                </Button>
+              )}
+            </DetailSection>
           )}
           {props.log.upstream_request_id && (
             <DetailRow

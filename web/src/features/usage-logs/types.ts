@@ -200,6 +200,8 @@ export type RequestPluginAdminStep = {
 }
 
 export interface LogOtherData {
+  image_recovery_id?: string
+  image_recovery_expires_at?: number
   endpoint?: string
   endpoint_ratio?: number
   downstream_transport?: 'websocket' | 'http'
