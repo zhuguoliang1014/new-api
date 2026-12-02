@@ -48,7 +48,6 @@ import {
   updateBillingPreference,
   setSubscriptionFrozen,
 } from '@/features/subscriptions/api'
-import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import type {
   BillingPreference,
   PlanRecord,
@@ -61,6 +60,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { SubscriptionGroupPricing } from './subscription-group-pricing'
 import { SubscriptionHistoryDialog } from './subscription-history-dialog'
 
 function SubscriptionRow({
@@ -176,13 +176,7 @@ function SubscriptionRow({
             />
           </div>
 
-          <p className='text-muted-foreground mt-1 text-xs break-words'>
-            {t('Subscription groups: {{groups}}', {
-              groups: (
-                record.plan?.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP]
-              ).join('、'),
-            })}
-          </p>
+          <SubscriptionGroupPricing plan={record.plan} className='mt-1' />
 
           <div className='mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
             <span className='text-muted-foreground inline-flex items-center gap-1'>

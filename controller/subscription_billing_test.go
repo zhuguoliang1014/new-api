@@ -89,7 +89,7 @@ func subscriptionBillingDB(t *testing.T, committed ...bool) *gorm.DB {
 		common.RedisEnabled, common.BatchUpdateEnabled, common.MemoryCacheEnabled = oldRedis, oldBatch, oldMemory
 		require.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.Channel{}, &model.Log{}, &model.SystemTask{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.TopUp{}, &model.GiftQuota{}, &model.WalletGiftAllocation{}, &model.SubscriptionPlan{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.Channel{}, &model.Log{}, &model.SystemTask{}))
 	if useTransaction {
 		db = db.Begin()
 		require.NoError(t, db.Error)
@@ -1318,4 +1318,316 @@ func TestSubscriptionSalesLimitAPI(t *testing.T) {
 	plan.DisplaySoldCount = 6
 	require.Contains(t, request(true).Body.String(), `"success":false`)
 	require.Contains(t, request(false).Body.String(), `"success":false`)
+}
+
+// Exercise actual purchase snapshots, resolved default/special prices, persisted
+// reservations, tiered settlement and both ledgers through the public billing path.
+func TestSubscriptionPerGroupWalletPricing(t *testing.T) {
+	for _, tc := range []struct {
+		name, userGroup, group                                             string
+		rate, exchange                                                     float64
+		balance, tiered, refund, retry, gift, zeroModel, retryInsufficient bool
+	}{
+		{name: "stable keeps purchased 1x", group: model.DefaultSubscriptionGroup, rate: 1, exchange: 1},
+		{name: "default wallet price", group: "gpt-ultrafast", rate: 1.6, exchange: 1},
+		{name: "user special price", userGroup: "fast内测", group: "gpt-ultrafast", rate: 1.2, exchange: 1},
+		{name: "special price tiered", userGroup: "fast内测", group: "gpt-ultrafast", rate: 1.2, exchange: 1, tiered: true},
+		{name: "explicit zero price", group: "free-test", rate: 0, exchange: 1, tiered: true},
+		{name: "free model under paid wallet group", group: "gpt-ultrafast", rate: 1.6, exchange: 1, tiered: true, zeroModel: true},
+		{name: "failure refunds exact reservation", group: "gpt-ultrafast", rate: 1.6, exchange: 1, refund: true},
+		{name: "cross group retry uses frozen special price", userGroup: "fast内测", group: model.DefaultSubscriptionGroup, rate: 1.2, exchange: 1, tiered: true, retry: true},
+		{name: "non tiered retry reserves higher group price", group: model.DefaultSubscriptionGroup, rate: 1.6, exchange: 1, retry: true},
+		{name: "non tiered retry insufficient rejects before upstream", group: model.DefaultSubscriptionGroup, rate: 1.6, exchange: 1, retry: true, retryInsufficient: true},
+		{name: "gift cannot buy wallet priced group", group: "gpt-ultrafast", exchange: 1, gift: true},
+		{name: "non 1 to 1 CNY conversion", group: "gpt-ultrafast", rate: 3.2, exchange: 2},
+		{name: "balance purchase uses actual wallet debit", group: "gpt-ultrafast", rate: 1.6, exchange: 7.3, balance: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := subscriptionBillingDB(t, tc.refund)
+			oldSpecial := ratio_setting.GroupGroupRatio2JSONString()
+			oldPrice := operation_setting.Price
+			t.Cleanup(func() {
+				require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(oldSpecial))
+				operation_setting.Price = oldPrice
+			})
+			operation_setting.Price = tc.exchange
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"【新】GPT稳定号池":0.36,"gpt-ultrafast":0.4,"free-test":0}`))
+			require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"fast内测":{"gpt-ultrafast":0.3}}`))
+			user := model.User{Username: "group-price-user", Group: tc.userGroup, Quota: 300000000, Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: "group-price-key", RemainQuota: 100000, Status: common.TokenStatusEnabled}
+			require.NoError(t, db.Create(&token).Error)
+			plan := model.SubscriptionPlan{Title: "fixed group rules", Enabled: true, PriceAmount: 100, PriceCNY: 100, TotalAmount: 200000000, DurationUnit: "month", DurationValue: 1, QuotaResetPeriod: "never", AllowedGroups: []string{model.DefaultSubscriptionGroup, "gpt-ultrafast", "free-test"}, GroupBillingRules: map[string]string{"gpt-ultrafast": "wallet", "free-test": "wallet"}, BillingRatio: common.GetPointer(1.0)}
+			require.NoError(t, db.Create(&plan).Error)
+			if tc.refund {
+				// Refund is asynchronous. Use independent pooled transactions,
+				// never concurrently query a single MySQL *sql.Tx connection.
+				t.Cleanup(func() {
+					for _, table := range []any{&model.SubscriptionPreConsumeRecord{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.Token{}, &model.TopUp{}} {
+						require.NoError(t, db.Unscoped().Where("user_id = ?", user.Id).Delete(table).Error)
+					}
+					require.NoError(t, db.Unscoped().Delete(&user).Error)
+					require.NoError(t, db.Delete(&plan).Error)
+				})
+			}
+			t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+			if tc.gift {
+				_, err := model.CreateUserSubscriptionFromPlanTx(db, user.Id, &plan, "admin")
+				require.NoError(t, err)
+			} else if tc.balance {
+				require.NoError(t, model.PurchaseSubscriptionWithBalance(user.Id, plan.Id))
+			} else {
+				order := model.SubscriptionOrder{UserId: user.Id, PlanId: plan.Id, TradeNo: "group-price-order", Money: 100, Status: common.TopUpStatusPending, PaymentProvider: model.PaymentProviderEpay}
+				require.NoError(t, order.Insert())
+				require.NoError(t, model.CompleteSubscriptionOrder(order.TradeNo, "", model.PaymentProviderEpay, ""))
+			}
+			var sub model.UserSubscription
+			require.NoError(t, db.Where("user_id = ?", user.Id).First(&sub).Error)
+			originalSnapshot := sub.PlanSnapshot
+			if tc.retryInsufficient {
+				require.NoError(t, db.Model(&sub).Update("amount_total", 1200).Error)
+			}
+			// Later catalog edits cannot change either purchased rule or unit value.
+			require.NoError(t, db.Model(&plan).Updates(map[string]any{"price_cny": 999, "total_amount": 1, "group_billing_rules": `{"gpt-ultrafast":"plan"}`}).Error)
+			model.InvalidateSubscriptionPlanCache(plan.Id)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{RequestId: "per-group-price", UserId: user.Id, UserGroup: tc.userGroup, TokenId: token.Id, TokenKey: token.Key, UsingGroup: tc.group, OriginModelName: "text-test", ForcePreConsume: true, UserSetting: dto.UserSetting{QuotaWarningThreshold: -1}, PriceData: hosttypes.PriceData{PreConsumeQuotaBeforeGroup: common.GetPointer(1000.0)}}
+			info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
+			if tc.tiered {
+				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: `tier("base", p * 2)`, QuotaPerUnit: common.QuotaPerUnit, GroupRatio: info.PriceData.GroupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: 1000, EstimatedQuotaAfterGroup: common.QuotaRound(1000 * info.PriceData.GroupRatioInfo.GroupRatio)}
+			}
+			if tc.zeroModel {
+				info.PriceData.PreConsumeQuotaBeforeGroup = common.GetPointer(0.0)
+				info.PriceData.FreeModel = true
+				info.TieredBillingSnapshot.ExprString = `tier("free", fixed(0))`
+				info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup = 0
+				info.TieredBillingSnapshot.EstimatedQuotaAfterGroup = 0
+			}
+			if tc.tiered {
+				info.TieredBillingSnapshot.ExprHash = billingexpr.ExprHashString(info.TieredBillingSnapshot.ExprString)
+			}
+			reserve := common.QuotaRound(1000 * info.PriceData.GroupRatioInfo.GroupRatio)
+			if tc.zeroModel {
+				reserve = 0
+			}
+			require.Nil(t, service.PreConsumeBilling(c, reserve, info))
+			require.NotNil(t, info.Billing)
+			expectedReserve := common.QuotaRound(1000 * tc.rate)
+			if tc.zeroModel {
+				expectedReserve = 0
+			}
+			if tc.retry {
+				expectedReserve = 1000
+			}
+			if tc.gift {
+				assert.Equal(t, service.BillingSourceWallet, info.BillingSource)
+				expectedReserve = 400
+			} else {
+				assert.Equal(t, service.BillingSourceSubscription, info.BillingSource)
+				assert.Equal(t, expectedReserve, info.FinalPreConsumedQuota)
+				if !tc.retry {
+					assert.InDelta(t, tc.rate, info.SubscriptionBillingRatio, 1e-12)
+				}
+				// Replaying after live settings change must return the exact frozen rate,
+				// including a valid zero, rather than re-resolving the user's price.
+				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"gpt-ultrafast":0.9,"free-test":1}`))
+				require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"fast内测":{"gpt-ultrafast":0.8}}`))
+				replay, err := model.PreConsumeUserSubscriptionWithPricing(info.RequestId, user.Id, tc.group, 9999, 9999, true, model.SubscriptionPricingContext{UserGroup: tc.userGroup, WalletGroupRatio: 0.9})
+				require.NoError(t, err)
+				assert.EqualValues(t, expectedReserve, replay.PreConsumed)
+				assert.Equal(t, info.SubscriptionBillingRatio, replay.BillingRatio)
+				if tc.rate == 0 {
+					assert.True(t, replay.UsePlanRatio)
+				}
+			}
+			if tc.retry {
+				c.Set("auto_group", "gpt-ultrafast")
+				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
+				require.Nil(t, service.ValidateSubscriptionBillingGroup(info))
+				retryErr := service.PrepareTieredBillingForSelectedGroup(c, info)
+				if tc.retryInsufficient {
+					require.NotNil(t, retryErr)
+					assert.Equal(t, kittypes.ErrorCodeInsufficientUserQuota, retryErr.GetErrorCode())
+					assert.Equal(t, 1000, info.Billing.GetPreConsumedQuota())
+					require.NoError(t, db.First(&sub, sub.Id).Error)
+					assert.EqualValues(t, 1000, sub.AmountUsed)
+					require.NoError(t, db.First(&token, token.Id).Error)
+					assert.Equal(t, 99000, token.RemainQuota)
+					return // the relay stops on retryErr, before invoking upstream
+				}
+				require.Nil(t, retryErr)
+				if tc.tiered {
+					assert.InDelta(t, tc.rate, info.TieredBillingSnapshot.GroupRatio, 1e-12)
+				} else {
+					assert.Equal(t, 1600, info.PriceData.QuotaToPreConsume)
+				}
+				expectedReserve = common.QuotaRound(1000 * tc.rate)
+				assert.Equal(t, expectedReserve, info.Billing.GetPreConsumedQuota())
+			}
+			actual := common.QuotaRound(500 * tc.rate)
+			if tc.zeroModel {
+				actual = 0
+			}
+			if tc.gift {
+				actual = 200
+			}
+			if tc.refund {
+				info.Billing.Refund(c)
+				require.Eventually(t, func() bool {
+					var got model.Token
+					return db.First(&got, token.Id).Error == nil && got.RemainQuota == 100000
+				}, time.Second, 10*time.Millisecond)
+				actual = 0
+			} else {
+				if tc.tiered {
+					ok, quota, _ := service.TryTieredSettle(info, billingexpr.TokenParams{P: 500})
+					require.True(t, ok)
+					assert.Equal(t, actual, quota)
+				}
+				require.NoError(t, info.Billing.Settle(actual))
+				require.NoError(t, info.Billing.Settle(actual))
+			}
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			require.NoError(t, db.First(&token, token.Id).Error)
+			assert.Equal(t, 100000-actual, token.RemainQuota)
+			if tc.gift {
+				assert.Zero(t, sub.AmountUsed)
+			} else {
+				assert.EqualValues(t, actual, sub.AmountUsed)
+			}
+			assert.Equal(t, originalSnapshot, sub.PlanSnapshot)
+		})
+	}
+}
+
+func TestSubscriptionGroupBillingRulesAPI(t *testing.T) {
+	db := subscriptionBillingDB(t)
+	confirmPaymentComplianceForTest(t)
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"【新】GPT稳定号池":0.36,"new-priced-group":0.4}`))
+	plan := model.SubscriptionPlan{Title: "per group rules API", PriceAmount: 100, PriceCNY: 100, TotalAmount: 200000000, DurationUnit: "month", DurationValue: 1, AllowedGroups: []string{model.DefaultSubscriptionGroup, "new-priced-group"}, GroupBillingRules: map[string]string{"new-priced-group": "wallet"}, PurchaseUnitValue: common.GetPointer(999.0), PurchaseUnitValueStatus: "valid", PurchaseBalanceUnitPrice: common.GetPointer(999.0)}
+	save := func(p model.SubscriptionPlan, update bool) *httptest.ResponseRecorder {
+		body, err := common.Marshal(AdminUpsertSubscriptionPlanRequest{Plan: p})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/admin/plans", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		if update {
+			c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(plan.Id)}}
+			AdminUpdateSubscriptionPlan(c)
+		} else {
+			AdminCreateSubscriptionPlan(c)
+		}
+		return rec
+	}
+	created := save(plan, false)
+	require.Contains(t, created.Body.String(), `"success":true`)
+	assert.NotContains(t, created.Body.String(), `purchase_unit_value`)
+	assert.NotContains(t, created.Body.String(), `purchase_balance_unit_price`)
+	require.NoError(t, db.Where("title = ?", plan.Title).First(&plan).Error)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+	assert.Equal(t, map[string]string{"new-priced-group": "wallet"}, plan.GroupBillingRules)
+	sub, err := model.CreateUserSubscriptionFromPlanTx(db, 123, &plan, "admin")
+	require.NoError(t, err)
+	original := sub.PlanSnapshot
+	for _, tc := range []struct {
+		name  string
+		rules map[string]string
+		total int64
+		reset string
+	}{
+		{name: "unknown mode", rules: map[string]string{"new-priced-group": "0.4"}, total: 200000000},
+		{name: "outside allowed groups", rules: map[string]string{"another-group": "wallet"}, total: 200000000},
+		{name: "unlimited cannot convert", rules: map[string]string{"new-priced-group": "wallet"}},
+		{name: "reset cannot convert", rules: map[string]string{"new-priced-group": "wallet"}, total: 200000000, reset: "daily"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := plan
+			request.GroupBillingRules = tc.rules
+			request.TotalAmount = tc.total
+			request.QuotaResetPeriod = tc.reset
+			require.Contains(t, save(request, true).Body.String(), `"success":false`)
+		})
+	}
+	legacyClient := plan
+	legacyClient.GroupBillingRules = nil
+	legacyClient.PurchaseUnitValue = common.GetPointer(888.0)
+	legacyClient.PurchaseUnitValueStatus = "valid"
+	require.Contains(t, save(legacyClient, true).Body.String(), `"success":true`)
+	var persisted model.SubscriptionPlan
+	require.NoError(t, db.First(&persisted, plan.Id).Error)
+	assert.Equal(t, plan.GroupBillingRules, persisted.GroupBillingRules)
+	require.NoError(t, db.First(sub, sub.Id).Error)
+	assert.Equal(t, original, sub.PlanSnapshot)
+	clear := plan
+	clear.GroupBillingRules = map[string]string{}
+	require.Contains(t, save(clear, true).Body.String(), `"success":true`)
+	persisted = model.SubscriptionPlan{}
+	require.NoError(t, db.First(&persisted, plan.Id).Error)
+	assert.Empty(t, persisted.GroupBillingRules)
+	require.NoError(t, db.First(sub, sub.Id).Error)
+	assert.Equal(t, original, sub.PlanSnapshot)
+}
+
+func TestSubscriptionReservationReplayKeepsFrozenGroupAccess(t *testing.T) {
+	db := subscriptionBillingDB(t)
+	plan := model.SubscriptionPlan{
+		Title: "Stored group pricing", AllowedGroups: []string{model.DefaultSubscriptionGroup, "wallet-priced-group"},
+		GroupBillingRules: map[string]string{"wallet-priced-group": "wallet"}, BillingRatio: common.GetPointer(1.0),
+	}
+	require.NoError(t, db.Create(&plan).Error)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+	snapshot, err := common.Marshal(plan)
+	require.NoError(t, err)
+	sub := model.UserSubscription{
+		UserId: 123, PlanId: plan.Id, PlanSnapshot: string(snapshot), Source: "hupijiao",
+		Status: "active", EndTime: common.GetTimestamp() + 3600, AmountTotal: 1000, AmountUsed: 70,
+	}
+	require.NoError(t, db.Create(&sub).Error)
+	for i, originalGroup := range []string{"", model.DefaultSubscriptionGroup} {
+		requestID := fmt.Sprintf("old-reservation-%d", i)
+		require.NoError(t, db.Create(&model.SubscriptionPreConsumeRecord{
+			RequestId: requestID, UserId: sub.UserId, UserSubscriptionId: sub.Id,
+			PreConsumed: 35, BillingRatio: common.GetPointer(1.0), UsingGroup: originalGroup, Status: "consumed",
+		}).Error)
+		replayed, err := model.PreConsumeUserSubscriptionWithPricing(requestID, sub.UserId, model.DefaultSubscriptionGroup, 1000, 1000, false)
+		require.NoError(t, err)
+		assert.EqualValues(t, 35, replayed.PreConsumed)
+		assert.Equal(t, []string{model.DefaultSubscriptionGroup}, replayed.AllowedGroups)
+		_, err = model.PreConsumeUserSubscriptionWithPricing(requestID, sub.UserId, "wallet-priced-group", 1000, 1000, false)
+		require.Error(t, err, "a replay must not acquire a wallet group price absent from its reservation")
+	}
+	require.NoError(t, db.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 70, sub.AmountUsed)
+}
+
+func TestSubscriptionWalletPricingCheckoutRequiresValue(t *testing.T) {
+	db := subscriptionBillingDB(t)
+	user := model.User{Username: "valued-checkout", Quota: 10000}
+	require.NoError(t, db.Create(&user).Error)
+	plan := model.SubscriptionPlan{Title: "fixed wallet pricing checkout", Enabled: true, PriceCNY: 100, PriceAmount: 0, TotalAmount: 200000000, AllowedGroups: []string{model.DefaultSubscriptionGroup}, GroupBillingRules: map[string]string{model.DefaultSubscriptionGroup: "wallet"}}
+	require.NoError(t, db.Create(&plan).Error)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+	for _, tc := range []struct {
+		provider string
+		money    float64
+	}{
+		{model.PaymentProviderStripe, 100}, {model.PaymentProviderCreem, 100}, {model.PaymentProviderWaffoPancake, 100}, {model.PaymentProviderEpay, 99}, {model.PaymentProviderEpay, 0},
+	} {
+		order := model.SubscriptionOrder{UserId: user.Id, PlanId: plan.Id, TradeNo: "invalid-wallet-checkout", Status: common.TopUpStatusPending, PaymentProvider: tc.provider, Money: tc.money}
+		require.Error(t, order.Insert())
+	}
+	require.Error(t, model.PurchaseSubscriptionWithBalance(user.Id, plan.Id))
+	var orders, subs int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&orders).Error)
+	assert.Zero(t, orders)
+	require.NoError(t, db.Model(&model.UserSubscription{}).Count(&subs).Error)
+	assert.Zero(t, subs)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 10000, user.Quota)
+	// Pure plan rules preserve the old payment methods, including legacy products.
+	require.NoError(t, db.Model(&plan).Update("group_billing_rules", `{}`).Error)
+	order := model.SubscriptionOrder{UserId: user.Id, PlanId: plan.Id, TradeNo: "legacy-checkout", Status: common.TopUpStatusPending, PaymentProvider: model.PaymentProviderStripe, Money: 100}
+	require.NoError(t, order.Insert())
 }

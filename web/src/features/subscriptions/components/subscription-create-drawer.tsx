@@ -1,11 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ChevronDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { DateTimePicker } from '@/components/datetime-picker'
 import {
   SideDrawerSection,
   SideDrawerSectionHeader,
@@ -15,11 +13,6 @@ import {
   sideDrawerFooterClassName,
 } from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from '@/components/ui/collapsible'
 import {
   Form,
   FormControl,
@@ -54,13 +47,16 @@ import {
 } from '../lib'
 import type { PlanRecord } from '../types'
 import { PlanAdvancedFields } from './plan-advanced-fields'
+import { PlanDurationFields } from './plan-duration-fields'
+import { PlanFormDisclosure } from './plan-form-disclosure'
 import { PlanFreezeCardsField } from './plan-freeze-cards-field'
 import { PlanGroupFields } from './plan-group-fields'
 import { PlanPricingFields } from './plan-pricing-fields'
 import { PlanPromotionFields } from './plan-promotion-fields'
+import { PlanSalesFields } from './plan-sales-fields'
 import { useSubscriptions } from './subscriptions-provider'
 
-const NEW_GPT_MONTHLY_PLAN: PlanCreateFormValues = {
+const NEW_MONTHLY_PLAN: PlanCreateFormValues = {
   ...PLAN_CREATE_FORM_DEFAULTS,
   enabled: false,
   pricing_ratio: 0.29,
@@ -73,85 +69,129 @@ interface Props {
   currentRow?: PlanRecord
 }
 
-export function SubscriptionCreateDrawer({
-  open,
-  onOpenChange,
-  currentRow,
-}: Props) {
+type OptionalSection = 'promotion' | 'sales' | 'advanced' | 'duration'
+const PROMOTION_FIELDS = new Set([
+  'discount_rate',
+  'discount_starts_at',
+  'discount_ends_at',
+])
+const SALES_FIELDS = new Set([
+  'limited_sale',
+  'sales_limit',
+  'max_purchase_per_user',
+  'starts_at',
+  'expires_at',
+])
+const DURATION_FIELDS = new Set([
+  'duration_unit',
+  'duration_value',
+  'custom_seconds',
+])
+const PRIMARY_FIELDS = new Set([
+  'title',
+  'price_cny',
+  'price_amount',
+  'pricing_ratio',
+  'allowed_groups',
+  'group_billing_rules',
+  'duration_unit',
+  'duration_value',
+  'custom_seconds',
+  'enabled',
+])
+
+export function SubscriptionCreateDrawer(props: Props) {
   const { t } = useTranslation()
-  const isEdit = !!currentRow?.plan?.id
+  const isEdit = !!props.currentRow?.plan?.id
   const { triggerRefresh } = useSubscriptions()
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [sections, setSections] = useState<OptionalSection[]>([])
   const [groupOptions, setGroupOptions] = useState<string[]>([])
-
+  const [groupsFailed, setGroupsFailed] = useState(false)
+  const [groupLoadAttempt, setGroupLoadAttempt] = useState(0)
   const quotaPerUnit = useSystemConfigStore(
     (s) => s.config.currency.quotaPerUnit || 500000
   )
-
-  const schema = getPlanCreateFormSchema(t)
   const form = useForm<PlanCreateFormValues>({
-    resolver: zodResolver(schema) as unknown as Resolver<PlanCreateFormValues>,
-    defaultValues: NEW_GPT_MONTHLY_PLAN,
+    resolver: zodResolver(
+      getPlanCreateFormSchema(t, props.currentRow?.plan)
+    ) as unknown as Resolver<PlanCreateFormValues>,
+    defaultValues: NEW_MONTHLY_PLAN,
   })
 
   useEffect(() => {
-    if (open) {
-      setAdvancedOpen(false)
-      if (currentRow?.plan) {
-        form.reset(planToCreateFormValues(currentRow.plan, quotaPerUnit))
-      } else {
-        form.reset(NEW_GPT_MONTHLY_PLAN)
-      }
-      getGroups()
-        .then((res) => {
-          if (res.success) setGroupOptions(res.data || [])
-        })
-        .catch(() => {})
+    if (!props.open) return
+    const plan = props.currentRow?.plan
+    form.reset(
+      plan ? planToCreateFormValues(plan, quotaPerUnit) : NEW_MONTHLY_PLAN
+    )
+    const initial: OptionalSection[] = []
+    if (plan?.discount_rate != null && plan.discount_rate < 1) {
+      initial.push('promotion')
     }
-  }, [open, currentRow, form, quotaPerUnit])
+    if (
+      plan?.limited_sale ||
+      plan?.sales_limit ||
+      plan?.max_purchase_per_user ||
+      plan?.starts_at ||
+      plan?.expires_at
+    ) {
+      initial.push('sales')
+    }
+    setSections(initial)
+  }, [props.open, props.currentRow, form, quotaPerUnit])
 
-  const usdQuotaAmount = form.watch('price_amount')
+  useEffect(() => {
+    if (!props.open) return
+    let active = true
+    setGroupsFailed(false)
+    setGroupOptions([])
+    getGroups()
+      .then((res) => {
+        const response = requireServerSuccess(res)
+        if (active) setGroupOptions(response.data || [])
+      })
+      .catch(() => {
+        if (active) setGroupsFailed(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [props.open, groupLoadAttempt])
+
+  const quotaInput = form.watch('price_amount')
   const pricingQuotaUSD =
-    currentRow?.plan && Number(usdQuotaAmount) === currentRow.plan.price_amount
-      ? currentRow.plan.total_amount / quotaPerUnit
-      : Number(usdQuotaAmount || 0)
+    props.currentRow?.plan &&
+    Number(quotaInput) === props.currentRow.plan.price_amount
+      ? props.currentRow.plan.total_amount / quotaPerUnit
+      : Number(quotaInput || 0)
+
+  const changeSection = (section: OptionalSection, open: boolean) => {
+    setSections((current) =>
+      open
+        ? [...new Set([...current, section])]
+        : current.filter((value) => value !== section)
+    )
+  }
 
   const onSubmit = async (values: PlanCreateFormValues) => {
-    // 促销窗口校验：结束时间必须晚于开始时间（两者都设置的情况下）
-    if (
-      values.starts_at &&
-      values.expires_at &&
-      values.expires_at <= values.starts_at
-    ) {
-      toast.error(t('Sale end time must be later than start time'))
-      return
-    }
-
     setIsSubmitting(true)
     try {
       const payload = createFormValuesToPayload(
         values,
         quotaPerUnit,
-        currentRow?.plan
+        props.currentRow?.plan
       )
-      if (isEdit && currentRow?.plan?.id) {
-        const res = requireServerSuccess(
-          await updatePlan(currentRow.plan.id, payload)
+      if (isEdit && props.currentRow?.plan?.id) {
+        requireServerSuccess(
+          await updatePlan(props.currentRow.plan.id, payload)
         )
-        if (res.success) {
-          toast.success(t('Update succeeded'))
-          onOpenChange(false)
-          triggerRefresh()
-        }
       } else {
-        const res = requireServerSuccess(await createPlan(payload))
-        if (res.success) {
-          toast.success(t('Create succeeded'))
-          onOpenChange(false)
-          triggerRefresh()
-        }
+        requireServerSuccess(await createPlan(payload))
       }
+      toast.success(isEdit ? t('Update succeeded') : t('Create succeeded'))
+      props.onOpenChange(false)
+      triggerRefresh()
     } catch (error) {
       handleServerError(error, t('Request failed'))
     } finally {
@@ -160,36 +200,25 @@ export function SubscriptionCreateDrawer({
   }
 
   const onInvalid = (errors: FieldErrors<PlanCreateFormValues>) => {
-    const visible = new Set([
-      'title',
-      'allowed_groups',
-      'subtitle',
-      'freeze_cards',
-      'price_cny',
-      'price_amount',
-      'pricing_ratio',
-      'discount_rate',
-      'discount_starts_at',
-      'discount_ends_at',
-      'enabled',
-      'limited_sale',
-      'sales_limit',
-      'max_purchase_per_user',
-    ])
-    if (Object.keys(errors).some((key) => !visible.has(key))) {
-      setAdvancedOpen(true)
+    const reveal = new Set<OptionalSection>()
+    for (const field of Object.keys(errors)) {
+      if (DURATION_FIELDS.has(field)) reveal.add('duration')
+      else if (PROMOTION_FIELDS.has(field)) reveal.add('promotion')
+      else if (SALES_FIELDS.has(field)) reveal.add('sales')
+      else if (!PRIMARY_FIELDS.has(field)) reveal.add('advanced')
     }
+    setSections((current) => [...new Set([...current, ...reveal])])
   }
 
   return (
     <Sheet
-      open={open}
-      onOpenChange={(v) => {
-        onOpenChange(v)
-        if (!v) form.reset()
+      open={props.open}
+      onOpenChange={(open) => {
+        props.onOpenChange(open)
+        if (!open) form.reset()
       }}
     >
-      <SheetContent className={sideDrawerContentClassName('sm:max-w-[680px]')}>
+      <SheetContent className={sideDrawerContentClassName('sm:max-w-[720px]')}>
         <SheetHeader className={sideDrawerHeaderClassName()}>
           <SheetTitle>
             {isEdit ? t('Update plan info') : t('Create new subscription plan')}
@@ -200,22 +229,19 @@ export function SubscriptionCreateDrawer({
                   'Update future purchases. Existing subscriptions keep their original terms.'
                 )
               : t(
-                  'Set a regular price, choose a multiplier, then add a promotion if needed.'
+                  'Set a name, price and quota, then choose how each group charges.'
                 )}
           </SheetDescription>
         </SheetHeader>
-
         <Form {...form}>
           <form
             id='subscription-create-form'
+            noValidate
             onSubmit={form.handleSubmit(onSubmit, onInvalid)}
             className={sideDrawerFormClassName()}
           >
             <SideDrawerSection>
-              <SideDrawerSectionHeader
-                title={t('Basic Info')}
-                description={t('Give the plan a name customers can recognize.')}
-              />
+              <SideDrawerSectionHeader title={t('Plan essentials')} />
               <FormField
                 control={form.control}
                 name='title'
@@ -229,264 +255,129 @@ export function SubscriptionCreateDrawer({
                   </FormItem>
                 )}
               />
-              <FormField
-                control={form.control}
-                name='subtitle'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Plan Subtitle')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder={t('e.g. Suitable for light usage')}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </SideDrawerSection>
-            <SideDrawerSection>
-              <PlanGroupFields groupOptions={groupOptions} />
-              <PlanFreezeCardsField />
-            </SideDrawerSection>
-            <SideDrawerSection>
               <PlanPricingFields
-                key={`${open}-${currentRow?.plan.id ?? 'new'}`}
+                key={`${props.open}-${props.currentRow?.plan.id ?? 'new'}`}
                 quotaUSD={pricingQuotaUSD}
                 initialAutomatic={
-                  !isEdit || currentRow?.plan.minimum_effective_ratio != null
+                  !isEdit ||
+                  props.currentRow?.plan.minimum_effective_ratio != null
                 }
               />
-            </SideDrawerSection>
-            <SideDrawerSection>
-              <PlanPromotionFields
-                compact
-                quotaUSD={pricingQuotaUSD}
-                priceCNY={Number(form.watch('price_cny') || 0)}
-                billingRatio={Number(form.watch('billing_ratio') ?? 1)}
+              <PlanDurationFields
+                open={sections.includes('duration')}
+                onOpenChange={(open) => changeSection('duration', open)}
               />
             </SideDrawerSection>
             <SideDrawerSection>
               <SideDrawerSectionHeader
+                title={t('Groups & charging')}
+                description={t(
+                  'Choose which groups share this quota and how each one charges.'
+                )}
+              />
+              <PlanGroupFields groupOptions={groupOptions} />
+              {groupsFailed && (
+                <div
+                  className='text-destructive flex items-center justify-between gap-3 text-xs'
+                  role='alert'
+                >
+                  <span>
+                    {t(
+                      'Could not load groups. Existing selections are preserved.'
+                    )}
+                  </span>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={() =>
+                      setGroupLoadAttempt((attempt) => attempt + 1)
+                    }
+                  >
+                    {t('Retry')}
+                  </Button>
+                </div>
+              )}
+            </SideDrawerSection>
+            <div className='space-y-3'>
+              <PlanFormDisclosure
+                title={t('Scheduled price discount')}
+                description={t(
+                  'Optional. Change the selling price for a limited time; included quota stays the same.'
+                )}
+                open={sections.includes('promotion')}
+                onOpenChange={(open) => changeSection('promotion', open)}
+              >
+                <PlanPromotionFields
+                  compact
+                  hideHeading
+                  quotaUSD={pricingQuotaUSD}
+                  priceCNY={Number(form.watch('price_cny') || 0)}
+                  billingRatio={Number(form.watch('billing_ratio') ?? 1)}
+                />
+              </PlanFormDisclosure>
+              <PlanFormDisclosure
                 title={t('Sales & inventory')}
                 description={t(
-                  'Control publication, sale dates and available stock separately from discounts.'
+                  'Default: unlimited stock, no purchase limit or sale dates.'
                 )}
-              />
-              <FormField
-                control={form.control}
-                name='enabled'
-                render={({ field }) => (
-                  <FormItem className='flex items-center justify-between gap-4'>
-                    <div>
-                      <FormLabel>{t('Publish plan')}</FormLabel>
-                      <FormDescription>
-                        {t(
-                          'When off, this plan is visible to administrators only.'
-                        )}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
+                open={sections.includes('sales')}
+                onOpenChange={(open) => changeSection('sales', open)}
+              >
+                <PlanSalesFields />
+              </PlanFormDisclosure>
+              <PlanFormDisclosure
+                title={t('Advanced Settings')}
+                description={t(
+                  'Subtitle, freeze cards, quota resets, billing multiplier and other settings.'
                 )}
-              />
-              <FormField
-                control={form.control}
-                name='limited_sale'
-                render={({ field }) => (
-                  <FormItem className='flex items-center justify-between gap-4'>
-                    <div>
-                      <FormLabel>{t('Limited edition')}</FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Enable only when you want to control the total number sold.'
-                        )}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={(checked) => {
-                          field.onChange(checked)
-                          if (!checked) {
-                            form.setValue('sales_limit', 0, {
-                              shouldDirty: true,
-                            })
-                          }
-                        }}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
-              <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-                {form.watch('limited_sale') && (
-                  <FormField
-                    control={form.control}
-                    name='sales_limit'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Total Sales Limit')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            type='number'
-                            min={0}
-                            max={2147483647}
-                            step={1}
-                            onChange={(e) =>
-                              field.onChange(
-                                e.target.value === ''
-                                  ? 0
-                                  : Number(e.target.value)
-                              )
-                            }
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {form.watch('limited_sale')
-                            ? t(
-                                'For limited editions, 0 means no stock. Paid orders, pending payments and display sales count toward the total.'
-                              )
-                            : t(
-                                '0 means unlimited. Paid orders, pending payments and display sales count toward this limit; gifts do not.'
-                              )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
+                open={sections.includes('advanced')}
+                onOpenChange={(open) => changeSection('advanced', open)}
+              >
                 <FormField
                   control={form.control}
-                  name='max_purchase_per_user'
+                  name='subtitle'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Purchase Limit')}</FormLabel>
+                    <FormItem className='mb-4'>
+                      <FormLabel>{t('Plan Subtitle')}</FormLabel>
                       <FormControl>
                         <Input
                           {...field}
-                          type='number'
-                          min={0}
-                          step={1}
-                          onChange={(event) =>
-                            field.onChange(Number(event.target.value))
-                          }
+                          placeholder={t('e.g. Suitable for light usage')}
                         />
                       </FormControl>
-                      <FormDescription>
-                        {t('0 means unlimited')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
-              <Collapsible>
-                <CollapsibleTrigger
-                  render={
-                    <Button
-                      variant='ghost'
-                      className='text-muted-foreground w-full justify-between px-0'
-                    />
-                  }
-                >
-                  {t('Sale dates (optional)')}
-                  <ChevronDown className='size-4' />
-                </CollapsibleTrigger>
-                <CollapsibleContent className='space-y-3 pt-3'>
-                  <p className='text-muted-foreground text-xs'>
-                    {t(
-                      'These dates control when purchases are allowed. Set promotion dates above to restore the regular price automatically.'
-                    )}
-                  </p>
-                  <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-                    <FormField
-                      control={form.control}
-                      name='starts_at'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Sale Start Time')}</FormLabel>
-                          <FormControl>
-                            <DateTimePicker
-                              value={
-                                field.value
-                                  ? new Date(field.value * 1000)
-                                  : undefined
-                              }
-                              onChange={(date) =>
-                                field.onChange(
-                                  date ? Math.floor(date.getTime() / 1000) : 0
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name='expires_at'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Sale End Time')}</FormLabel>
-                          <FormControl>
-                            <DateTimePicker
-                              value={
-                                field.value
-                                  ? new Date(field.value * 1000)
-                                  : undefined
-                              }
-                              onChange={(date) =>
-                                field.onChange(
-                                  date ? Math.floor(date.getTime() / 1000) : 0
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            </SideDrawerSection>
-            <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-              <CollapsibleTrigger
-                render={
-                  <Button
-                    variant='ghost'
-                    className='h-auto w-full justify-between px-0 py-2 whitespace-normal'
-                  />
-                }
-              >
-                <span className='min-w-0 text-start whitespace-normal'>
-                  <span className='block font-semibold'>
-                    {t('Advanced Settings')}
-                  </span>
-                  <span className='text-muted-foreground mt-1 block text-xs font-normal'>
-                    {t(
-                      'Models, validity, quota resets, display sales and price floor'
-                    )}
-                  </span>
-                </span>
-                <ChevronDown className='size-4 shrink-0' />
-              </CollapsibleTrigger>
-              <CollapsibleContent>
+                <PlanFreezeCardsField />
                 <PlanAdvancedFields groupOptions={groupOptions} />
-              </CollapsibleContent>
-            </Collapsible>
+              </PlanFormDisclosure>
+            </div>
+            <FormField
+              control={form.control}
+              name='enabled'
+              render={({ field }) => (
+                <FormItem className='bg-muted/30 flex items-center justify-between gap-4 rounded-lg border px-4 py-3'>
+                  <div>
+                    <FormLabel>{t('Publish plan')}</FormLabel>
+                    <FormDescription>
+                      {t(
+                        'When off, this plan is visible to administrators only.'
+                      )}
+                    </FormDescription>
+                  </div>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
           </form>
         </Form>
-
         <SheetFooter className={sideDrawerFooterClassName()}>
           <SheetClose render={<Button variant='outline' />}>
             {t('Close')}

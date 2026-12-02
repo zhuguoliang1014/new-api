@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -204,7 +205,13 @@ type SubscriptionPlan struct {
 
 	// AllowedGroups matches the resolved API key group. Missing legacy values
 	// use DefaultSubscriptionGroup, including purchased plan snapshots.
-	AllowedGroups []string `json:"allowed_groups" gorm:"serializer:json;type:text"`
+	AllowedGroups     []string          `json:"allowed_groups" gorm:"serializer:json;type:text"`
+	GroupBillingRules map[string]string `json:"group_billing_rules" gorm:"serializer:json;type:text"`
+
+	// Receipt-only fields: persisted inside PlanSnapshot, never catalog columns.
+	PurchaseUnitValue        *float64 `json:"purchase_unit_value,omitempty" gorm:"-"`
+	PurchaseBalanceUnitPrice *float64 `json:"purchase_balance_unit_price,omitempty" gorm:"-"`
+	PurchaseUnitValueStatus  string   `json:"purchase_unit_value_status,omitempty" gorm:"-"`
 
 	// Deprecated: retained for legacy snapshots and their billing-rate semantics.
 	// Model-provider restrictions no longer control subscription eligibility.
@@ -336,6 +343,10 @@ func (o *SubscriptionOrder) Insert() error {
 		if quote.DiscountFactor(quoteTime) < 1 && (o.PaymentProvider == PaymentProviderStripe || o.PaymentProvider == PaymentProviderCreem) {
 			return common.NewMessage("Scheduled discounts require a payment method with dynamic pricing")
 		}
+		quote.freezePurchaseUnitValue(o.PaymentProvider, o.Money)
+		if err := quote.validatePurchaseGroupPricing(); err != nil {
+			return err
+		}
 		o.PlanSnapshot, err = encodeSubscriptionPlan(&quote)
 		if err != nil {
 			return err
@@ -412,9 +423,13 @@ func (s *UserSubscription) BeforeUpdate(tx *gorm.DB) error {
 }
 
 type SubscriptionSummary struct {
-	Subscription *UserSubscription `json:"subscription"`
-	PlanTitle    string            `json:"plan_title,omitempty"`
-	Plan         *SubscriptionPlan `json:"-"`
+	Subscription             *UserSubscription `json:"subscription"`
+	PlanTitle                string            `json:"plan_title,omitempty"`
+	Plan                     *SubscriptionPlan `json:"-"`
+	GroupBillingRules        map[string]string `json:"group_billing_rules"`
+	PurchaseUnitValue        *float64          `json:"purchase_unit_value,omitempty"`
+	PurchaseUnitValueStatus  string            `json:"purchase_unit_value_status"`
+	PurchaseBalanceUnitPrice *float64          `json:"purchase_balance_unit_price,omitempty"`
 }
 
 type SubscriptionResetResult struct {
@@ -657,7 +672,13 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if plan.AllowWalletOverflow != nil {
 		allowWalletOverflow = *plan.AllowWalletOverflow
 	}
-	snapshot, err := encodeSubscriptionPlan(plan)
+	snapshotPlan := *plan
+	if source == "admin" {
+		snapshotPlan.PurchaseUnitValue = nil
+		snapshotPlan.PurchaseBalanceUnitPrice = nil
+		snapshotPlan.PurchaseUnitValueStatus = "gift"
+	}
+	snapshot, err := encodeSubscriptionPlan(&snapshotPlan)
 	if err != nil {
 		return nil, err
 	}
@@ -1014,6 +1035,10 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 			return common.NewMessage("Subscription plan is outside its sale window")
 		}
 		quote := plan.PurchaseQuote(common.GetTimestamp())
+		quote.freezePurchaseUnitValue(PaymentProviderBalance, quote.PriceAmount)
+		if err := quote.validatePurchaseGroupPricing(); err != nil {
+			return err
+		}
 		plan = &quote
 		if len(expectedPrice) > 0 {
 			if err := plan.CheckExpectedPrice(expectedPrice[0], false); err != nil {
@@ -1205,6 +1230,15 @@ func buildSubscriptionSummariesWithDB(db *gorm.DB, subs []UserSubscription) []Su
 			PlanTitle:    planTitle,
 			Plan:         plan,
 		})
+		value, status := sub.purchasedUnitValue(db)
+		result[len(result)-1].PurchaseUnitValueStatus = status
+		if status == "valid" {
+			result[len(result)-1].PurchaseUnitValue = &value
+		}
+		if sub.PlanSnapshot != "" && plan != nil {
+			result[len(result)-1].GroupBillingRules = plan.GroupBillingRules
+			result[len(result)-1].PurchaseBalanceUnitPrice = plan.PurchaseBalanceUnitPrice
+		}
 	}
 	return result
 }
@@ -1449,14 +1483,19 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 }
 
 type SubscriptionPreConsumeResult struct {
-	AllowedGroups      []string
-	UsePlanRatio       bool
-	BillingRatio       float64
-	UserSubscriptionId int
-	PreConsumed        int64
-	AmountTotal        int64
-	AmountUsedBefore   int64
-	AmountUsedAfter    int64
+	PurchaseBalanceUnitPrice *float64
+	GroupBillingRules        map[string]string
+	GroupRates               map[string]float64
+	GroupBillingRule         string
+	PurchaseUnitValue        *float64
+	AllowedGroups            []string
+	UsePlanRatio             bool
+	BillingRatio             float64
+	UserSubscriptionId       int
+	PreConsumed              int64
+	AmountTotal              int64
+	AmountUsedBefore         int64
+	AmountUsedAfter          int64
 }
 
 // ExpireDueSubscriptions marks expired subscriptions and handles group downgrade.
@@ -1559,16 +1598,21 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 
 // SubscriptionPreConsumeRecord stores idempotent pre-consume operations per request.
 type SubscriptionPreConsumeRecord struct {
-	Id                 int    `json:"id"`
-	RequestId          string `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
-	UserId             int    `json:"user_id" gorm:"index"`
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index"`
-	PreConsumed        int64  `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
+	PurchaseBalanceUnitPrice *float64 `json:"purchase_balance_unit_price"`
+	Id                       int      `json:"id"`
+	RequestId                string   `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
+	UserId                   int      `json:"user_id" gorm:"index"`
+	UserSubscriptionId       int      `json:"user_subscription_id" gorm:"index"`
+	PreConsumed              int64    `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
 	// NULL is an older reservation; zero marks a new reservation using the API group.
-	BillingRatio *float64 `json:"billing_ratio"`
-	Status       string   `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
-	CreatedAt    int64    `json:"created_at" gorm:"bigint"`
-	UpdatedAt    int64    `json:"updated_at" gorm:"bigint;index"`
+	BillingRatio      *float64           `json:"billing_ratio"`
+	UsingGroup        string             `json:"using_group" gorm:"type:varchar(128)"`
+	GroupBillingRule  string             `json:"group_billing_rule" gorm:"type:varchar(16)"`
+	GroupRates        map[string]float64 `json:"group_rates" gorm:"serializer:json;type:text"`
+	PurchaseUnitValue *float64           `json:"purchase_unit_value"`
+	Status            string             `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	CreatedAt         int64              `json:"created_at" gorm:"bigint"`
+	UpdatedAt         int64              `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
@@ -1648,7 +1692,7 @@ func PreConsumeUserSubscriptionWithGroupQuota(requestId string, userId int, usin
 }
 
 // PreConsumeUserSubscriptionWithPricing applies the selected plan ratio before quota rounding.
-func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGroup string, groupAmount int64, quotaBeforeGroup float64, roundQuota bool) (*SubscriptionPreConsumeResult, error) {
+func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGroup string, groupAmount int64, quotaBeforeGroup float64, roundQuota bool, pricing ...SubscriptionPricingContext) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
@@ -1683,13 +1727,25 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 			if sub.UserId != userId || !plan.AllowsGroup(usingGroup) {
 				return errors.New("subscription group mismatch")
 			}
+			if existing.UsingGroup != "" && existing.UsingGroup != usingGroup {
+				return errors.New("subscription reservation group mismatch")
+			}
+			reservationGroups, err := subscriptionReservationGroups(plan, &existing, usingGroup)
+			if err != nil {
+				return err
+			}
 			returnValue.UsePlanRatio = plan.UsesPlanBillingRatio()
 			returnValue.BillingRatio = 1
 			if existing.BillingRatio != nil {
-				returnValue.UsePlanRatio = *existing.BillingRatio > 0
+				returnValue.UsePlanRatio = *existing.BillingRatio > 0 || existing.GroupBillingRule == SubscriptionGroupBillingWallet
 				returnValue.BillingRatio = *existing.BillingRatio
 			}
-			returnValue.AllowedGroups = append([]string(nil), plan.EffectiveAllowedGroups()...)
+			returnValue.GroupBillingRules = plan.GroupBillingRules
+			returnValue.GroupRates = existing.GroupRates
+			returnValue.GroupBillingRule = existing.GroupBillingRule
+			returnValue.PurchaseUnitValue = existing.PurchaseUnitValue
+			returnValue.PurchaseBalanceUnitPrice = existing.PurchaseBalanceUnitPrice
+			returnValue.AllowedGroups = reservationGroups
 			returnValue.UserSubscriptionId = sub.Id
 			returnValue.PreConsumed = existing.PreConsumed
 			returnValue.AmountTotal = sub.AmountTotal
@@ -1721,14 +1777,40 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 			if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
 				return err
 			}
-			usePlanRatio := plan.UsesPlanBillingRatio()
-			amount := groupAmount
-			billingRatio := 0.0
-			if usePlanRatio {
-				billingRatio, err = plan.EffectiveBillingRatio()
-				if err != nil {
-					return err
+			walletRatio := ratio_setting.GetGroupRatio(usingGroup)
+			if len(pricing) > 0 {
+				walletRatio = pricing[0].WalletGroupRatio
+			}
+			// Missing purchase snapshots cannot acquire new wallet rules from today's catalog.
+			if sub.PlanSnapshot == "" && len(plan.GroupBillingRules) > 0 {
+				continue
+			}
+			billingRatio, usePlanRatio, rateErr := plan.subscriptionGroupRate(&sub, usingGroup, walletRatio, tx)
+			if rateErr != nil {
+				common.SysLog(fmt.Sprintf("billing_audit event=subscription_skipped request_id=%q subscription_id=%d reason=pricing_unavailable", requestId, sub.Id))
+				continue
+			}
+			var groupRates map[string]float64
+			if len(plan.GroupBillingRules) > 0 {
+				groupRates = make(map[string]float64)
+				for _, group := range plan.EffectiveAllowedGroups() {
+					resolved := ratio_setting.GetGroupRatio(group)
+					if len(pricing) > 0 {
+						if special, ok := ratio_setting.GetGroupGroupRatio(pricing[0].UserGroup, group); ok {
+							resolved = special
+						}
+					}
+					if group == usingGroup {
+						resolved = walletRatio
+					}
+					rate, useRate, err := plan.subscriptionGroupRate(&sub, group, resolved, tx)
+					if err == nil && useRate {
+						groupRates[group] = rate
+					}
 				}
+			}
+			amount := groupAmount
+			if usePlanRatio {
 				quota := quotaBeforeGroup * billingRatio
 				convert := common.QuotaFromFloatStrict
 				if roundQuota {
@@ -1738,7 +1820,18 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 				if err != nil {
 					return err
 				}
-				amount = int64(max(reserved, 1))
+				// An explicit zero group price is free, never a one-quota charge.
+				amount = int64(reserved)
+				if billingRatio > 0 && quotaBeforeGroup > 0 {
+					amount = int64(max(reserved, 1))
+				}
+			}
+			returnValue.GroupBillingRules = plan.GroupBillingRules
+			returnValue.GroupRates = groupRates
+			returnValue.GroupBillingRule = plan.GroupBillingRules[usingGroup]
+			if value, status := sub.purchasedUnitValue(tx); status == "valid" {
+				returnValue.PurchaseUnitValue = &value
+				returnValue.PurchaseBalanceUnitPrice = plan.PurchaseBalanceUnitPrice
 			}
 			usedBefore := sub.AmountUsed
 			if sub.AmountTotal > 0 {
@@ -1751,12 +1844,17 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 			returnValue.UsePlanRatio = usePlanRatio
 			returnValue.BillingRatio = billingRatio
 			record := &SubscriptionPreConsumeRecord{
-				RequestId:          requestId,
-				UserId:             userId,
-				UserSubscriptionId: sub.Id,
-				PreConsumed:        amount,
-				BillingRatio:       &billingRatio,
-				Status:             "consumed",
+				RequestId:                requestId,
+				UserId:                   userId,
+				UserSubscriptionId:       sub.Id,
+				PreConsumed:              amount,
+				BillingRatio:             &billingRatio,
+				UsingGroup:               usingGroup,
+				GroupBillingRule:         returnValue.GroupBillingRule,
+				GroupRates:               groupRates,
+				PurchaseUnitValue:        returnValue.PurchaseUnitValue,
+				PurchaseBalanceUnitPrice: returnValue.PurchaseBalanceUnitPrice,
+				Status:                   "consumed",
 			}
 			if err := tx.Create(record).Error; err != nil {
 				var dup SubscriptionPreConsumeRecord
@@ -1775,14 +1873,26 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 					if sub.UserId != userId || !plan.AllowsGroup(usingGroup) {
 						return errors.New("subscription group mismatch")
 					}
+					if dup.UsingGroup != "" && dup.UsingGroup != usingGroup {
+						return errors.New("subscription reservation group mismatch")
+					}
+					reservationGroups, err := subscriptionReservationGroups(plan, &dup, usingGroup)
+					if err != nil {
+						return err
+					}
 					if dup.BillingRatio != nil {
-						returnValue.UsePlanRatio = *dup.BillingRatio > 0
+						returnValue.UsePlanRatio = *dup.BillingRatio > 0 || dup.GroupBillingRule == SubscriptionGroupBillingWallet
 						returnValue.BillingRatio = *dup.BillingRatio
 					} else {
 						returnValue.UsePlanRatio = plan.UsesPlanBillingRatio()
 						returnValue.BillingRatio = 1
 					}
-					returnValue.AllowedGroups = append([]string(nil), plan.EffectiveAllowedGroups()...)
+					returnValue.GroupBillingRules = plan.GroupBillingRules
+					returnValue.GroupRates = dup.GroupRates
+					returnValue.GroupBillingRule = dup.GroupBillingRule
+					returnValue.PurchaseUnitValue = dup.PurchaseUnitValue
+					returnValue.PurchaseBalanceUnitPrice = dup.PurchaseBalanceUnitPrice
+					returnValue.AllowedGroups = reservationGroups
 					returnValue.UserSubscriptionId = sub.Id
 					returnValue.PreConsumed = dup.PreConsumed
 					returnValue.AmountTotal = sub.AmountTotal

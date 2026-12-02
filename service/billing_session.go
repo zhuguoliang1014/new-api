@@ -422,6 +422,9 @@ func (s *BillingSession) syncRelayInfo() {
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		info.SubscriptionUsesPlanRatio = sub.usePlanRatio
 		info.SubscriptionBillingRatio = sub.billingRatio
+		info.SubscriptionGroupBillingRule = sub.groupBillingRule
+		info.SubscriptionPurchaseUnitValue = sub.purchaseUnitValue
+		info.SubscriptionPurchaseBalanceUnitPrice = sub.purchaseBalanceUnitPrice
 		if sub.usePlanRatio {
 			info.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: sub.billingRatio, GroupSpecialRatio: -1}
 			info.PriceData.FreeModel = false
@@ -442,6 +445,9 @@ func (s *BillingSession) syncRelayInfo() {
 	} else {
 		info.SubscriptionUsesPlanRatio = false
 		info.SubscriptionBillingRatio = 0
+		info.SubscriptionGroupBillingRule = ""
+		info.SubscriptionPurchaseUnitValue = nil
+		info.SubscriptionPurchaseBalanceUnitPrice = nil
 		info.SubscriptionId = 0
 		info.SubscriptionPreConsumed = 0
 	}
@@ -517,6 +523,8 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				requestId:        relayInfo.RequestId,
 				userId:           relayInfo.UserId,
 				usingGroup:       relayInfo.UsingGroup,
+				userGroup:        relayInfo.UserGroup,
+				walletGroupRatio: relayInfo.PriceData.GroupRatioInfo.GroupRatio,
 				amount:           subConsume,
 				quotaBeforeGroup: quotaBeforeGroup,
 				roundQuota:       roundQuota,

@@ -70,13 +70,16 @@ export function useSubscriptionSavings(
       const group = filterSubscriptionGroups(
         groupsQuery.data.data,
         record.plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP]
-      )[0]
+      ).find(
+        (item) => record.plan.group_billing_rules?.[item.name] !== 'wallet'
+      )
       if (!group) continue
       const savings = computePlanSavings(
         record,
         group.ratio,
         sharedPricing,
-        promotionNow
+        promotionNow,
+        group.name
       )
       if (!savings) continue
       byPlan.set(record.plan.id, { ...savings, comparisonGroup: group.name })

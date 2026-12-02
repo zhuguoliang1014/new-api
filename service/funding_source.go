@@ -88,17 +88,24 @@ func (w *WalletFunding) Refund() error {
 // ---------------------------------------------------------------------------
 
 type SubscriptionFunding struct {
-	requestId        string
-	userId           int
-	usingGroup       string
-	allowedGroups    []string
-	quotaBeforeGroup float64
-	roundQuota       bool
-	billingRatio     float64
-	usePlanRatio     bool
-	amount           int64 // 通用套餐按分组倍率计算的预扣额度
-	subscriptionId   int
-	preConsumed      int64
+	purchaseBalanceUnitPrice *float64
+	requestId                string
+	userId                   int
+	usingGroup               string
+	userGroup                string
+	walletGroupRatio         float64
+	groupRates               map[string]float64
+	groupBillingRules        map[string]string
+	groupBillingRule         string
+	purchaseUnitValue        *float64
+	allowedGroups            []string
+	quotaBeforeGroup         float64
+	roundQuota               bool
+	billingRatio             float64
+	usePlanRatio             bool
+	amount                   int64 // 通用套餐按分组倍率计算的预扣额度
+	subscriptionId           int
+	preConsumed              int64
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
 	AmountTotal     int64
 	AmountUsedAfter int64
@@ -110,13 +117,18 @@ func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription
 
 func (s *SubscriptionFunding) PreConsume(_ int) error {
 	// Resolve the plan ratio and reserve the corresponding quota atomically.
-	res, err := model.PreConsumeUserSubscriptionWithPricing(s.requestId, s.userId, s.usingGroup, s.amount, s.quotaBeforeGroup, s.roundQuota)
+	res, err := model.PreConsumeUserSubscriptionWithPricing(s.requestId, s.userId, s.usingGroup, s.amount, s.quotaBeforeGroup, s.roundQuota, model.SubscriptionPricingContext{UserGroup: s.userGroup, WalletGroupRatio: s.walletGroupRatio})
 	if err != nil {
 		return err
 	}
 	s.allowedGroups = res.AllowedGroups
 	s.usePlanRatio = res.UsePlanRatio
 	s.billingRatio = res.BillingRatio
+	s.groupRates = res.GroupRates
+	s.groupBillingRules = res.GroupBillingRules
+	s.groupBillingRule = res.GroupBillingRule
+	s.purchaseUnitValue = res.PurchaseUnitValue
+	s.purchaseBalanceUnitPrice = res.PurchaseBalanceUnitPrice
 	s.subscriptionId = res.UserSubscriptionId
 	s.preConsumed = res.PreConsumed
 	s.AmountTotal = res.AmountTotal

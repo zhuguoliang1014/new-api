@@ -65,6 +65,8 @@ interface TimingMetricsCellProps {
    */
   indicator?: 'bar' | 'dot'
   compact?: boolean
+  alignValues?: boolean
+  presentation?: 'metrics'
 }
 
 export function TimingMetricsCell(props: TimingMetricsCellProps) {
@@ -85,16 +87,62 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
     firstTokenSeconds == null ? t('N/A') : formatUseTime(firstTokenSeconds)
   const totalTimeLabel = formatUseTime(props.useTimeSec)
 
+  if (props.presentation === 'metrics') {
+    return (
+      <dl className={cn('flex min-w-0 items-stretch gap-3', props.className)}>
+        {showFirstToken && (
+          <div className='min-w-0 flex-1'>
+            <dt className='text-muted-foreground text-[10px]'>
+              {t('First token')}
+            </dt>
+            <dd
+              className={cn(
+                'mt-0.5 text-[15px] font-semibold tabular-nums',
+                textColorMap[firstTokenVariant]
+              )}
+            >
+              {firstTokenLabel}
+            </dd>
+          </div>
+        )}
+        <div
+          className={cn(
+            'min-w-0 flex-1',
+            showFirstToken && 'border-border/60 border-l pl-3'
+          )}
+        >
+          <dt className='text-muted-foreground text-[10px]'>
+            {t('Total time')}
+          </dt>
+          <dd
+            className={cn(
+              'mt-0.5 text-[15px] font-semibold tabular-nums',
+              textColorMap[totalTimeVariant]
+            )}
+          >
+            {totalTimeLabel}
+          </dd>
+        </div>
+      </dl>
+    )
+  }
+
   const labels = (
     <div
       className={cn(
         'flex min-h-8 min-w-0 flex-col justify-center gap-0.5 text-xs leading-tight',
+        props.alignValues && 'w-full',
         props.compact &&
           'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1'
       )}
     >
       {showFirstToken && (
-        <div className='flex items-baseline gap-1.5'>
+        <div
+          className={cn(
+            'flex items-baseline gap-1.5',
+            props.alignValues && 'grid grid-cols-[auto_minmax(5ch,1fr)] gap-x-2'
+          )}
+        >
           {indicator === 'dot' && (
             <span
               aria-hidden
@@ -104,15 +152,26 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
               )}
             />
           )}
-          <span className='text-muted-foreground shrink-0'>
+          <span className='text-muted-foreground shrink-0 text-[11px]! font-normal!'>
             {t('First token')}
           </span>
-          <span className={cn('tabular-nums', textColorMap[firstTokenVariant])}>
+          <span
+            className={cn(
+              'tabular-nums',
+              textColorMap[firstTokenVariant],
+              props.alignValues && 'text-left'
+            )}
+          >
             {firstTokenLabel}
           </span>
         </div>
       )}
-      <div className='flex items-baseline gap-1.5'>
+      <div
+        className={cn(
+          'flex items-baseline gap-1.5',
+          props.alignValues && 'grid grid-cols-[auto_minmax(5ch,1fr)] gap-x-2'
+        )}
+      >
         {indicator === 'dot' && (
           <span
             aria-hidden
@@ -122,8 +181,16 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
             )}
           />
         )}
-        <span className='text-muted-foreground shrink-0'>{t('Duration')}</span>
-        <span className={cn('tabular-nums', textColorMap[totalTimeVariant])}>
+        <span className='text-muted-foreground shrink-0 text-[11px]! font-normal!'>
+          {t('Duration')}
+        </span>
+        <span
+          className={cn(
+            'tabular-nums',
+            textColorMap[totalTimeVariant],
+            props.alignValues && 'text-left'
+          )}
+        >
           {totalTimeLabel}
         </span>
       </div>
@@ -132,12 +199,26 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
 
   if (indicator === 'dot') {
     return (
-      <div className={cn('flex items-stretch', props.className)}>{labels}</div>
+      <div
+        className={cn(
+          'flex items-stretch',
+          props.alignValues && 'min-w-24',
+          props.className
+        )}
+      >
+        {labels}
+      </div>
     )
   }
 
   return (
-    <div className={cn('flex items-stretch gap-2', props.className)}>
+    <div
+      className={cn(
+        'flex items-stretch gap-2',
+        props.alignValues && 'min-w-24',
+        props.className
+      )}
+    >
       <span
         aria-hidden
         className={cn(
@@ -194,23 +275,24 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
       <span
         className={cn(
           'inline-flex items-center gap-1 font-medium',
-          props.isStream ? 'text-info' : 'text-muted-foreground'
+          showStreamError ? 'text-destructive' : 'text-muted-foreground',
+          props.isStream && !props.isTask && !showStreamError && 'text-info'
         )}
       >
         {streamLabel}
         {props.clientTransport === 'websocket' && !props.isTask && (
           <StatusBadge
-            label='WS'
+            label='ws'
             variant='purple'
             type='badge'
             size='sm'
             copyable={false}
             title={t('Connected via WebSocket')}
             aria-label={t('Connected via WebSocket')}
-            className='bg-chart-4/10 h-4 px-1 text-[10px] leading-none'
+            className='bg-chart-4/8 h-[18px] min-w-0 rounded-sm px-1.5 text-[11px]! leading-none font-medium! [&>span]:text-[11px]! [&>span]:leading-none'
           />
         )}
-        {showStreamError && (
+        {showStreamError && !props.compact && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger
@@ -235,7 +317,10 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
       </span>
       {(!props.compact ||
         (props.isStream && props.tokensPerSecond != null)) && (
-        <span className='text-muted-foreground/60 px-0.5 tabular-nums'>
+        <span
+          className='text-muted-foreground text-[11px]! font-normal! tabular-nums'
+          data-table-text='secondary'
+        >
           {tpsLabel}
         </span>
       )}

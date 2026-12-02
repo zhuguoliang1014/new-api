@@ -142,7 +142,9 @@ func SnapshotLegacySubscriptionPlanTx(tx *gorm.DB, planID int) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := encodeSubscriptionPlan(plan)
+	snapshotPlan := *plan
+	snapshotPlan.PurchaseUnitValueStatus = "missing"
+	snapshot, err := encodeSubscriptionPlan(&snapshotPlan)
 	if err != nil {
 		return err
 	}

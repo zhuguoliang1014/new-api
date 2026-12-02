@@ -1,4 +1,4 @@
-import { CalendarClock, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -20,107 +20,18 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { getDurationUnitOptions, getResetPeriodOptions } from '../constants'
+import { getResetPeriodOptions } from '../constants'
 import type { PlanCreateFormValues } from '../lib'
+import { PlanPaymentFields } from './plan-payment-fields'
 
 export function PlanAdvancedFields(props: { groupOptions: string[] }) {
   const { t } = useTranslation()
   const form = useFormContext<PlanCreateFormValues>()
-  const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
-  const durationUnitOpts = getDurationUnitOptions(t)
   const resetPeriodOpts = getResetPeriodOptions(t)
   const groupOptions = props.groupOptions
   return (
     <div className='space-y-6 pt-3'>
-      {/* 有效期 */}
-      <section className='space-y-4'>
-        <h3 className='flex items-center gap-2 text-sm font-medium'>
-          <CalendarClock className='h-4 w-4' />
-          {t('Duration Settings')}
-        </h3>
-
-        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-          <FormField
-            control={form.control}
-            name='duration_unit'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Duration Unit')}</FormLabel>
-                <Select
-                  items={durationUnitOpts.map((o) => ({
-                    value: o.value,
-                    label: o.label,
-                  }))}
-                  onValueChange={field.onChange}
-                  value={field.value}
-                >
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {durationUnitOpts.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {durationUnit === 'custom' ? (
-            <FormField
-              control={form.control}
-              name='custom_seconds'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Custom Seconds')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      type='number'
-                      min={1}
-                      onChange={(e) =>
-                        field.onChange(Number.parseInt(e.target.value, 10) || 0)
-                      }
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          ) : (
-            <FormField
-              control={form.control}
-              name='duration_value'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Duration Value')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      type='number'
-                      min={1}
-                      onChange={(e) =>
-                        field.onChange(Number.parseInt(e.target.value, 10) || 0)
-                      }
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          )}
-        </div>
-      </section>
-
       {/* 额度重置 */}
       <section className='space-y-4'>
         <h3 className='flex items-center gap-2 text-sm font-medium'>
@@ -295,6 +206,7 @@ export function PlanAdvancedFields(props: { groupOptions: string[] }) {
           </FormItem>
         )}
       />
+      <PlanPaymentFields groupOptions={groupOptions} />
       <FormField
         control={form.control}
         name='minimum_effective_ratio'

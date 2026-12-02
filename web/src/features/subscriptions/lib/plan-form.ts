@@ -23,6 +23,7 @@ import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 
 import { DEFAULT_SUBSCRIPTION_GROUP } from '../constants'
 import type { SubscriptionPlan, PlanPayload } from '../types'
+import { filterGroupBillingRules } from './group-billing'
 
 export function getPlanFormSchema(t: TFunction) {
   return z
@@ -67,6 +68,9 @@ export function getPlanFormSchema(t: TFunction) {
       allowed_groups: z
         .array(z.string())
         .min(1, t('Select at least one subscription group')),
+      group_billing_rules: z
+        .record(z.string(), z.enum(['plan', 'wallet']))
+        .optional(),
       billing_ratio: z.coerce
         .number()
         .positive(t('Billing multiplier must be greater than zero'))
@@ -121,6 +125,7 @@ export const PLAN_FORM_DEFAULTS: PlanFormValues = {
   waffo_pancake_product_id: '',
   allowed_groups: [DEFAULT_SUBSCRIPTION_GROUP],
   billing_ratio: 1,
+  group_billing_rules: {},
 }
 
 export function planToFormValues(plan: SubscriptionPlan): PlanFormValues {
@@ -154,6 +159,7 @@ export function planToFormValues(plan: SubscriptionPlan): PlanFormValues {
     waffo_pancake_product_id: plan.waffo_pancake_product_id || '',
     billing_ratio: plan.billing_ratio ?? 1,
     allowed_groups: plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP],
+    group_billing_rules: { ...plan.group_billing_rules },
   }
 }
 
@@ -184,6 +190,10 @@ export function formValuesToPlanPayload(values: PlanFormValues): PlanPayload {
       downgrade_group: values.downgrade_group || '',
       billing_ratio: values.billing_ratio ?? null,
       allowed_groups: values.allowed_groups,
+      group_billing_rules: filterGroupBillingRules(
+        values.allowed_groups,
+        values.group_billing_rules
+      ),
     },
   }
 }

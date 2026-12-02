@@ -165,6 +165,7 @@ test('administrator sees discount controls and must supply an end time before sa
   const rate = await screen.findByRole('spinbutton', { name: 'Discount rate' })
   expect(rate).toHaveValue(0.8)
   expect(screen.getByText('Discount end time')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /Sales & inventory/ }))
   expect(
     screen.getByRole('switch', { name: 'Limited edition' })
   ).not.toBeChecked()

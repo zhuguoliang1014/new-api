@@ -306,3 +306,90 @@ test('details separate the purchased plan multiplier from the quota deduction mu
   )
   client.clear()
 })
+
+test.each(['dialog', 'sheet'] as const)(
+  'preserves complete recorded log details in the %s presentation',
+  (presentation) => {
+    const other: LogOtherData = {
+      billing_source: 'subscription',
+      billing_group_ratio: 1,
+      billing_ratio_source: 'subscription_unit',
+      subscription_purchase_ratio: 0.225,
+      subscription_plan_title: 'Original detailed plan',
+      subscription_plan_id: '43',
+      subscription_id: '146',
+      subscription_pre_consumed: 6000,
+      subscription_consumed: 5000,
+      subscription_post_delta: -1000,
+      subscription_total: 100000,
+      subscription_remain: 95000,
+      downstream_transport: 'websocket',
+      request_path: '/v1/responses',
+      request_conversion: ['OpenAI Responses'],
+      model_ratio: 1,
+      completion_ratio: 5,
+      cache_ratio: 0.1,
+      cache_tokens: 300,
+      reasoning_effort: 'high',
+      admin_info: {
+        upstream_transport: 'http',
+        use_channel: [65, 77],
+        usage_billing_path: 'upstream',
+      },
+    }
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <DetailsDialog
+          log={{
+            ...makeLog(other),
+            channel: 77,
+            channel_name: 'Original channel',
+            upstream_request_id: 'upstream-receipt',
+            prompt_tokens: 1200,
+            completion_tokens: 800,
+            use_time: 19,
+            is_stream: true,
+            content: 'Complete recorded request content',
+          }}
+          isAdmin
+          isRoot={false}
+          open
+          onOpenChange={() => undefined}
+          presentation={presentation}
+        />
+      </QueryClientProvider>
+    )
+    const dialog = screen.getByRole('dialog', { name: /Log Details/ })
+    for (const label of [
+      'Request ID',
+      'Upstream Request ID',
+      'Channel',
+      'Token',
+      'Group',
+      'Response Time',
+      'Request Conversion',
+      'Input Tokens',
+      'Output Tokens',
+      'Cache Read',
+      'Billing Details',
+      'Subscription Billing',
+      'Reasoning Effort',
+    ]) {
+      expect(within(dialog).getAllByText(label).length).toBeGreaterThan(0)
+    }
+    for (const value of [
+      'req-1',
+      'upstream-receipt',
+      'Original channel',
+      '/v1/responses',
+      'Original detailed plan',
+      'Complete recorded request content',
+    ]) {
+      expect(within(dialog).getByText(value, { exact: false })).toBeVisible()
+    }
+    client.clear()
+  }
+)

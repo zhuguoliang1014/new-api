@@ -236,6 +236,9 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		source := "api_group"
 		if relayInfo.SubscriptionUsesPlanRatio {
 			source = "subscription_plan"
+			if relayInfo.SubscriptionGroupBillingRule == model.SubscriptionGroupBillingWallet {
+				source = "subscription_wallet"
+			}
 		}
 		other.SetPublic("billing_ratio_source", source)
 	}
@@ -243,6 +246,19 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		other.SetPublic("billing_preference", relayInfo.UserSetting.BillingPreference)
 	}
 	if relayInfo.BillingSource == "subscription" {
+		if relayInfo.SubscriptionGroupBillingRule != "" {
+			other.SetPublic("subscription_group_billing_rule", relayInfo.SubscriptionGroupBillingRule)
+		}
+		if relayInfo.SubscriptionPurchaseUnitValue != nil {
+			other.SetPublic("subscription_purchase_unit_value", *relayInfo.SubscriptionPurchaseUnitValue)
+			if relayInfo.SubscriptionGroupBillingRule == model.SubscriptionGroupBillingWallet {
+				unitPrice := 1.0
+				if relayInfo.SubscriptionPurchaseBalanceUnitPrice != nil {
+					unitPrice = *relayInfo.SubscriptionPurchaseBalanceUnitPrice
+				}
+				other.SetPublic("subscription_purchase_ratio", *relayInfo.SubscriptionPurchaseUnitValue/unitPrice)
+			}
+		}
 		if relayInfo.SubscriptionId != 0 {
 			other.SetPublic("subscription_id", relayInfo.SubscriptionId)
 		}

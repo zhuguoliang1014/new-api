@@ -16,35 +16,45 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
-import { useCallback } from 'react'
+import { ArrowUp } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  DataTablePage,
-  DataTableRow,
-  useDataTable,
-} from '@/components/data-table'
+import { DataTablePage, useDataTable } from '@/components/data-table'
+import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  COMMON_LOG_MOBILE_QUERY,
   DEFAULT_LOGS_DATA,
   LOG_TYPE_ALL_VALUE,
   LOG_TYPE_ENUM,
 } from '../constants'
+import type { UsageLog } from '../data/schema'
+import type { LogFilterField } from '../hooks/use-common-log-actions'
+import { useLogUpdates } from '../hooks/use-log-updates'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
 import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory } from '../types'
+import { CommonLogActionsProvider } from './common-log-actions'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
+import { DetailsDialog } from './dialogs/details-dialog'
+import { LogViewControls } from './log-view-controls'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
-import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
+import {
+  useLogsViewScope,
+  useUsageLogsContext,
+  type LogsViewAccess,
+} from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 
@@ -80,17 +90,36 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const getColumnClassName = useCallback(
-    () => (logCategory === 'common' ? 'py-2' : 'py-3.5'),
-    [logCategory]
-  )
   const {
     isAdminView: isAdmin,
     isRootView: isRoot,
     viewAccess,
   } = useLogsViewScope()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(
+    logCategory === 'common' ? COMMON_LOG_MOBILE_QUERY : '(max-width: 640px)'
+  )
   const searchParams = route.useSearch()
+  const navigate = route.useNavigate()
+  const queryClient = useQueryClient()
+  const accountId = useAuthStore((state) => state.auth.user?.id)
+  const { userInfoDialogOpen, affinityDialogOpen } = useUsageLogsContext()
+  const densityKey = `usage-logs:${accountId ?? 'guest'}:${viewAccess}:density`
+  const savedCompact = useMemo(() => {
+    try {
+      return localStorage.getItem(densityKey) === 'compact'
+    } catch {
+      return false
+    }
+  }, [densityKey])
+  const [density, setDensity] = useState<{
+    key: string
+    compact: boolean
+  } | null>(null)
+  const compact = density?.key === densityKey ? density.compact : savedCompact
+  const getColumnClassName = useCallback(() => {
+    if (logCategory !== 'common') return 'py-3.5'
+    return compact ? 'py-1.5' : 'py-2.5'
+  }, [logCategory, compact])
 
   const {
     columnFilters,
@@ -130,17 +159,38 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
-  const { data, isLoading, isFetching } = useQuery({
-    queryKey: [
-      'logs',
-      logCategory,
-      viewAccess,
-      pagination.pageIndex + 1,
-      pagination.pageSize,
-      columnFilters,
-      searchParams,
-      t,
-    ],
+  const queryKey = [
+    'logs',
+    logCategory,
+    viewAccess,
+    pagination.pageIndex + 1,
+    pagination.pageSize,
+    columnFilters,
+    searchParams,
+    t,
+    accountId,
+  ]
+  const scopeKey = JSON.stringify([
+    logCategory,
+    viewAccess,
+    accountId,
+    pagination,
+    columnFilters,
+    searchParams,
+  ])
+  const [selected, setSelected] = useState<{
+    scope: string
+    id: number
+  } | null>(null)
+  const [liveState, setLiveState] = useState<{
+    scope: string
+    enabled: boolean
+  } | null>(null)
+  const live = liveState?.scope === scopeKey && liveState.enabled
+  const { data, isLoading, isFetching, dataUpdatedAt } = useQuery({
+    queryKey,
+    refetchOnWindowFocus: logCategory !== 'common',
+    refetchOnReconnect: logCategory !== 'common',
     queryFn: async () => {
       const result = await fetchLogsByCategory({
         logCategory,
@@ -160,7 +210,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     placeholderData: (previousData, previousQuery) => {
       if (
         previousQuery?.queryKey[1] === logCategory &&
-        previousQuery.queryKey[2] === viewAccess
+        previousQuery.queryKey[2] === viewAccess &&
+        previousQuery.queryKey[8] === accountId
       ) {
         return previousData
       }
@@ -169,6 +220,46 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const logs = data?.items || []
+  const commonLogs = logCategory === 'common' ? (logs as UsageLog[]) : []
+  const selectedIndex =
+    selected?.scope === scopeKey
+      ? commonLogs.findIndex((log) => log.id === selected.id)
+      : -1
+  const selectedLog = commonLogs[selectedIndex]
+  const actions = useMemo(
+    () => ({
+      mobile: isMobile,
+      inspect: (log: UsageLog) => setSelected({ scope: scopeKey, id: log.id }),
+      filter: (field: LogFilterField, value: string) => {
+        if (!isAdmin && (field === 'channel' || field === 'username')) return
+        void navigate({
+          search: { ...searchParams, [field]: value, page: 1 },
+        })
+      },
+    }),
+    [scopeKey, isAdmin, navigate, searchParams, isMobile]
+  )
+  const updates = useLogUpdates({
+    scopeKey,
+    current: data,
+    currentUpdatedAt: dataUpdatedAt,
+    enabled: logCategory === 'common' && live && pagination.pageIndex === 0,
+    paused: !!selectedLog || userInfoDialogOpen || affinityDialogOpen,
+    fetchPage: async () => {
+      const result = await fetchLogsByCategory({
+        logCategory,
+        isAdmin,
+        page: 1,
+        pageSize: pagination.pageSize,
+        searchParams,
+        columnFilters,
+      })
+      if (!result?.success) {
+        throw createServerError(result, t('Failed to load logs'))
+      }
+      return result.data || DEFAULT_LOGS_DATA
+    },
+  })
   const columns = useColumnsByCategory(logCategory, isAdmin, isRoot)
   const isLoadingData = isLoading || (isFetching && !data)
 
@@ -182,6 +273,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ),
     pagination,
     enableRowSelection: false,
+    getRowId: logCategory === 'common' ? (row) => String(row.id) : undefined,
     onPaginationChange,
     onColumnFiltersChange,
     manualPagination: true,
@@ -193,60 +285,157 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const isCommon = logCategory === 'common'
 
   return (
-    <DataTablePage
-      table={table}
-      compactPagination={isMobile && isCommon}
-      columns={columns as ColumnDef<Record<string, unknown>>[]}
-      isLoading={isLoadingData}
-      isFetching={isFetching}
-      emptyTitle={t('No Logs Found')}
-      emptyDescription={t(
-        'No usage logs available. Logs will appear here once API calls are made.'
-      )}
-      skeletonKeyPrefix='usage-log-skeleton'
-      applyHeaderSize
-      tableClassName={cn(
-        '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
-      )}
-      mobile={
-        <UsageLogsMobileList
-          table={table}
-          isLoading={isLoadingData}
-          logCategory={logCategory}
-        />
-      }
-      toolbar={
-        isCommon ? (
-          <CommonLogsFilterBar table={table} />
-        ) : (
-          <TaskLogsFilterBar table={table} logCategory={logCategory} />
-        )
-      }
-      renderRow={(row) => {
-        const logType = (row.original as Record<string, unknown>).type as
-          | number
-          | undefined
-        let tintClass =
-          isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
-        if (isCommon && isAdmin) {
-          const other = parseLogOther(
-            ((row.original as Record<string, unknown>).other as string) ?? ''
-          )
-          if (other?.admin_info?.quota_saturation) {
-            tintClass = quotaSaturationRowTint
-          }
+    <CommonLogActionsProvider value={actions}>
+      <DataTablePage
+        table={table}
+        compactPagination={isMobile && isCommon}
+        mobileMediaQuery={isCommon ? COMMON_LOG_MOBILE_QUERY : undefined}
+        columns={columns as ColumnDef<Record<string, unknown>>[]}
+        isLoading={isLoadingData}
+        isFetching={isFetching}
+        emptyTitle={t('No Logs Found')}
+        emptyDescription={t(
+          'No usage logs available. Logs will appear here once API calls are made.'
+        )}
+        skeletonKeyPrefix='usage-log-skeleton'
+        applyHeaderSize
+        getColumnClassName={getColumnClassName}
+        pinnedColumns={
+          isCommon
+            ? [
+                { columnId: 'created_at', side: 'left' },
+                { columnId: 'content', side: 'right' },
+              ]
+            : undefined
         }
-
-        return (
-          <DataTableRow
-            key={row.id}
-            row={row}
-            className={cn('transition-colors', tintClass)}
-            getColumnClassName={getColumnClassName}
-            cellRenderColumns={table.options.columns}
+        tableClassName={cn(
+          '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px]',
+          isCommon
+            ? 'rounded-xl! [&_[data-slot=table]_td]:font-normal [&_[data-slot=table]_th]:text-xs [&_[data-slot=table]_th]:font-medium [&_[data-slot=table]_th]:text-muted-foreground [&_[data-table-text=secondary]]:text-[11px]! [&_[data-table-text=secondary]_*]:text-[11px]! [&_[data-table-text=secondary]_*]:font-normal!'
+            : '[&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]',
+          isCommon && (compact ? '[&_tbody>tr]:h-14' : '[&_tbody>tr]:h-17')
+        )}
+        tableHeaderClassName={isCommon ? 'bg-muted/30 [&_th]:h-10' : undefined}
+        mobile={
+          <UsageLogsMobileList
+            table={table}
+            isLoading={isLoadingData}
+            logCategory={logCategory}
           />
-        )
-      }}
-    />
+        }
+        toolbar={
+          isCommon ? (
+            <CommonLogsFilterBar
+              table={table}
+              controls={
+                <LogViewControls
+                  compact={compact}
+                  hideDensity={isMobile}
+                  onCompactChange={(value) => {
+                    setDensity({ key: densityKey, compact: value })
+                    try {
+                      localStorage.setItem(
+                        densityKey,
+                        value ? 'compact' : 'comfortable'
+                      )
+                    } catch {
+                      /* Preference storage is optional. */
+                    }
+                  }}
+                  live={live}
+                  onLiveChange={(enabled) =>
+                    setLiveState({ scope: scopeKey, enabled })
+                  }
+                  paused={updates.paused}
+                  liveDisabled={pagination.pageIndex !== 0}
+                />
+              }
+              updates={
+                live && (
+                  <>
+                    {updates.pending && (
+                      <div
+                        className='border-primary/20 bg-primary/5 flex items-center justify-between gap-3 rounded-lg border px-3 py-2'
+                        role='status'
+                      >
+                        <span className='text-sm'>
+                          {t('New logs available')}
+                        </span>
+                        <Button
+                          size='sm'
+                          variant='ghost'
+                          className='text-primary h-7 gap-1.5'
+                          onClick={() => {
+                            if (!updates.pending) return
+                            queryClient.setQueryData(queryKey, updates.pending)
+                            void queryClient.invalidateQueries({
+                              queryKey: ['usage-logs-stats'],
+                            })
+                          }}
+                        >
+                          <ArrowUp className='size-3.5' aria-hidden='true' />
+                          {t('Show new logs')}
+                        </Button>
+                      </div>
+                    )}
+                    {updates.failed && (
+                      <p className='text-warning text-xs' role='status'>
+                        {t('Live updates unavailable. Use Search to refresh.')}
+                      </p>
+                    )}
+                  </>
+                )
+              }
+            />
+          ) : (
+            <TaskLogsFilterBar table={table} logCategory={logCategory} />
+          )
+        }
+        getRowClassName={(row) => {
+          const logType = (row.original as Record<string, unknown>).type as
+            | number
+            | undefined
+          let tintClass =
+            isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
+          if (isCommon && isAdmin) {
+            const other = parseLogOther(
+              ((row.original as Record<string, unknown>).other as string) ?? ''
+            )
+            if (other?.admin_info?.quota_saturation) {
+              tintClass = quotaSaturationRowTint
+            }
+          }
+
+          return cn(
+            'transition-colors',
+            tintClass,
+            selectedLog?.id === row.original.id &&
+              'bg-primary/5 ring-1 ring-inset ring-primary/20'
+          )
+        }}
+      />
+      {isCommon && selectedLog && (
+        <DetailsDialog
+          log={selectedLog}
+          isAdmin={isAdmin}
+          isRoot={isRoot}
+          open
+          presentation='sheet'
+          onOpenChange={(open) => {
+            if (!open) setSelected(null)
+          }}
+          onPrevious={
+            selectedIndex > 0
+              ? () => actions.inspect(commonLogs[selectedIndex - 1])
+              : undefined
+          }
+          onNext={
+            selectedIndex < commonLogs.length - 1
+              ? () => actions.inspect(commonLogs[selectedIndex + 1])
+              : undefined
+          }
+        />
+      )}
+    </CommonLogActionsProvider>
   )
 }

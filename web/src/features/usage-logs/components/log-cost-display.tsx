@@ -100,6 +100,14 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   const displayRatio = planRatio ?? billingRatio.value
   const ratioLabel =
     planRatio != null ? t('Plan multiplier') : t(billingRatio.labelKey)
+  let ratioCaption = t('Group')
+  if (planRatio != null) {
+    ratioCaption = t('Plan')
+  } else if (billingRatio.restricted) {
+    ratioCaption = t('Multiplier')
+  } else if (billingRatio.labelKey === 'User Exclusive Ratio') {
+    ratioCaption = t('Personal')
+  }
   const ratioExplanation = billingRatio.restricted
     ? t(
         'The plan discount is already included in the credited quota. Usage is deducted at {{ratio}}x without applying the purchase multiplier again.',
@@ -142,11 +150,11 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   const costDisplay = (
     <div className='inline-flex w-fit items-center gap-1.5'>
       <StatusBadge
-        type='badge'
+        type='text'
         variant='neutral'
         size='lg'
         copyable={false}
-        className='border-border/80 bg-muted/60 text-foreground rounded-md border font-semibold tabular-nums'
+        className='text-foreground h-5 gap-1.5 p-0 font-semibold! tabular-nums'
       >
         {source ? (
           <Tooltip>
@@ -178,37 +186,54 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
 
   return (
     <TooltipProvider>
-      <div className='inline-flex w-fit flex-col items-start gap-0.5'>
+      <div className='inline-flex w-fit max-w-full flex-col items-start gap-1 py-0.5'>
         {costDisplay}
         {(displayRatio != null || endpointRatio != null) && (
-          <div className='ml-auto flex items-center gap-1.5 border-l-2 border-emerald-500 pl-1.5 text-[11px]! leading-4 font-medium! whitespace-nowrap text-emerald-700 tabular-nums dark:text-emerald-400'>
+          <div className='bg-muted/50 border-border/50 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-1.5 py-0.5 leading-4 tabular-nums sm:min-w-max sm:flex-nowrap'>
             {displayRatio != null && (
               <span
+                className='flex items-baseline gap-1 whitespace-nowrap'
                 title={ratioExplanation}
                 aria-label={`${ratioLabel}: ×${formatMultiplier(displayRatio)}`}
               >
-                ×{formatMultiplier(displayRatio)}
+                <span className='text-muted-foreground text-[11px]! font-normal!'>
+                  {ratioCaption}
+                </span>
+                <span className='text-[11px]! font-medium! text-emerald-700 dark:text-emerald-400'>
+                  ×{formatMultiplier(displayRatio)}
+                </span>
               </span>
             )}
             {endpointRatio != null && Number.isFinite(endpointRatio) && (
               <span
+                className='not-first:border-border flex items-baseline gap-1 whitespace-nowrap not-first:border-l not-first:pl-2'
                 title={t('Route multiplier')}
                 aria-label={`${t('Route multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
               >
-                ×{formatMultiplier(endpointRatio, 4)}
+                <span className='text-muted-foreground text-[11px]! font-normal!'>
+                  {t('Network route')}
+                </span>
+                <span className='text-foreground/75 text-[11px]! font-medium!'>
+                  ×{formatMultiplier(endpointRatio, 4)}
+                </span>
               </span>
             )}
           </div>
         )}
         {equivalentQuota != null && Number.isFinite(equivalentQuota) && (
-          <span
+          <div
             data-table-text='secondary'
-            className='text-muted-foreground w-full pr-2 text-right text-[11px]! leading-4 font-normal! whitespace-nowrap tabular-nums'
+            className='text-muted-foreground flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-4 tabular-nums'
             title={t('Subscription equivalent')}
             aria-label={`${t('Subscription equivalent')}: ${formatLogQuota(equivalentQuota)}`}
           >
-            ≈ {formatLogQuota(equivalentQuota)}
-          </span>
+            <span className='text-[11px]! font-normal!'>
+              {t('Subscription equivalent')}
+            </span>
+            <span className='text-[11px]! font-normal! whitespace-nowrap'>
+              ≈ {formatLogQuota(equivalentQuota)}
+            </span>
+          </div>
         )}
       </div>
     </TooltipProvider>

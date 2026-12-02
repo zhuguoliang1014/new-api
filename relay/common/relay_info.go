@@ -148,8 +148,11 @@ type RelayInfo struct {
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
 	// SubscriptionUsesPlanRatio freezes the selected restricted plan's rate across retries.
-	SubscriptionUsesPlanRatio bool
-	SubscriptionBillingRatio  float64
+	SubscriptionUsesPlanRatio            bool
+	SubscriptionBillingRatio             float64
+	SubscriptionGroupBillingRule         string
+	SubscriptionPurchaseUnitValue        *float64
+	SubscriptionPurchaseBalanceUnitPrice *float64
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).

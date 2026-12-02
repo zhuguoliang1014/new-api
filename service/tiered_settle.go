@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -179,6 +180,13 @@ func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.B
 	if relayInfo == nil {
 		return nil, nil
 	}
+	if session, ok := relayInfo.Billing.(*BillingSession); ok {
+		if funding, ok := session.funding.(*SubscriptionFunding); ok && funding.groupRates != nil {
+			if apiErr := ValidateSubscriptionBillingGroup(relayInfo); apiErr != nil {
+				return nil, apiErr
+			}
+		}
+	}
 	if relayInfo.SubscriptionUsesPlanRatio {
 		relayInfo.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: relayInfo.SubscriptionBillingRatio, GroupSpecialRatio: -1}
 	}
@@ -217,6 +225,25 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 		)
 	}
 	if snap == nil {
+		if relayInfo == nil || relayInfo.Billing == nil || !relayInfo.SubscriptionUsesPlanRatio || relayInfo.PriceData.PreConsumeQuotaBeforeGroup == nil {
+			return nil
+		}
+		// Non-expression pricing also needs the selected group's full reserve
+		// before a retry reaches upstream. beforeGroup already includes the
+		// endpoint multiplier; apply only the frozen subscription rate here.
+		quota, err := common.QuotaFromFloatStrict(*relayInfo.PriceData.PreConsumeQuotaBeforeGroup * relayInfo.SubscriptionBillingRatio)
+		if err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		if err := relayInfo.Billing.ReserveBeforeSubmit(quota); err != nil {
+			var apiErr *types.NewAPIError
+			if errors.As(err, &apiErr) {
+				return apiErr
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		relayInfo.PriceData.QuotaToPreConsume = quota
+		relayInfo.PriceData.Quota = quota
 		return nil
 	}
 	if snap.GroupRatio == 0 {

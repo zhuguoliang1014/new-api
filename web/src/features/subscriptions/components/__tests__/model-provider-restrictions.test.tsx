@@ -80,10 +80,9 @@ test.each([
       </QueryClientProvider>
     )
     expect(
-      await screen.findByRole('combobox', {
-        name: 'Select subscription groups',
-      })
+      await screen.findByRole('button', { name: 'Add group' })
     ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Sales & inventory/ }))
     await user.click(screen.getByRole('switch', { name: 'Limited edition' }))
     const salesLimit = await screen.findByRole('spinbutton', {
       name: 'Total Sales Limit',
@@ -105,17 +104,16 @@ test.each([
     expect(save).not.toHaveBeenCalled()
     await user.clear(multiplier)
     if (ratio !== null) await user.type(multiplier, String(ratio))
-    const selector = await screen.findByRole('combobox', {
-      name: 'Select subscription groups',
-    })
-    await user.click(selector)
     if (action === 'switch') {
       await user.click(
-        await screen.findByRole('option', { name: '【新】GPT稳定号池' })
+        screen.getByRole('button', { name: 'Remove 【新】GPT稳定号池' })
       )
     }
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+    await user.click(
+      screen.getByRole('combobox', { name: 'Choose a group to add' })
+    )
     await user.click(await screen.findByRole('option', { name: 'claude混池' }))
-    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(

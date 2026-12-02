@@ -359,3 +359,6 @@ export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6] as const
  * Log types that show timing info
  */
 export const TIMING_LOG_TYPES = [2, 5] as const
+
+/** Keep landscape phones and narrow tablets in the single-record card view. */
+export const COMMON_LOG_MOBILE_QUERY = '(max-width: 1024px)'

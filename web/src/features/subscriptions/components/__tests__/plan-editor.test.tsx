@@ -35,21 +35,16 @@ function renderEditor(record?: PlanRecord) {
   return save
 }
 
-test('new plan starts unpublished, has a clear four-section flow and hides advanced controls', () => {
+test('new plan shows essentials and group rules and collapses optional controls', () => {
   renderEditor()
   expect(screen.getByRole('switch', { name: 'Publish plan' })).not.toBeChecked()
   expect(
-    screen.getByRole('spinbutton', { name: 'Bonus freeze cards' })
-  ).toHaveValue(0)
+    screen.queryByRole('spinbutton', { name: 'Bonus freeze cards' })
+  ).not.toBeInTheDocument()
   const headings = screen
     .getAllByRole('heading', { level: 3 })
     .map((node) => node.textContent)
-  expect(headings).toEqual([
-    'Basic Info',
-    'Regular pricing',
-    'Scheduled price discount',
-    'Sales & inventory',
-  ])
+  expect(headings).toEqual(['Plan essentials', 'Groups & charging'])
   expect(
     screen.getByRole('spinbutton', { name: 'Regular price (CNY)' })
   ).toBeVisible()
@@ -84,6 +79,9 @@ test('entering price and multiplier calculates quota while an activity only chan
   await user.clear(multiplier)
   await user.type(multiplier, '0.28')
   expect(screen.getByText('$353.57')).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: /Scheduled price discount/ })
+  )
   const discount = screen.getByRole('spinbutton', { name: 'Discount rate' })
   await user.clear(discount)
   await user.type(discount, '0.8')
@@ -306,6 +304,9 @@ test('editing a plan preserves and saves its bonus freeze card count', async () 
     freeze_cards: 3,
   })
   const save = renderEditor({ plan })
+  await userEvent.click(
+    screen.getByRole('button', { name: /Advanced Settings/ })
+  )
   const input = screen.getByRole('spinbutton', { name: 'Bonus freeze cards' })
   expect(input).toHaveValue(3)
   await userEvent.clear(input)

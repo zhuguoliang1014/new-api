@@ -32,10 +32,19 @@ export function computePlanSavings(
   record: PlanRecord,
   comparisonRatio: number,
   pricing: RechargePricing,
-  now = Math.floor(Date.now() / 1000)
+  now = Math.floor(Date.now() / 1000),
+  comparisonGroup?: string
 ): PlanSavings | null {
   const plan = getPromotionQuote(record, now).plan
   if (!plan) {
+    return null
+  }
+  // A group paid at the wallet price offers no extra subscription discount.
+  // Require an explicit comparison for mixed rules to avoid advertising the
+  // plan's original discount for its wallet-priced groups.
+  if (comparisonGroup) {
+    if (plan.group_billing_rules?.[comparisonGroup] === 'wallet') return null
+  } else if (Object.values(plan.group_billing_rules ?? {}).includes('wallet')) {
     return null
   }
   const priceCny = Number(plan.price_cny || 0)

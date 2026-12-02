@@ -389,6 +389,13 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	req.Plan.AllowedGroups = groups
+	if err := req.Plan.ValidateGroupBillingRules(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	req.Plan.PurchaseUnitValue = nil
+	req.Plan.PurchaseBalanceUnitPrice = nil
+	req.Plan.PurchaseUnitValueStatus = ""
 	req.Plan.QuotaResetPeriod = model.NormalizeResetPeriod(req.Plan.QuotaResetPeriod)
 	if req.Plan.QuotaResetPeriod == model.SubscriptionResetCustom && req.Plan.QuotaResetCustomSeconds <= 0 {
 		common.ApiErrorT(c, "Custom reset cycle must be greater than 0 seconds")
@@ -511,6 +518,13 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	req.Plan.AllowedGroups = groups
+	if err := req.Plan.ValidateGroupBillingRules(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	req.Plan.PurchaseUnitValue = nil
+	req.Plan.PurchaseBalanceUnitPrice = nil
+	req.Plan.PurchaseUnitValueStatus = ""
 	req.Plan.QuotaResetPeriod = model.NormalizeResetPeriod(req.Plan.QuotaResetPeriod)
 	if req.Plan.QuotaResetPeriod == model.SubscriptionResetCustom && req.Plan.QuotaResetCustomSeconds <= 0 {
 		common.ApiErrorT(c, "Custom reset cycle must be greater than 0 seconds")
@@ -524,8 +538,25 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		if err := model.SnapshotLegacySubscriptionPlanTx(tx, id); err != nil {
 			return err
 		}
+		// Older clients do not send this field. They must not erase an existing
+		// wallet rule and silently restore a cheaper plan rate. An explicit {}
+		// remains the administrator's way to clear the relation.
+		if req.Plan.GroupBillingRules == nil {
+			var current model.SubscriptionPlan
+			if err := tx.First(&current, id).Error; err != nil {
+				return err
+			}
+			req.Plan.GroupBillingRules = current.GroupBillingRules
+			if err := req.Plan.ValidateGroupBillingRules(); err != nil {
+				return err
+			}
+		}
 		// Map updates need the serialized TEXT value, rather than a SQL slice.
 		groupsJSON, err := common.Marshal(req.Plan.AllowedGroups)
+		if err != nil {
+			return err
+		}
+		rulesJSON, err := common.Marshal(req.Plan.GroupBillingRules)
 		if err != nil {
 			return err
 		}
@@ -552,6 +583,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"sales_limit":                req.Plan.SalesLimit,
 			"limited_sale":               req.Plan.LimitedSale,
 			"allowed_groups":             string(groupsJSON),
+			"group_billing_rules":        string(rulesJSON),
 			"billing_ratio":              req.Plan.BillingRatio,
 			"total_amount":               req.Plan.TotalAmount,
 			"upgrade_group":              req.Plan.UpgradeGroup,

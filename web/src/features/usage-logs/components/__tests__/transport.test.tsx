@@ -160,7 +160,7 @@ describe('usage log transport evidence', () => {
       />
     )
     expect(screen.getByLabelText('Connected via WebSocket')).toHaveTextContent(
-      'WS'
+      'ws'
     )
     expect(screen.getByText('Stream')).toBeVisible()
     expect(screen.getByText('10 t/s')).toBeVisible()
@@ -172,13 +172,13 @@ describe('usage log transport evidence', () => {
         <StreamTpsCell isStream />
       </>
     )
-    expect(screen.queryByText('WS')).toBeNull()
+    expect(screen.queryByText('ws')).toBeNull()
   })
   test('does not turn asynchronous task state into a WS marker', () => {
     render(
       <StreamTpsCell isStream={false} isTask clientTransport='websocket' />
     )
-    expect(screen.queryByText('WS')).toBeNull()
+    expect(screen.queryByText('ws')).toBeNull()
     expect(screen.getByText('Async')).toBeVisible()
   })
   test.each([false, true])(

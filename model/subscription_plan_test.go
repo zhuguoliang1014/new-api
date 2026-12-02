@@ -121,6 +121,7 @@ func TestSubscriptionPlanMigration(t *testing.T) {
 						existingID = previous.Id
 						require.NoError(t, db.Migrator().DropColumn(&SubscriptionPlan{}, "SalesLimit"))
 						require.NoError(t, db.Migrator().DropColumn(&SubscriptionPlan{}, "FreezeCards"))
+						require.NoError(t, db.Migrator().DropColumn(&SubscriptionPlan{}, "GroupBillingRules"))
 					}
 					var currentID int
 					for pass := range 2 {
@@ -139,6 +140,7 @@ func TestSubscriptionPlanMigration(t *testing.T) {
 							assert.Empty(t, previous.AllowedChannelTypes)
 							assert.Equal(t, []string{DefaultSubscriptionGroup}, previous.EffectiveAllowedGroups())
 							assert.Nil(t, previous.BillingRatio)
+							assert.Empty(t, previous.GroupBillingRules)
 							assert.Zero(t, previous.SalesLimit)
 							assert.Zero(t, previous.FreezeCards)
 							ratio, err := previous.EffectiveBillingRatio()
@@ -146,7 +148,7 @@ func TestSubscriptionPlanMigration(t *testing.T) {
 							assert.Equal(t, 1.0, ratio)
 						}
 						if pass == 0 {
-							current := SubscriptionPlan{Title: "Group plan", AllowedGroups: []string{DefaultSubscriptionGroup, "claude混池"}, PriceAmount: 100, PriceCNY: 300, TotalAmount: 577500000, AllowedChannelTypes: "1", BillingRatio: common.GetPointer(0.75), Enabled: true, SalesLimit: 30}
+							current := SubscriptionPlan{GroupBillingRules: map[string]string{"claude混池": "wallet"}, Title: "Group plan", AllowedGroups: []string{DefaultSubscriptionGroup, "claude混池"}, PriceAmount: 100, PriceCNY: 300, TotalAmount: 577500000, AllowedChannelTypes: "1", BillingRatio: common.GetPointer(0.75), Enabled: true, SalesLimit: 30}
 							require.NoError(t, db.Create(&current).Error)
 							currentID = current.Id
 						}
@@ -154,6 +156,7 @@ func TestSubscriptionPlanMigration(t *testing.T) {
 						require.NoError(t, db.First(&current, currentID).Error)
 						assert.Equal(t, "1", current.AllowedChannelTypes)
 						assert.Equal(t, []string{DefaultSubscriptionGroup, "claude混池"}, current.AllowedGroups)
+						assert.Equal(t, map[string]string{"claude混池": "wallet"}, current.GroupBillingRules)
 						require.NotNil(t, current.BillingRatio)
 						assert.Equal(t, 0.75, *current.BillingRatio)
 						assert.Equal(t, 300.0, current.PriceCNY)
@@ -432,6 +435,79 @@ func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
 				counts := salesFor(p)
 				assert.EqualValues(t, 3, counts.Sold+counts.Reserved+p.DisplaySoldCount)
 			})
+		})
+	}
+}
+
+// The reservation schema immediately before group-specific pricing.
+type preGroupSubscriptionReservation struct {
+	Id                 int
+	RequestId          string `gorm:"type:varchar(64);uniqueIndex"`
+	UserId             int    `gorm:"index"`
+	UserSubscriptionId int    `gorm:"index"`
+	PreConsumed        int64  `gorm:"type:bigint;not null;default:0"`
+	BillingRatio       *float64
+	Status             string `gorm:"type:varchar(32);index"`
+	CreatedAt          int64  `gorm:"bigint"`
+	UpdatedAt          int64  `gorm:"bigint;index"`
+}
+
+func (preGroupSubscriptionReservation) TableName() string { return "subscription_pre_consume_records" }
+
+func TestSubscriptionReservationPricingMigration(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := "local"
+			if dialect == "mysql" {
+				dsn = os.Getenv("TEST_MYSQL_DSN")
+			}
+			if dialect == "postgres" {
+				dsn = os.Getenv("TEST_POSTGRES_DSN")
+			}
+			if dsn == "" {
+				t.Skip("test database DSN is not configured")
+			}
+			oldPath := common.SQLitePath
+			common.SQLitePath = filepath.Join(t.TempDir(), "reservations.db")
+			t.Cleanup(func() { common.SQLitePath = oldPath })
+			t.Setenv("SUBSCRIPTION_RESERVATION_TEST_DSN", dsn)
+			db, _, err := chooseDB("SUBSCRIPTION_RESERVATION_TEST_DSN", false)
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+					require.False(t, db.Migrator().HasTable(&SubscriptionPreConsumeRecord{}), "use an isolated database")
+					t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&SubscriptionPreConsumeRecord{})) })
+					if upgrade {
+						require.NoError(t, db.AutoMigrate(&preGroupSubscriptionReservation{}))
+						require.NoError(t, db.Create(&preGroupSubscriptionReservation{RequestId: "legacy-reservation", UserId: 1, UserSubscriptionId: 2, PreConsumed: 123, BillingRatio: common.GetPointer(1.0), Status: "consumed"}).Error)
+					}
+					for pass := range 2 {
+						require.NoError(t, db.AutoMigrate(&SubscriptionPreConsumeRecord{}))
+						if upgrade {
+							var old SubscriptionPreConsumeRecord
+							require.NoError(t, db.Where("request_id = ?", "legacy-reservation").First(&old).Error)
+							require.EqualValues(t, 123, old.PreConsumed)
+							require.Equal(t, 1.0, *old.BillingRatio)
+							require.Empty(t, old.GroupRates)
+						}
+						if pass == 0 {
+							record := SubscriptionPreConsumeRecord{RequestId: "new-zero-price", BillingRatio: common.GetPointer(0.0), UsingGroup: "group-any-name", GroupBillingRule: "wallet", GroupRates: map[string]float64{"group-any-name": 0, "another-group": 1.6}, PurchaseUnitValue: common.GetPointer(0.25), PurchaseBalanceUnitPrice: common.GetPointer(1.0), Status: "consumed"}
+							require.NoError(t, db.Create(&record).Error)
+						}
+						var got SubscriptionPreConsumeRecord
+						require.NoError(t, db.Where("request_id = ?", "new-zero-price").First(&got).Error)
+						require.Equal(t, map[string]float64{"group-any-name": 0, "another-group": 1.6}, got.GroupRates)
+						require.NotNil(t, got.BillingRatio)
+						require.Zero(t, *got.BillingRatio)
+						require.Equal(t, "wallet", got.GroupBillingRule)
+						require.Equal(t, 0.25, *got.PurchaseUnitValue)
+						require.Error(t, db.Create(&SubscriptionPreConsumeRecord{RequestId: "new-zero-price"}).Error, "request id uniqueness survives migration")
+					}
+				})
+			}
 		})
 	}
 }

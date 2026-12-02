@@ -19,7 +19,6 @@ import {
 } from '@/components/ui/tooltip'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
-import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import {
   formatDuration,
   formatResetPeriod,
@@ -46,6 +45,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import type { PlanSavings } from '../lib/subscription-savings'
 import { PlanSavingsDetails } from './plan-savings-details'
+import { SubscriptionGroupPricing } from './subscription-group-pricing'
 
 interface SubscriptionPlanCardProps {
   record: PlanRecord
@@ -253,13 +253,10 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
             </Badge>
           </div>
 
-          <p className='text-muted-foreground mt-3 text-[11px] leading-relaxed break-words'>
-            {t('Subscription groups: {{groups}}', {
-              groups: (
-                plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP]
-              ).join('、'),
-            })}
-          </p>
+          <SubscriptionGroupPricing
+            plan={plan}
+            className='mt-3 text-[11px] leading-relaxed'
+          />
           {getPlanSubtitle(plan.subtitle) && (
             <p
               title={getPlanSubtitle(plan.subtitle)}

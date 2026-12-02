@@ -61,6 +61,19 @@ function record(
 }
 
 describe('computePlanSavings', () => {
+  it('does not advertise a second discount for a wallet-priced group', () => {
+    const plan = record({
+      allowed_groups: ['stable', 'ultrafast'],
+      group_billing_rules: { ultrafast: 'wallet' },
+    })
+    expect(computePlanSavings(plan, 0.4, pricing, 0, 'ultrafast')).toBeNull()
+    expect(computePlanSavings(plan, 0.3, pricing, 0, 'ultrafast')).toBeNull()
+    expect(
+      computePlanSavings(plan, 0.36, pricing, 0, 'stable')?.rechargeRatio
+    ).toBe(0.36)
+    expect(computePlanSavings(plan, 0.4, pricing)).toBeNull()
+  })
+
   it('compares a plan with a comparison group ratio', () => {
     const result = computePlanSavings(record({}, 1155), 0.36, pricing)
 

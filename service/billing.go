@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -29,7 +30,30 @@ func ValidateSubscriptionBillingGroup(info *relaycommon.RelayInfo) *types.NewAPI
 		return nil
 	}
 	funding, ok := session.funding.(*SubscriptionFunding)
-	if !ok || slices.Contains(funding.allowedGroups, info.UsingGroup) {
+	if !ok {
+		return nil
+	}
+	if slices.Contains(funding.allowedGroups, info.UsingGroup) {
+		if funding.groupRates != nil {
+			rate, available := funding.groupRates[info.UsingGroup]
+			if !available {
+				return types.NewErrorWithStatusCode(errors.New("subscription pricing unavailable for selected group"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			}
+			// Freeze all purchased group rates at reservation. Retrying another
+			// eligible group must switch its rate before estimating or settling.
+			funding.billingRatio = rate
+			funding.usePlanRatio = true
+			funding.groupBillingRule = funding.groupBillingRules[info.UsingGroup]
+			info.SubscriptionBillingRatio = rate
+			info.SubscriptionUsesPlanRatio = true
+			info.SubscriptionGroupBillingRule = funding.groupBillingRule
+			info.PriceData.GroupRatioInfo.GroupRatio = rate
+			info.PriceData.GroupRatioInfo.GroupSpecialRatio = -1
+			info.PriceData.GroupRatioInfo.HasSpecialRatio = false
+			if funding.groupBillingRule == model.SubscriptionGroupBillingWallet && rate == 0 {
+				info.PriceData.FreeModel = false // an existing session still settles to zero
+			}
+		}
 		return nil
 	}
 	return types.NewErrorWithStatusCode(

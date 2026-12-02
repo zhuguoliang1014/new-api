@@ -26,6 +26,7 @@ export function PlanPromotionFields(props: {
   quotaUSD: number
   priceCNY: number
   compact?: boolean
+  hideHeading?: boolean
   billingRatio: number
 }) {
   const { t, i18n } = useTranslation()
@@ -45,7 +46,9 @@ export function PlanPromotionFields(props: {
     floor > 0 && regularRatio > 0 && regularRatio * discount < floor
   return (
     <section className='space-y-4'>
-      <h3 className='text-sm font-medium'>{t('Scheduled price discount')}</h3>
+      {!props.hideHeading && (
+        <h3 className='text-sm font-medium'>{t('Scheduled price discount')}</h3>
+      )}
       <p className='text-muted-foreground text-xs'>
         {t(
           'Discount changes the purchase price only. Purchased quota and billing terms stay fixed. Regular prices resume automatically when the discount ends.'

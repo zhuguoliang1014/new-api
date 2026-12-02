@@ -239,3 +239,15 @@ func TestSubscriptionBillingGroups(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionWalletPricingLogUsesFrozenPurchaseValue(t *testing.T) {
+	for _, exchange := range []float64{1, 2} {
+		info := &relaycommon.RelayInfo{BillingSource: BillingSourceSubscription, SubscriptionUsesPlanRatio: true, SubscriptionBillingRatio: 1.6 * exchange, SubscriptionGroupBillingRule: model.SubscriptionGroupBillingWallet, SubscriptionPurchaseUnitValue: common.GetPointer(0.25), SubscriptionPurchaseBalanceUnitPrice: &exchange, PriceData: hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1.6 * exchange}}}
+		other := model.NewLogOther()
+		appendBillingInfo(info, other)
+		got := other.Snapshot()
+		assert.Equal(t, "subscription_wallet", got["billing_ratio_source"])
+		assert.Equal(t, 0.25/exchange, got["subscription_purchase_ratio"])
+		assert.InDelta(t, 0.4, got["subscription_purchase_ratio"].(float64)*got["billing_group_ratio"].(float64), 1e-12)
+	}
+}

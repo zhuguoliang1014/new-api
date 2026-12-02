@@ -290,7 +290,13 @@ export interface LogOtherData {
   completion_ratio?: number
   model_price?: number
   billing_group_ratio?: number
-  billing_ratio_source?: 'subscription_unit' | 'subscription_plan' | 'api_group'
+  billing_ratio_source?:
+    | 'subscription_unit'
+    | 'subscription_plan'
+    | 'subscription_wallet'
+    | 'api_group'
+  subscription_group_billing_rule?: 'plan' | 'wallet'
+  subscription_purchase_unit_value?: number
   group_ratio?: number
   user_group_ratio?: number
   cache_ratio?: number

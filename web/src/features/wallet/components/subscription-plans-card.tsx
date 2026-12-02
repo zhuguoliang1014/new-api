@@ -18,6 +18,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { SubscriptionGroupPricing } from '@/features/my-wallet/components/subscription-group-pricing'
 import {
   getPublicPlans,
   getSelfSubscriptionFull,
@@ -25,7 +26,6 @@ import {
 import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
-import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
 import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
 /*
@@ -451,15 +451,10 @@ export function SubscriptionPlansCard({
                         <h4 className='truncate font-semibold'>
                           {plan.title || t('Subscription Plans')}
                         </h4>
-                        <p className='text-muted-foreground mt-1 text-xs break-words'>
-                          {t('Subscription groups: {{groups}}', {
-                            groups: (
-                              plan.allowed_groups ?? [
-                                DEFAULT_SUBSCRIPTION_GROUP,
-                              ]
-                            ).join('、'),
-                          })}
-                        </p>
+                        <SubscriptionGroupPricing
+                          plan={plan}
+                          className='mt-1'
+                        />
                         {getPlanSubtitle(plan.subtitle) && (
                           <p className='text-muted-foreground truncate text-xs'>
                             {getPlanSubtitle(plan.subtitle)}

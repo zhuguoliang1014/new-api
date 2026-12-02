@@ -53,7 +53,6 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -94,6 +93,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { LogCostDisplay } from '../log-cost-display'
 import { LogIPLocation } from '../log-ip-location'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
@@ -102,6 +102,7 @@ import {
   RequestPluginRecord,
 } from '../request-plugin-record'
 import { DetailRow, DetailSection } from './log-detail-layout'
+import { LogDetailsSurface } from './log-details-surface'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.
@@ -537,6 +538,9 @@ interface DetailsDialogProps {
   isRoot: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
+  presentation?: 'dialog' | 'sheet'
+  onPrevious?: () => void
+  onNext?: () => void
 }
 
 export function DetailsDialog(props: DetailsDialogProps) {
@@ -691,7 +695,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
   )
 
   return (
-    <Dialog
+    <LogDetailsSurface
+      presentation={props.presentation}
+      recordId={props.log.id}
+      onPrevious={props.onPrevious}
+      onNext={props.onNext}
+      summary={
+        props.presentation === 'sheet' && isDisplayableType(props.log.type) ? (
+          <div className='mt-3 flex flex-wrap items-start justify-between gap-3'>
+            <span className='text-sm font-medium break-all'>
+              {props.log.model_name}
+            </span>
+            <LogCostDisplay
+              quota={props.log.quota}
+              other={other}
+              showSourceIcon={false}
+              showSubscriptionEquivalent={props.isAdmin && isConsume}
+            />
+          </div>
+        ) : undefined
+      }
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={
@@ -1497,7 +1520,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </div>
         )}
       </div>
-    </Dialog>
+    </LogDetailsSurface>
   )
 }
 

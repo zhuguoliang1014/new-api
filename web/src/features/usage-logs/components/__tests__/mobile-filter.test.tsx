@@ -74,7 +74,7 @@ async function renderMobileFilter() {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(max-width: 640px)' || query === '(max-width: 1024px)',
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
@@ -210,7 +210,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(max-width: 640px)' || query === '(max-width: 1024px)',
   }))
   const onSearch = vi.fn()
   const user = userEvent.setup()

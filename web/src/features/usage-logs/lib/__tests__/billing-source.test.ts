@@ -106,6 +106,19 @@ describe('billing source visibility', () => {
 })
 
 describe('recorded billing multiplier', () => {
+  test('shows the effective wallet price from the frozen subscription conversion', () => {
+    const other = {
+      billing_source: 'subscription' as const,
+      billing_ratio_source: 'subscription_wallet' as const,
+      billing_group_ratio: 1.2,
+      subscription_purchase_ratio: 0.25,
+      user_group_ratio: 0.3,
+    }
+    expect(getBillingRatio(other).restricted).toBe(true)
+    expect(getBillingRatio(other).value).toBe(1.2)
+    expect(getPlanDisplayRatio(other)).toBe(0.3)
+  })
+
   test.each([
     {
       name: 'restricted subscription overrides stale group discount',

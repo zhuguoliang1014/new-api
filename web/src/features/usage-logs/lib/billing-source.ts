@@ -64,7 +64,8 @@ export function getBillingRatio(other: LogOtherData | null): {
   const restricted =
     other?.billing_source === 'subscription' &&
     (other.billing_ratio_source === 'subscription_unit' ||
-      other.billing_ratio_source === 'subscription_plan')
+      other.billing_ratio_source === 'subscription_plan' ||
+      other.billing_ratio_source === 'subscription_wallet')
   if (recorded != null && Number.isFinite(recorded) && recorded >= 0) {
     return { value: recorded, labelKey: 'Billing multiplier', restricted }
   }

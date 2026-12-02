@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { SideDrawerSectionHeader } from '@/components/drawer-layout'
 import {
   FormControl,
   FormDescription,
@@ -48,12 +47,6 @@ export function PlanPricingFields(props: {
   }
   return (
     <div className='space-y-4'>
-      <SideDrawerSectionHeader
-        title={t('Regular pricing')}
-        description={t(
-          'Set the regular selling price and how much usage it includes.'
-        )}
-      />
       {isMonthly && (
         <ToggleGroup
           value={[auto ? 'automatic' : 'manual']}

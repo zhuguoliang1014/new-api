@@ -3,21 +3,23 @@ import { z } from 'zod'
 
 import { DEFAULT_SUBSCRIPTION_GROUP } from '../constants'
 import type { PlanPayload, SubscriptionPlan } from '../types'
+import { filterGroupBillingRules } from './group-billing'
 
-// 简化版套餐表单：只包含自己新面板用得到的字段。
-// 第三方支付相关 ID（stripe_price_id / creem_product_id）在新面板中不展示，
-// 编辑已有套餐时在 payload 里原样透传，避免被清空。
-export function getPlanCreateFormSchema(t: TFunction) {
+// Shared create/edit values. Optional payment settings remain in Advanced Settings.
+export function getPlanCreateFormSchema(
+  t: TFunction,
+  existing?: Pick<SubscriptionPlan, 'price_amount' | 'total_amount'>
+) {
   return z
     .object({
-      title: z.string().min(1, t('Please enter plan title')),
+      title: z.string().trim().min(1, t('Please enter plan title')),
       subtitle: z.string().optional(),
       freeze_cards: z.coerce.number().int().min(0).max(1000000).default(0),
       pricing_ratio: z.coerce.number().positive().optional(),
       price_amount: z.coerce.number().min(0, t('Please enter amount')),
       price_cny: z.coerce.number().min(0.01, t('Please enter CNY price')),
       duration_unit: z.enum(['year', 'month', 'day', 'hour', 'custom']),
-      duration_value: z.coerce.number().min(1),
+      duration_value: z.coerce.number().int().min(1),
       custom_seconds: z.coerce.number().min(0).optional(),
       quota_reset_period: z.enum([
         'never',
@@ -29,7 +31,7 @@ export function getPlanCreateFormSchema(t: TFunction) {
       quota_reset_custom_seconds: z.coerce.number().min(0).optional(),
       enabled: z.boolean(),
       sort_order: z.coerce.number(),
-      max_purchase_per_user: z.coerce.number().min(0),
+      max_purchase_per_user: z.coerce.number().int().min(0),
       limited_sale: z.boolean().optional(),
       minimum_effective_ratio: z.coerce
         .number()
@@ -42,11 +44,20 @@ export function getPlanCreateFormSchema(t: TFunction) {
       sales_limit: z.coerce.number().int().min(0).max(2147483647),
       display_sold_count: z.coerce.number().int().min(0).max(2147483647),
       upgrade_group: z.string().optional(),
+      downgrade_group: z.string().optional(),
+      allow_balance_pay: z.boolean().optional(),
+      allow_wallet_overflow: z.boolean().optional(),
+      stripe_price_id: z.string().optional(),
+      creem_product_id: z.string().optional(),
+      waffo_pancake_product_id: z.string().optional(),
       starts_at: z.coerce.number().min(0).optional(),
       expires_at: z.coerce.number().min(0).optional(),
       allowed_groups: z
         .array(z.string())
         .min(1, t('Select at least one subscription group')),
+      group_billing_rules: z
+        .record(z.string(), z.enum(['plan', 'wallet']))
+        .optional(),
       billing_ratio: z.coerce
         .number()
         .positive(t('Billing multiplier must be greater than zero'))
@@ -54,6 +65,50 @@ export function getPlanCreateFormSchema(t: TFunction) {
         .optional(),
     })
     .superRefine((values, context) => {
+      if (
+        values.starts_at &&
+        values.expires_at &&
+        values.expires_at <= values.starts_at
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['expires_at'],
+          message: t('Sale end time must be later than start time'),
+        })
+      }
+      if (values.duration_unit === 'custom' && !values.custom_seconds) {
+        context.addIssue({
+          code: 'custom',
+          path: ['custom_seconds'],
+          message: t('Please enter a positive duration'),
+        })
+      }
+      if (
+        values.quota_reset_period === 'custom' &&
+        !values.quota_reset_custom_seconds
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['quota_reset_custom_seconds'],
+          message: t('Please enter a positive reset interval'),
+        })
+      }
+      const hasQuota =
+        existing && values.price_amount === existing.price_amount
+          ? existing.total_amount > 0
+          : values.price_amount > 0
+      if (
+        Object.values(values.group_billing_rules || {}).includes('wallet') &&
+        (!hasQuota || values.quota_reset_period !== 'never')
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['group_billing_rules'],
+          message: t(
+            'Wallet pricing requires a paid fixed quota subscription without resets'
+          ),
+        })
+      }
       if (
         values.discount_rate != null &&
         values.discount_rate < 1 &&
@@ -95,10 +150,17 @@ export const PLAN_CREATE_FORM_DEFAULTS: PlanCreateFormValues = {
   discount_ends_at: 0,
   display_sold_count: 0,
   upgrade_group: '',
+  downgrade_group: '',
+  allow_balance_pay: false,
+  allow_wallet_overflow: true,
+  stripe_price_id: '',
+  creem_product_id: '',
+  waffo_pancake_product_id: '',
   starts_at: 0,
   expires_at: 0,
   allowed_groups: [DEFAULT_SUBSCRIPTION_GROUP],
   billing_ratio: 1,
+  group_billing_rules: {},
 }
 
 export function planToCreateFormValues(
@@ -137,10 +199,17 @@ export function planToCreateFormValues(
     discount_ends_at: plan.discount_ends_at || 0,
     display_sold_count: Number(plan.display_sold_count || 0),
     upgrade_group: plan.upgrade_group || '',
+    downgrade_group: plan.downgrade_group || '',
+    allow_balance_pay: plan.allow_balance_pay ?? true,
+    allow_wallet_overflow: plan.allow_wallet_overflow ?? true,
+    stripe_price_id: plan.stripe_price_id ?? '',
+    creem_product_id: plan.creem_product_id ?? '',
+    waffo_pancake_product_id: plan.waffo_pancake_product_id ?? '',
     starts_at: Number(plan.starts_at || 0),
     expires_at: Number(plan.expires_at || 0),
     billing_ratio: plan.billing_ratio ?? 1,
     allowed_groups: plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP],
+    group_billing_rules: { ...plan.group_billing_rules },
   }
 }
 
@@ -162,13 +231,24 @@ export function createFormValuesToPayload(
 
   return {
     plan: {
-      // 保留 existing 里新面板不涉及的字段（第三方支付 ID）
-      stripe_price_id: existing?.stripe_price_id ?? '',
-      creem_product_id: existing?.creem_product_id ?? '',
-      waffo_pancake_product_id: existing?.waffo_pancake_product_id ?? '',
-      allow_balance_pay: existing?.allow_balance_pay ?? existing != null,
-      allow_wallet_overflow: existing?.allow_wallet_overflow ?? true,
-      downgrade_group: existing?.downgrade_group ?? '',
+      allowed_channel_types: existing?.allowed_channel_types,
+      // Preserve legacy payment settings until explicitly changed.
+      stripe_price_id:
+        values.stripe_price_id ?? existing?.stripe_price_id ?? '',
+      creem_product_id:
+        values.creem_product_id ?? existing?.creem_product_id ?? '',
+      waffo_pancake_product_id:
+        values.waffo_pancake_product_id ??
+        existing?.waffo_pancake_product_id ??
+        '',
+      allow_balance_pay:
+        values.allow_balance_pay ??
+        existing?.allow_balance_pay ??
+        existing != null,
+      allow_wallet_overflow:
+        values.allow_wallet_overflow ?? existing?.allow_wallet_overflow ?? true,
+      downgrade_group:
+        values.downgrade_group ?? existing?.downgrade_group ?? '',
       // 新面板管理的字段
       title: values.title,
       subtitle: values.subtitle || '',
@@ -200,6 +280,10 @@ export function createFormValuesToPayload(
       expires_at: Number(values.expires_at || 0),
       billing_ratio: values.billing_ratio ?? null,
       allowed_groups: values.allowed_groups,
+      group_billing_rules: filterGroupBillingRules(
+        values.allowed_groups,
+        values.group_billing_rules
+      ),
     },
   }
 }

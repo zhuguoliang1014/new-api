@@ -60,7 +60,7 @@ function UsageLogsMobileSkeleton(props: { separate: boolean }) {
       aria-busy='true'
       className={
         props.separate
-          ? 'min-w-0 space-y-3'
+          ? 'mx-auto w-full max-w-2xl min-w-0 space-y-3'
           : 'border-border/50 bg-card overflow-hidden rounded-lg border'
       }
     >
@@ -276,7 +276,7 @@ export function UsageLogsMobileList<TData>({
     <div
       className={cn(
         logCategory === 'common'
-          ? 'min-w-0 space-y-3'
+          ? 'mx-auto w-full min-w-0 max-w-2xl space-y-2.5'
           : 'border-border/50 bg-card overflow-hidden rounded-lg border'
       )}
     >
@@ -295,7 +295,7 @@ export function UsageLogsMobileList<TData>({
             key={row.id}
             className={cn(
               logCategory === 'common'
-                ? 'border-border/60 bg-card min-w-0 rounded-xl border p-3.5'
+                ? 'border-border/60 bg-card min-w-0 rounded-2xl border p-3 shadow-xs'
                 : 'border-border/40 border-b border-l-2 border-l-transparent p-3 transition-colors last:border-b-0',
               tintClass
             )}

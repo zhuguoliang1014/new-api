@@ -72,6 +72,12 @@ describe('log cost display', () => {
     expect(screen.getByText('$0.01')).toBeVisible()
     expect(screen.getByLabelText('Plan multiplier: ×0.225')).toBeVisible()
     expect(screen.getByLabelText('Route multiplier: ×0.95')).toBeVisible()
+    expect(screen.getByLabelText('Plan multiplier: ×0.225')).toHaveTextContent(
+      'Plan'
+    )
+    expect(screen.getByLabelText('Route multiplier: ×0.95')).toHaveTextContent(
+      'Network route'
+    )
   })
 
   test.each([
@@ -146,8 +152,8 @@ describe('log cost display', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  test('keeps a large amount unabridged in a single-line cost bubble', () => {
-    const rendered = renderCost({
+  test('keeps a large amount unabridged with its funding source', () => {
+    renderCost({
       quota: 2147483647,
       other: { billing_source: 'subscription' },
       showBillingSource: true,
@@ -156,13 +162,6 @@ describe('log cost display', () => {
     const amount = screen.getByText('$4,294.9673')
     expect(amount).toBeVisible()
     expect(amount).toHaveClass('whitespace-nowrap')
-    expect(amount.closest('[data-slot="status-badge"]')).toHaveClass(
-      'border',
-      'rounded-md',
-      'tabular-nums'
-    )
-    expect(rendered.container.firstElementChild).toHaveClass('inline-flex')
-    expect(amount.parentElement).not.toHaveClass('flex-col')
     expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
   })
 

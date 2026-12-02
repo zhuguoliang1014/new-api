@@ -139,6 +139,9 @@ export type DataTablePageProps<TData> = {
    */
   mobile?: React.ReactNode
 
+  /** Override the narrow-layout query for wide phones and tablets. */
+  mobileMediaQuery?: string
+
   /**
    * Pass-through props for the default {@link MobileCardList}.
    * Ignored if `mobile` is provided.
@@ -315,7 +318,7 @@ export type DataTablePageProps<TData> = {
  * `toolbar` / `mobile` / `renderRow` slots instead of the `*Props` variants.
  */
 export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(props.mobileMediaQuery ?? '(max-width: 640px)')
   const showMobile = isMobile && !props.hideMobile
 
   const [internalViewMode, setInternalViewMode] = useDataTableViewMode({

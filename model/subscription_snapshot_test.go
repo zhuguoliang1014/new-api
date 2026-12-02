@@ -130,3 +130,71 @@ func TestRemovedCatalogPlanPreservesAdministrativeResetAndBilling(t *testing.T) 
 	require.EqualValues(t, 100, got.PreConsumed)
 	require.NoError(t, DB.Where("request_id = ?", "archived-snapshot").Delete(&SubscriptionPreConsumeRecord{}).Error)
 }
+
+func TestSubscriptionPurchasedUnitValueValidity(t *testing.T) {
+	oldUnit := common.QuotaPerUnit
+	defer func() { common.QuotaPerUnit = oldUnit }()
+	common.QuotaPerUnit = 500000
+	for _, tc := range []struct {
+		name, source, reset, status string
+		price                       float64
+		total                       int64
+	}{
+		{name: "legacy CNY fixed quote", source: "hupijiao", price: 100, total: 200000000, status: "valid"},
+		{name: "gift", source: "admin", price: 100, total: 200000000, status: "gift"},
+		{name: "free", source: "hupijiao", total: 200000000, status: "invalid_price"},
+		{name: "reset", source: "hupijiao", price: 100, total: 200000000, reset: "monthly", status: "reset"},
+		{name: "unlimited", source: "hupijiao", price: 100, status: "unlimited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := SubscriptionPlan{Id: 1, PriceCNY: tc.price, TotalAmount: tc.total, QuotaResetPeriod: tc.reset}
+			snapshot, err := encodeSubscriptionPlan(&p)
+			require.NoError(t, err)
+			sub := UserSubscription{Source: tc.source, PlanSnapshot: snapshot, AmountTotal: 1, AmountUsed: 999999}
+			value, status := sub.purchasedUnitValue()
+			require.Equal(t, tc.status, status)
+			if status == "valid" {
+				require.Equal(t, 0.25, value)
+			} else {
+				require.Zero(t, value)
+			}
+		})
+	}
+	sub := UserSubscription{Source: "order"}
+	_, status := sub.purchasedUnitValue()
+	require.Equal(t, "missing", status)
+	p := SubscriptionPlan{Id: 1, PriceCNY: 100, TotalAmount: 200000000, PurchaseUnitValue: common.GetPointer(0.25), PurchaseUnitValueStatus: "valid"}
+	snapshot, err := encodeSubscriptionPlan(&p)
+	require.NoError(t, err)
+	sub.PlanSnapshot = snapshot
+	common.QuotaPerUnit = 1000000 // an issued receipt is not revalued with a later site setting
+	value, status := sub.purchasedUnitValue()
+	require.Equal(t, "valid", status)
+	require.Equal(t, 0.25, value)
+}
+
+func TestSubscriptionLegacyOrderValueUsesOriginalReceipt(t *testing.T) {
+	truncateTables(t)
+	quote := SubscriptionPlan{Id: 991, PriceCNY: 100, PriceAmount: 400, Currency: "USD", TotalAmount: 200000000}
+	snapshot, err := encodeSubscriptionPlan(&quote)
+	require.NoError(t, err)
+	sub := UserSubscription{UserId: 9991, PlanId: quote.Id, PlanSnapshot: snapshot, Source: "order", Status: "active", AmountTotal: 1, AmountUsed: 999999}
+	require.NoError(t, DB.Create(&sub).Error)
+	_, status := sub.purchasedUnitValue()
+	require.Equal(t, "missing_receipt", status)
+	order := SubscriptionOrder{UserId: sub.UserId, PlanId: sub.PlanId, PlanSnapshot: snapshot, TradeNo: "legacy-unit-value", Status: common.TopUpStatusSuccess, CompleteTime: sub.CreatedAt, Money: 100, PaymentProvider: PaymentProviderEpay}
+	require.NoError(t, DB.Create(&order).Error)
+	value, status := sub.purchasedUnitValue()
+	require.Equal(t, "valid", status)
+	require.Equal(t, 0.25, value)
+	require.NoError(t, DB.Model(&order).Update("money", 99).Error)
+	_, status = sub.purchasedUnitValue()
+	require.Equal(t, "invalid_price", status)
+	require.NoError(t, DB.Model(&order).Update("money", 100).Error)
+	duplicate := order
+	duplicate.Id = 0
+	duplicate.TradeNo = "legacy-unit-value-ambiguous"
+	require.NoError(t, DB.Create(&duplicate).Error)
+	_, status = sub.purchasedUnitValue()
+	require.Equal(t, "missing_receipt", status)
+}

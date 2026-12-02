@@ -232,7 +232,7 @@ it('shows the established empty state when no logs exist', () => {
 })
 
 it.each([false, true])(
-  'keeps timing in the right column for streaming=%s',
+  'puts recorded timings in the performance summary for streaming=%s',
   (streaming) => {
     renderLogs({
       logs: [
@@ -244,21 +244,71 @@ it.each([false, true])(
         },
       ],
     })
-    const row = screen
-      .getByRole('button', { name: /^Time:/ })
-      .closest('[data-slot="log-time-and-timing"]')
-    expect(row).toHaveClass('grid', 'grid-cols-2')
-    expect(
-      screen.getByRole('button', { name: /^Time:/ }).parentElement
-    ).toHaveClass('flex-col', 'justify-between')
-    expect(
-      within(row as HTMLElement)
-        .getByText('Duration')
-        .closest('.col-start-2')
-    ).not.toBeNull()
+    const duration = screen.getByText('Total time')
+    expect(duration.nextElementSibling).toHaveTextContent('58.0s')
     if (streaming) {
-      expect(within(row as HTMLElement).getByText('First token')).toBeVisible()
+      expect(
+        screen.getByText('First token').nextElementSibling
+      ).toHaveTextContent('58.0s')
+      expect(
+        screen.getByText('Output speed').nextElementSibling
+      ).toHaveTextContent('14t/s')
+    } else {
+      expect(screen.queryByText('First token')).not.toBeInTheDocument()
+      expect(screen.queryByText('Output speed')).not.toBeInTheDocument()
     }
+  }
+)
+
+it.each([
+  {
+    scenario: 'a fast first token and sustained throughput',
+    frt: 3000,
+    tokens: 900,
+    firstTokenColor: 'text-success',
+    totalTimeColor: 'text-success',
+  },
+  {
+    scenario: 'first-token and throughput warning thresholds',
+    frt: 5000,
+    tokens: 450,
+    firstTokenColor: 'text-warning',
+    totalTimeColor: 'text-warning',
+  },
+  {
+    scenario: 'slow first token and a long response with few output tokens',
+    frt: 10000,
+    tokens: 99,
+    firstTokenColor: 'text-destructive',
+    totalTimeColor: 'text-destructive',
+  },
+  {
+    scenario: 'missing first-token timing with a fast output rate',
+    frt: undefined,
+    tokens: 900,
+    firstTokenColor: 'text-muted-foreground',
+    totalTimeColor: 'text-success',
+  },
+])(
+  'applies the established timing colors on mobile for $scenario',
+  ({ frt, tokens, firstTokenColor, totalTimeColor }) => {
+    renderLogs({
+      logs: [
+        {
+          ...log,
+          is_stream: true,
+          use_time: 30,
+          completion_tokens: tokens,
+          other: JSON.stringify({ frt }),
+        },
+      ],
+    })
+    expect(screen.getByText('First token').nextElementSibling).toHaveClass(
+      firstTokenColor
+    )
+    expect(screen.getByText('Total time').nextElementSibling).toHaveClass(
+      totalTimeColor
+    )
   }
 )
 
@@ -282,10 +332,7 @@ it('omits unused token and throughput placeholders for async jobs', () => {
   })
   expect(screen.getByText('Async')).toBeVisible()
   expect(screen.queryByText('Input')).not.toBeInTheDocument()
-  const timing = screen
-    .getByRole('button', { name: /^Time:/ })
-    .closest('[data-slot="log-time-and-timing"]')
-  expect(within(timing as HTMLElement).queryByText('—')).not.toBeInTheDocument()
+  expect(screen.queryByText('Output speed')).not.toBeInTheDocument()
 })
 
 it('labels a task whose result was returned in the response as synchronous', () => {
@@ -384,4 +431,52 @@ it('mobile log gives the recorded billing method its own field', () => {
   expect(screen.getByText('Billing method')).toBeVisible()
   expect(screen.getByText('Balance')).toBeVisible()
   expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
+})
+
+it('surfaces recorded stream failures and their cause without opening details', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        is_stream: true,
+        other: JSON.stringify({
+          stream_status: {
+            status: 'error',
+            end_reason: 'upstream_disconnect',
+            end_error: 'Upstream closed before completion',
+          },
+        }),
+      },
+    ],
+  })
+  const note = screen.getByRole('note', { name: 'Stream Status' })
+  expect(note).toHaveTextContent('Upstream closed before completion')
+  expect(screen.getByText('Stream Status: Error')).toBeVisible()
+})
+
+it('keeps a recorded rejection above the context and billing information', () => {
+  renderLogs({
+    logs: [{ ...log, type: 5, content: 'Rate limit exceeded for this key' }],
+  })
+  expect(screen.getByRole('note', { name: 'Error' })).toHaveTextContent(
+    'Rate limit exceeded for this key'
+  )
+})
+
+it('copies the complete request id from the compact action row', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const requestId = 'request-id-for-investigating-an-upstream-disconnect'
+  renderLogs({ logs: [{ ...log, request_id: requestId }] })
+  await user.click(
+    screen.getByRole('button', { name: `Request ID: ${requestId}` })
+  )
+  expect(copy).toHaveBeenCalledWith(requestId)
+})
+
+it('keeps unmarked legacy requests neutral rather than inventing an error or success', () => {
+  renderLogs({ logs: [{ ...log, other: '' }] })
+  expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  expect(screen.queryByText('Stream Status: Error')).not.toBeInTheDocument()
+  expect(screen.queryByText('Success')).not.toBeInTheDocument()
 })

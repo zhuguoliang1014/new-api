@@ -58,6 +58,10 @@ export const subscriptionPlanSchema = z.object({
   allowed_channel_types: z.string().optional(),
   allowed_groups: z.array(z.string()).nullable().optional(),
   billing_ratio: z.number().nullable().optional(),
+  group_billing_rules: z
+    .record(z.string(), z.enum(['plan', 'wallet']))
+    .nullable()
+    .optional(),
 })
 
 export type SubscriptionPlan = z.infer<typeof subscriptionPlanSchema>

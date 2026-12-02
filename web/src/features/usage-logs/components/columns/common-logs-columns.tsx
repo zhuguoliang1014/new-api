@@ -17,13 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { GitBranch, Sparkles, KeyRound } from 'lucide-react'
+import { GitBranch, KeyRound, PanelRightOpen } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
-import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
+import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import {
   Popover,
   PopoverContent,
@@ -49,12 +50,13 @@ import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
+import { useCommonLogActions } from '../../hooks/use-common-log-actions'
 import {
   getBillingRatio,
   getBillingSourceLabelKey,
@@ -75,12 +77,14 @@ import {
 import {
   isDisplayableLogType,
   isTimingLogType,
-  getLogTypeConfig,
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
+import { ChannelAffinityButton } from '../channel-affinity-button'
+import { LogQuickFilter } from '../common-log-actions'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
+import { LogTimeCell } from '../log-time-cell'
 import { ModelBadge } from '../model-badge'
 import { RequestPluginLogMarker } from '../request-plugin-record'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
@@ -380,22 +384,7 @@ export function useCommonLogsColumns(
         cell: ({ row }) => {
           const log = row.original
           const timestamp = row.getValue('created_at') as number
-          const config = getLogTypeConfig(log.type)
-
-          return (
-            <div className='flex min-w-0 flex-col gap-0.5'>
-              <span className='truncate font-mono text-xs tabular-nums'>
-                {formatTimestampToDate(timestamp)}
-              </span>
-              <StatusBadge
-                label={t(config.label)}
-                variant={config.color as StatusBadgeProps['variant']}
-                size='sm'
-                copyable={false}
-                className='-ml-1.5 !text-xs [&_span]:!text-xs'
-              />
-            </div>
-          )
+          return <LogTimeCell timestamp={timestamp} type={log.type} />
         },
         filterFn: (row, _id, value) => {
           if (!Array.isArray(value) || value.length === 0) return true
@@ -403,7 +392,7 @@ export function useCommonLogsColumns(
           return value.includes(String(row.original.type))
         },
         enableHiding: false,
-        size: 180,
+        size: 145,
       },
     ]
 
@@ -411,14 +400,11 @@ export function useCommonLogsColumns(
       columns.push(
         {
           id: 'channel',
+          size: 130,
           header: t('Channel'),
           accessorFn: (row) => row.channel,
           cell: function ChannelCell({ row }) {
-            const {
-              sensitiveVisible,
-              setAffinityTarget,
-              setAffinityDialogOpen,
-            } = useUsageLogsContext()
+            const { sensitiveVisible } = useUsageLogsContext()
             const log = row.original
 
             if (!isDisplayableLogType(log.type)) return null
@@ -449,18 +435,22 @@ export function useCommonLogsColumns(
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <div className='flex max-w-[160px] flex-col gap-0.5' />
+                      <div className='group/log-cell flex max-w-[150px] flex-col gap-1' />
                     }
                   >
-                    <div className='relative inline-flex w-fit items-center gap-1'>
+                    <div className='inline-flex w-fit items-center gap-1'>
                       <StatusBadge
                         label={channelIdDisplay}
                         autoColor={String(log.channel)}
+                        type='text'
                         copyText={String(log.channel)}
                         size='sm'
                         showDot={false}
-                        className='font-mono'
+                        className='p-0 tabular-nums'
                       />
+                      {affinity && (
+                        <ChannelAffinityButton affinity={affinity} />
+                      )}
                       {showMultiKeyIndex && (
                         <StatusBadge
                           label={String(multiKeyIndex)}
@@ -476,8 +466,9 @@ export function useCommonLogsColumns(
                         <Popover>
                           <PopoverTrigger
                             render={
-                              <button
+                              <Button
                                 type='button'
+                                variant='ghost'
                                 className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none'
                                 aria-label={t('Retry Chain')}
                                 onClick={(e) => e.stopPropagation()}
@@ -503,32 +494,22 @@ export function useCommonLogsColumns(
                           </PopoverContent>
                         </Popover>
                       )}
-                      {affinity && (
-                        <button
-                          type='button'
-                          className='absolute -top-1 -right-1 leading-none text-amber-500'
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setAffinityTarget({
-                              rule_name: affinity.rule_name || '',
-                              using_group:
-                                affinity.using_group ||
-                                affinity.selected_group ||
-                                '',
-                              key_hint: affinity.key_hint || '',
-                              key_fp: affinity.key_fp || '',
-                            })
-                            setAffinityDialogOpen(true)
-                          }}
-                        >
-                          <Sparkles className='size-3 fill-current' />
-                        </button>
-                      )}
                     </div>
                     {log.channel_name && (
-                      <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
-                        {channelName}
-                      </span>
+                      <div
+                        className='flex items-center gap-1'
+                        data-table-text='secondary'
+                      >
+                        <span className='text-muted-foreground min-w-0 truncate text-xs'>
+                          {channelName}
+                        </span>
+                        <LogQuickFilter
+                          field='channel'
+                          value={String(log.channel)}
+                          label={t('Channel')}
+                          hidden={!sensitiveVisible}
+                        />
+                      </div>
                     )}
                   </TooltipTrigger>
                   <TooltipContent>
@@ -546,7 +527,7 @@ export function useCommonLogsColumns(
                           {t('Key')}: {multiKeyIndex}
                         </p>
                       )}
-                      {affinity && (
+                      {sensitiveVisible && affinity && (
                         <div className='border-t pt-1 text-xs'>
                           <p className='font-medium'>{t('Channel Affinity')}</p>
                           <p>
@@ -554,11 +535,9 @@ export function useCommonLogsColumns(
                           </p>
                           <p>
                             {t('Group')}:{' '}
-                            {sensitiveVisible
-                              ? affinity.using_group ||
-                                affinity.selected_group ||
-                                '-'
-                              : '••••'}
+                            {affinity.using_group ||
+                              affinity.selected_group ||
+                              '-'}
                           </p>
                         </div>
                       )}
@@ -571,6 +550,7 @@ export function useCommonLogsColumns(
         },
         {
           id: 'user',
+          size: 145,
           header: t('User'),
           accessorFn: (row) => row.username,
           cell: function UserCell({ row }) {
@@ -584,47 +564,56 @@ export function useCommonLogsColumns(
             if (!log.username) return null
 
             return (
-              <button
-                type='button'
-                className='flex items-center gap-1.5 text-left'
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setSelectedUserId(log.user_id)
-                  setUserInfoDialogOpen(true)
-                }}
-              >
-                <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
-                  <AvatarFallback
-                    className={cn(
-                      'text-[11px] font-semibold',
-                      !sensitiveVisible && 'bg-muted text-muted-foreground'
-                    )}
-                    style={
-                      sensitiveVisible
-                        ? getUserAvatarStyle(log.username)
-                        : undefined
-                    }
-                  >
-                    {sensitiveVisible
-                      ? getUserAvatarFallback(log.username)
-                      : '•'}
-                  </AvatarFallback>
-                </Avatar>
-                <TooltipProvider delay={300}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
+              <div className='group/log-cell flex items-center gap-1'>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  className='h-auto min-w-0 gap-1.5 p-0 text-left font-normal'
+                  aria-label={`${t('User')}: ${sensitiveVisible ? log.username : '••••'}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSelectedUserId(log.user_id)
+                    setUserInfoDialogOpen(true)
+                  }}
+                >
+                  <Avatar className='size-5 shrink-0 max-sm:hidden'>
+                    <AvatarFallback
+                      className='bg-muted text-muted-foreground text-[10px]! font-semibold'
+                      style={
+                        sensitiveVisible
+                          ? getUserAvatarStyle(log.username)
+                          : undefined
                       }
                     >
-                      {sensitiveVisible ? log.username : '••••'}
-                    </TooltipTrigger>
-                    {sensitiveVisible && log.username.length > 12 && (
-                      <TooltipContent side='top'>{log.username}</TooltipContent>
-                    )}
-                  </Tooltip>
-                </TooltipProvider>
-              </button>
+                      {sensitiveVisible
+                        ? getUserAvatarFallback(log.username)
+                        : '•'}
+                    </AvatarFallback>
+                  </Avatar>
+                  <TooltipProvider delay={300}>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className='text-foreground max-w-[130px] truncate text-sm hover:underline' />
+                        }
+                      >
+                        {sensitiveVisible ? log.username : '••••'}
+                      </TooltipTrigger>
+                      {sensitiveVisible && log.username.length > 12 && (
+                        <TooltipContent side='top'>
+                          {log.username}
+                        </TooltipContent>
+                      )}
+                    </Tooltip>
+                  </TooltipProvider>
+                </Button>
+                <LogQuickFilter
+                  field='username'
+                  value={log.username}
+                  label={t('User')}
+                  hidden={!sensitiveVisible}
+                />
+              </div>
             )
           },
         }
@@ -648,17 +637,28 @@ export function useCommonLogsColumns(
         if (!group) group = other?.group || ''
 
         return (
-          <div className='flex max-w-[200px] flex-col gap-0.5'>
+          <div className='group/log-cell flex max-w-[180px] flex-col gap-1'>
             <TooltipProvider delay={300}>
               <Tooltip>
-                <TooltipTrigger render={<div className='max-w-full' />}>
+                <TooltipTrigger
+                  render={
+                    <div className='flex max-w-full items-center gap-1' />
+                  }
+                >
                   <StatusBadge
                     label={displayName}
                     icon={KeyRound}
                     copyText={sensitiveVisible ? log.token_name : undefined}
                     size='sm'
+                    type='text'
                     showDot={false}
-                    className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
+                    className='border-border/70 bg-muted/30 text-foreground [&>svg]:text-muted-foreground h-5 max-w-full gap-1.5 overflow-hidden rounded-full border px-1.5 py-0 [font-family:var(--font-body)] [&>svg]:size-3'
+                  />
+                  <LogQuickFilter
+                    field='token'
+                    value={log.token_name}
+                    label={t('Token')}
+                    hidden={!sensitiveVisible}
                   />
                 </TooltipTrigger>
                 {sensitiveVisible && tokenName.length > 16 && (
@@ -669,13 +669,19 @@ export function useCommonLogsColumns(
               </Tooltip>
             </TooltipProvider>
             {group && (
-              <span className='block max-w-full truncate text-xs leading-none'>
+              <span
+                className='text-muted-foreground block max-w-full truncate text-xs leading-4'
+                data-table-text='secondary'
+              >
                 <GroupBadge
                   group={group}
                   label={sensitiveVisible ? undefined : '••••'}
                   type='text'
                   size='sm'
-                  className='inline align-baseline text-xs leading-none [&>span]:leading-none'
+                  className={cn(
+                    'inline p-0 align-baseline text-xs leading-4 [&>span]:leading-4',
+                    !sensitiveVisible && 'text-muted-foreground!'
+                  )}
                 />
               </span>
             )}
@@ -684,25 +690,10 @@ export function useCommonLogsColumns(
       },
       size: 160,
     })
-    columns.push({
-      id: 'endpoint',
-      header: t('Network route'),
-      cell: ({ row }) => {
-        const other = parseLogOther(row.original.other)
-        if (!other?.endpoint) {
-          return <span className='text-muted-foreground'>—</span>
-        }
-        return (
-          <span className='text-xs whitespace-nowrap' title={other.endpoint}>
-            {t(getEndpointLabelKey(other.endpoint))}
-          </span>
-        )
-      },
-      size: 85,
-    })
     columns.push(
       {
         accessorKey: 'model_name',
+        size: 210,
         header: t('Model'),
         cell: function ModelCell({ row }) {
           const log = row.original
@@ -712,12 +703,20 @@ export function useCommonLogsColumns(
           const requestPlugins = parseLogOther(log.other)?.request_plugins
 
           return (
-            <div className='flex w-fit flex-col gap-0.5'>
-              <ModelBadge
-                modelName={modelInfo.name}
-                actualModel={modelInfo.actualModel}
-                responseModel={modelInfo.responseModel}
-              />
+            <div className='flex w-fit flex-col gap-1'>
+              <div className='group/log-cell flex items-center gap-1'>
+                <ModelBadge
+                  modelName={modelInfo.name}
+                  actualModel={modelInfo.actualModel}
+                  responseModel={modelInfo.responseModel}
+                  className='h-6 rounded-full px-1.5'
+                />
+                <LogQuickFilter
+                  field='model'
+                  value={log.model_name}
+                  label={t('Model')}
+                />
+              </div>
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
               ) : null}
@@ -728,7 +727,8 @@ export function useCommonLogsColumns(
       },
       {
         accessorKey: 'is_stream',
-        header: t('Stream'),
+        size: 85,
+        header: t('Transport'),
         cell: ({ row }) => {
           const log = row.original
           if (!isTimingLogType(log.type)) return null
@@ -751,10 +751,11 @@ export function useCommonLogsColumns(
             />
           )
         },
-        meta: { label: t('Stream') },
+        meta: { label: t('Transport') },
       },
       {
         accessorKey: 'prompt_tokens',
+        size: 170,
         header: t('Tokens', { context: 'usage' }),
         cell: ({ row }) => {
           const log = row.original
@@ -778,19 +779,22 @@ export function useCommonLogsColumns(
 
           return (
             <div className='flex flex-col gap-0.5'>
-              <span className='font-mono text-xs font-medium tabular-nums'>
+              <span className='text-xs font-medium tabular-nums'>
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
               {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-                <div className='flex items-center gap-1 text-[11px]'>
+                <div
+                  className='text-muted-foreground flex items-center gap-1 text-[11px]'
+                  data-table-text='secondary'
+                >
                   {cacheReadTokens > 0 && (
-                    <span className='text-muted-foreground/60'>
+                    <span className='text-muted-foreground'>
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
-                    <span className='text-muted-foreground/60'>
+                    <span className='text-muted-foreground'>
                       ↑ {cacheWriteTokens.toLocaleString()}
                     </span>
                   )}
@@ -802,6 +806,7 @@ export function useCommonLogsColumns(
       },
       {
         accessorKey: 'quota',
+        size: 195,
         header: t('Cost'),
         cell: ({ row }) => {
           const log = row.original
@@ -821,6 +826,23 @@ export function useCommonLogsColumns(
       },
 
       {
+        id: 'endpoint',
+        header: t('Network route'),
+        cell: ({ row }) => {
+          const other = parseLogOther(row.original.other)
+          if (!other?.endpoint) {
+            return <span className='text-muted-foreground'>—</span>
+          }
+          return (
+            <span className='text-xs whitespace-nowrap' title={other.endpoint}>
+              {t(getEndpointLabelKey(other.endpoint))}
+            </span>
+          )
+        },
+        size: 70,
+      },
+
+      {
         id: 'billing_source',
         header: t('Billing method'),
         cell: ({ row }) => {
@@ -831,12 +853,12 @@ export function useCommonLogsColumns(
           if (!label) return <span className='text-muted-foreground'>—</span>
           return (
             <StatusBadge
-              type='badge'
-              variant={label === 'Balance' ? 'green' : 'purple'}
+              type='text'
+              variant='neutral'
               label={t(label)}
               copyable={false}
               size='sm'
-              className='rounded-full'
+              className='text-muted-foreground p-0'
             />
           )
         },
@@ -845,6 +867,7 @@ export function useCommonLogsColumns(
 
       {
         accessorKey: 'use_time',
+        size: 110,
         header: t('Timing'),
         cell: ({ row }) => {
           const log = row.original
@@ -859,6 +882,8 @@ export function useCommonLogsColumns(
               completionTokens={log.completion_tokens}
               frtMs={other?.frt}
               isStream={log.is_stream}
+              indicator='bar'
+              alignValues
             />
           )
         },
@@ -870,14 +895,39 @@ export function useCommonLogsColumns(
         cell: function DetailsCell({ row }) {
           const { t, i18n } = useTranslation()
           const [dialogOpen, setDialogOpen] = useState(false)
+          const actions = useCommonLogActions()
           const log = row.original
           const other = parseLogOther(log.other)
 
           const pricingData = usePricingData(
-            log.type === 2 &&
+            !actions &&
+              log.type === 2 &&
               other?.is_task === true &&
               other.billing_mode === 'tiered_expr'
           )
+          if (actions && isDisplayableLogType(log.type)) {
+            return (
+              <Button
+                type='button'
+                variant='ghost'
+                className={cn(
+                  'hover:border-border hover:bg-muted shrink-0 gap-2 rounded-md border border-transparent p-0',
+                  actions.mobile
+                    ? 'h-11 w-full justify-start'
+                    : 'size-8 justify-center'
+                )}
+                aria-label={t('View details')}
+                title={t('Click to view full details')}
+                onClick={() => actions.inspect(log)}
+              >
+                <PanelRightOpen
+                  className='text-muted-foreground size-4'
+                  aria-hidden='true'
+                />
+                {actions.mobile && <span>{t('View details')}</span>}
+              </Button>
+            )
+          }
           const usageSchema = pluginUsageSchema(
             pricingData.models.find(
               (model) => model.model_name === log.model_name
@@ -929,25 +979,30 @@ export function useCommonLogsColumns(
 
           return (
             <>
-              <button
+              <Button
                 type='button'
-                className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
-                onClick={() => setDialogOpen(true)}
+                variant='ghost'
+                className='group h-auto max-w-[180px] justify-start gap-1 px-0 text-left text-xs font-normal'
+                onClick={() =>
+                  actions ? actions.inspect(log) : setDialogOpen(true)
+                }
                 title={t('Click to view full details')}
               >
                 {detailPreview}
-              </button>
-              <DetailsDialog
-                log={log}
-                isAdmin={isAdmin}
-                isRoot={isRoot}
-                open={dialogOpen}
-                onOpenChange={setDialogOpen}
-              />
+              </Button>
+              {!actions && (
+                <DetailsDialog
+                  log={log}
+                  isAdmin={isAdmin}
+                  isRoot={isRoot}
+                  open={dialogOpen}
+                  onOpenChange={setDialogOpen}
+                />
+              )}
             </>
           )
         },
-        size: 180,
+        size: 55,
         maxSize: 200,
       }
     )

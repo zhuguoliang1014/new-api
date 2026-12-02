@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import type { SubscriptionPlan } from '@/features/subscriptions/types'
 import { api } from '@/lib/api'
 
 import { useSubscriptionSavings } from '../use-subscription-savings'
@@ -14,7 +15,19 @@ function gptPlan(
   priceCny: number,
   quotaUsd: number,
   groups = ['【新】GPT稳定号池']
-) {
+): {
+  total_amount_usd: number
+  plan: Pick<
+    SubscriptionPlan,
+    | 'id'
+    | 'title'
+    | 'price_cny'
+    | 'enabled'
+    | 'allowed_groups'
+    | 'billing_ratio'
+    | 'group_billing_rules'
+  >
+} {
   return {
     total_amount_usd: quotaUsd,
     plan: {
@@ -86,6 +99,48 @@ it('ignores groups outside the plan even when they have the highest ratio', asyn
 
   await waitFor(() => expect(result.current.byPlan.size).toBe(1))
   expect(result.current.byPlan.get(1)?.rechargeRatio).toBe(0.25)
+})
+
+it('compares mixed plans only against groups keeping the original subscription price', async () => {
+  const mixedPlan = {
+    ...gptPlan(1, 100, 400, ['stable', 'ultrafast']),
+    plan: {
+      ...gptPlan(1, 100, 400, ['stable', 'ultrafast']).plan,
+      group_billing_rules: { ultrafast: 'wallet' as const },
+    },
+  }
+  mockApi(
+    {
+      stable: { desc: 'stable', ratio: 0.36 },
+      ultrafast: { desc: 'user special price', ratio: 0.4 },
+    },
+    [mixedPlan]
+  )
+  const { result } = renderHook(() => useSubscriptionSavings(pricing), {
+    wrapper,
+  })
+  await waitFor(() => expect(result.current.byPlan.size).toBe(1))
+  expect(result.current.byPlan.get(1)?.comparisonGroup).toBe('stable')
+  expect(result.current.byPlan.get(1)?.rechargeRatio).toBe(0.36)
+})
+
+it('shows no subscription savings when all usable groups follow wallet prices', async () => {
+  const walletPlan = gptPlan(1, 100, 400, ['ultrafast'])
+  mockApi({ ultrafast: { desc: 'special price', ratio: 0.3 } }, [
+    {
+      ...walletPlan,
+      plan: {
+        ...walletPlan.plan,
+        group_billing_rules: { ultrafast: 'wallet' },
+      },
+    },
+  ])
+  const { result } = renderHook(() => useSubscriptionSavings(pricing), {
+    wrapper,
+  })
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+  expect(result.current.byPlan.size).toBe(0)
+  expect(result.current.maxSavings).toBe(0)
 })
 
 it('reports max savings across plans for the tab badge', async () => {
