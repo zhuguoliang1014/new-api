@@ -304,7 +304,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           isCommon
             ? [
                 { columnId: 'created_at', side: 'left' },
-                { columnId: 'content', side: 'right' },
+                {
+                  columnId: 'content',
+                  side: 'right',
+                  className: 'text-center',
+                },
               ]
             : undefined
         }
@@ -315,7 +319,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
             : '[&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]',
           isCommon && (compact ? '[&_tbody>tr]:h-14' : '[&_tbody>tr]:h-17')
         )}
-        tableHeaderClassName={isCommon ? 'bg-muted/30 [&_th]:h-10' : undefined}
+        tableHeaderClassName={
+          isCommon ? 'z-20 bg-muted/30 [&_th]:h-10' : undefined
+        }
         mobile={
           <UsageLogsMobileList
             table={table}

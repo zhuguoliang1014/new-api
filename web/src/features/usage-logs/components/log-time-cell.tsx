@@ -25,7 +25,11 @@ import { cn } from '@/lib/utils'
 
 import { getLogTypeConfig } from '../lib/utils'
 
-export function LogTimeCell(props: { timestamp: number; type: number }) {
+export function LogTimeCell(props: {
+  timestamp: number
+  type: number
+  description?: string
+}) {
   const { t } = useTranslation()
   const time = dayjs.unix(props.timestamp)
   const config = getLogTypeConfig(props.type)
@@ -57,6 +61,15 @@ export function LogTimeCell(props: { timestamp: number; type: number }) {
           {t(config.label)}
         </span>
       </div>
+      {props.description && (
+        <span
+          data-table-text='secondary'
+          className='text-muted-foreground max-w-32 truncate'
+          title={props.description}
+        >
+          {props.description}
+        </span>
+      )}
     </div>
   )
 }

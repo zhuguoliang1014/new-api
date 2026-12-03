@@ -374,17 +374,40 @@ export function useCommonLogsColumns(
   isAdmin: boolean,
   isRoot: boolean
 ): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+  const {
+    t,
+    i18n: { language },
+  } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
     const columns: ColumnDef<UsageLog>[] = [
       {
         accessorKey: 'created_at',
         header: t('Time'),
-        cell: ({ row }) => {
+        cell: function TimeCell({ row }) {
+          const actions = useCommonLogActions()
           const log = row.original
           const timestamp = row.getValue('created_at') as number
-          return <LogTimeCell timestamp={timestamp} type={log.type} />
+          let description: string | undefined
+          if (actions && !isDisplayableLogType(log.type)) {
+            const other = parseLogOther(log.other)
+            const [primary] = buildDetailSegments(
+              log,
+              other,
+              t,
+              isAdmin,
+              language
+            )
+            description =
+              primary?.text ?? renderLogContent(other, t) ?? log.content
+          }
+          return (
+            <LogTimeCell
+              timestamp={timestamp}
+              type={log.type}
+              description={description}
+            />
+          )
         },
         filterFn: (row, _id, value) => {
           if (!Array.isArray(value) || value.length === 0) return true
@@ -905,7 +928,7 @@ export function useCommonLogsColumns(
               other?.is_task === true &&
               other.billing_mode === 'tiered_expr'
           )
-          if (actions && isDisplayableLogType(log.type)) {
+          if (actions) {
             return (
               <Button
                 type='button'
@@ -983,22 +1006,18 @@ export function useCommonLogsColumns(
                 type='button'
                 variant='ghost'
                 className='group h-auto max-w-[180px] justify-start gap-1 px-0 text-left text-xs font-normal'
-                onClick={() =>
-                  actions ? actions.inspect(log) : setDialogOpen(true)
-                }
+                onClick={() => setDialogOpen(true)}
                 title={t('Click to view full details')}
               >
                 {detailPreview}
               </Button>
-              {!actions && (
-                <DetailsDialog
-                  log={log}
-                  isAdmin={isAdmin}
-                  isRoot={isRoot}
-                  open={dialogOpen}
-                  onOpenChange={setDialogOpen}
-                />
-              )}
+              <DetailsDialog
+                log={log}
+                isAdmin={isAdmin}
+                isRoot={isRoot}
+                open={dialogOpen}
+                onOpenChange={setDialogOpen}
+              />
             </>
           )
         },
@@ -1010,5 +1029,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, currency])
+  }, [t, language, isAdmin, isRoot, currency])
 }

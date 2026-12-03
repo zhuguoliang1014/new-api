@@ -41,6 +41,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import { LOG_TYPE_ENUM } from '../../constants'
 import { usageLogSchema } from '../../data/schema'
 import { UserInfoDialog } from '../dialogs/user-info-dialog'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
@@ -223,6 +224,38 @@ function setViewportWidth(width: number) {
     }
   })
 }
+
+test('keeps system event summaries out of the desktop details column', async () => {
+  setViewportWidth(1280)
+  const user = userEvent.setup()
+  const fixture = await renderList()
+  const content = 'A long system event message recorded for troubleshooting.'
+  fixture.setLatest([
+    ...records,
+    {
+      ...records[0],
+      id: 3,
+      type: LOG_TYPE_ENUM.SYSTEM,
+      content,
+      other: '{}',
+    },
+  ])
+  await act(async () => {
+    await fixture.client.invalidateQueries({ queryKey: ['logs'] })
+  })
+
+  const row = await screen.findByRole('row', { name: /System/ })
+  const cells = within(row).getAllByRole('cell')
+  expect(within(cells[0]).getByText(content)).toBeVisible()
+  const detailsButton = within(row).getByRole('button', {
+    name: 'View details',
+  })
+  expect(detailsButton.closest('td')).toBe(cells.at(-1))
+  expect(cells.at(-1)).not.toHaveTextContent(content)
+  await user.click(detailsButton)
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(content)).toBeVisible()
+})
 
 test.each([320, 1280])(
   'shows an orange affinity star only for the matching channel and opens its cache details at %dpx',
