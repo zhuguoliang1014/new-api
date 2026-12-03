@@ -16,7 +16,10 @@ import type {
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import type { PlanSavings } from '../lib/subscription-savings'
+import type {
+  PlanPricingContext,
+  PlanSavings,
+} from '../lib/subscription-savings'
 import type { MyWalletTopupInfo } from '../types'
 import { LocalSubscriptionPurchaseDialog } from './local-subscription-purchase-dialog'
 import { MySubscriptionsSheet } from './my-subscriptions-sheet'
@@ -25,6 +28,7 @@ import { SubscriptionPlanCard } from './subscription-plan-card'
 interface AvailablePlansCardProps {
   topupInfo: MyWalletTopupInfo | null
   planSavings?: Map<number, PlanSavings>
+  pricingContext?: PlanPricingContext
   comparisonGroup?: string
   onPurchaseComplete?: () => void
 }
@@ -174,6 +178,7 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
                 purchaseCount={planPurchaseCountMap.get(record.plan.id) || 0}
                 paymentEnabled={onlinePaymentEnabled}
                 savings={props.planSavings?.get(record.plan.id)}
+                pricingContext={props.pricingContext}
                 comparisonGroup={props.comparisonGroup}
                 onPurchase={(plan) => {
                   setSelectedPlan(plan)

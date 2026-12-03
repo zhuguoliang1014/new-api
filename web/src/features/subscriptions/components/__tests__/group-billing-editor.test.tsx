@@ -65,7 +65,7 @@ test('a new relation defaults to wallet pricing, retains a legacy fixed rule, an
     screen.getByRole('combobox', { name: 'Charging for ordinary' })
   ).toHaveValue('plan')
   expect(
-    screen.getByText('Model list price × 0.75 is deducted from quota.')
+    screen.getByText('At a model list price of $1, deduct $0.75 from the plan.')
   ).toBeVisible()
   expect(
     screen.queryByRole('combobox', { name: 'Select subscription groups' })
@@ -81,8 +81,11 @@ test('a new relation defaults to wallet pricing, retains a legacy fixed rule, an
   expect(dynamic).toHaveValue('wallet')
   expect(
     screen.getByText(
-      "Uses the user's current group price, including special pricing. Quota is converted using the original purchase value."
+      'Use the user’s wallet price, including any special rate, and deduct from the plan quota.'
     )
+  ).toBeVisible()
+  expect(
+    screen.getByText('A wallet charge worth ¥1 uses about $4 in plan quota.')
   ).toBeVisible()
   await user.selectOptions(
     screen.getByRole('combobox', { name: 'Charging for ordinary' }),

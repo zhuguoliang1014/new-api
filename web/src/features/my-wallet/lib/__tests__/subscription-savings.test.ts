@@ -10,6 +10,7 @@ import {
   computeSavingsByPlan,
   filterSubscriptionGroups,
   getSavingsPercent,
+  getPlanGroupPrices,
 } from '../subscription-savings'
 
 const pricing = { unitPrice: 1 }
@@ -147,6 +148,7 @@ describe('filterSubscriptionGroups', () => {
     ).toEqual([
       { name: 'claude混池', ratio: 0.8 },
       { name: '【新】GPT稳定号池', ratio: 0.36 },
+      { name: 'free', ratio: 0 },
     ])
     expect(filterSubscriptionGroups(undefined, ['【新】GPT稳定号池'])).toEqual(
       []
@@ -185,4 +187,24 @@ it('excludes invalid GPT group ratios instead of advertising a 100% discount', (
       ['GPT-invalid', 'GPT-text', 'GPT-valid']
     )
   ).toEqual([{ name: 'GPT-valid', ratio: 0.36 }])
+})
+
+it('uses the legacy wallet quota multiplier only when there is no explicit plan rate', () => {
+  const plan = record({ allowed_channel_types: '' })
+  const group = '【新】GPT稳定号池'
+  const context = {
+    groups: { [group]: { desc: '', ratio: 0.36 } },
+    rechargePricing: { unitPrice: 2 },
+  }
+  const [legacy] = getPlanGroupPrices(plan, context, 0)
+  expect(legacy?.planRatio).toBeCloseTo((300 / 1155 / 2) * 0.36)
+  const [explicit] = getPlanGroupPrices(
+    {
+      ...plan,
+      plan: { ...plan.plan, group_billing_rules: { [group]: 'plan' } },
+    },
+    context,
+    0
+  )
+  expect(explicit?.planRatio).toBeCloseTo(300 / 1155 / 2)
 })

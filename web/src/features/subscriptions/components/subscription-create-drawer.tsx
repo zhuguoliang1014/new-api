@@ -275,7 +275,10 @@ export function SubscriptionCreateDrawer(props: Props) {
                   'Choose which groups share this quota and how each one charges.'
                 )}
               />
-              <PlanGroupFields groupOptions={groupOptions} />
+              <PlanGroupFields
+                groupOptions={groupOptions}
+                quotaUSD={pricingQuotaUSD}
+              />
               {groupsFailed && (
                 <div
                   className='text-destructive flex items-center justify-between gap-3 text-xs'

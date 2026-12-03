@@ -60,7 +60,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { SubscriptionGroupPricing } from './subscription-group-pricing'
+import { SubscriptionAllowedGroups } from './subscription-allowed-groups'
 import { SubscriptionHistoryDialog } from './subscription-history-dialog'
 
 function SubscriptionRow({
@@ -176,7 +176,10 @@ function SubscriptionRow({
             />
           </div>
 
-          <SubscriptionGroupPricing plan={record.plan} className='mt-1' />
+          <SubscriptionAllowedGroups
+            groups={record.plan?.allowed_groups}
+            className='mt-1'
+          />
 
           <div className='mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
             <span className='text-muted-foreground inline-flex items-center gap-1'>

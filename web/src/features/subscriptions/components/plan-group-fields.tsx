@@ -24,15 +24,27 @@ type GroupFormValues = {
   allowed_groups: string[]
   group_billing_rules?: GroupBillingRules
   billing_ratio?: number | null
+  price_cny?: number
+  quota_reset_period?: string
 }
 
 const EMPTY_GROUPS: string[] = []
 
-export function PlanGroupFields(props: { groupOptions: string[] }) {
+export function PlanGroupFields(props: {
+  groupOptions: string[]
+  quotaUSD?: number
+}) {
   const { t, i18n } = useTranslation()
   const form = useFormContext<GroupFormValues>()
   const groups = form.watch('allowed_groups') ?? EMPTY_GROUPS
   const ratio = form.watch('billing_ratio') ?? 1
+  const priceCny = form.watch('price_cny') ?? 0
+  const resetPeriod = form.watch('quota_reset_period')
+  const quotaUSD = props.quotaUSD ?? 0
+  const quotaPerYuan =
+    priceCny > 0 && quotaUSD > 0 && resetPeriod === 'never'
+      ? quotaUSD / priceCny
+      : undefined
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const formattedRatio = new Intl.NumberFormat(locale, {
     maximumSignificantDigits: 8,
@@ -165,7 +177,9 @@ export function PlanGroupFields(props: { groupOptions: string[] }) {
                             ? (rules.value?.[group] ?? 'plan')
                             : 'plan'
                         }
+                        billingRatio={ratio}
                         formattedRatio={formattedRatio}
+                        quotaPerYuan={quotaPerYuan}
                         disabled={disabled}
                         onModeChange={(mode) =>
                           rules.onChange({ ...rules.value, [group]: mode })

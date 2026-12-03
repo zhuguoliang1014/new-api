@@ -6,11 +6,14 @@ import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
 import type { GroupBillingMode } from '../lib/group-billing'
+import { SubscriptionQuotaExample } from './subscription-quota-example'
 
 export function PlanGroupRuleRow(props: {
   group: string
   mode: GroupBillingMode
+  billingRatio: number
   formattedRatio: string
+  quotaPerYuan?: number
   disabled: boolean
   onModeChange: (mode: GroupBillingMode) => void
   onRemove: () => void
@@ -66,24 +69,40 @@ export function PlanGroupRuleRow(props: {
           }}
         >
           <NativeSelectOption value='plan'>
-            {t('Model price ×{{ratio}}', { ratio: props.formattedRatio })}
+            {props.billingRatio === 1
+              ? t('Model list price')
+              : t('Plan rate ×{{ratio}}', { ratio: props.formattedRatio })}
           </NativeSelectOption>
           <NativeSelectOption value='wallet'>
-            {t('Convert wallet price to quota')}
+            {t('Wallet price with special rates')}
           </NativeSelectOption>
         </NativeSelect>
-        <p
+        <div
           id={`${id}-description`}
-          className='text-muted-foreground text-xs leading-5'
+          className='bg-muted/50 space-y-1 rounded-md px-3 py-2 text-xs leading-5'
         >
-          {props.mode === 'plan'
-            ? t('Model list price × {{ratio}} is deducted from quota.', {
-                ratio: props.formattedRatio,
-              })
-            : t(
-                "Uses the user's current group price, including special pricing. Quota is converted using the original purchase value."
+          {props.mode === 'wallet' && (
+            <p className='text-muted-foreground'>
+              {t(
+                'Use the user’s wallet price, including any special rate, and deduct from the plan quota.'
               )}
-        </p>
+            </p>
+          )}
+          {props.mode === 'plan' || props.quotaPerYuan != null ? (
+            <p className='font-medium'>
+              {props.mode === 'wallet' && (
+                <span className='text-muted-foreground block font-normal'>
+                  {t('Example at the regular cash price')}
+                </span>
+              )}
+              <SubscriptionQuotaExample
+                mode={props.mode}
+                billingRatio={props.billingRatio}
+                quotaPerYuan={props.quotaPerYuan}
+              />
+            </p>
+          ) : null}
+        </div>
       </div>
     </section>
   )

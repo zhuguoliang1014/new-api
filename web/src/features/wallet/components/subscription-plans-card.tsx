@@ -18,7 +18,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { SubscriptionGroupPricing } from '@/features/my-wallet/components/subscription-group-pricing'
+import { SubscriptionAllowedGroups } from '@/features/my-wallet/components/subscription-allowed-groups'
 import {
   getPublicPlans,
   getSelfSubscriptionFull,
@@ -451,8 +451,8 @@ export function SubscriptionPlansCard({
                         <h4 className='truncate font-semibold'>
                           {plan.title || t('Subscription Plans')}
                         </h4>
-                        <SubscriptionGroupPricing
-                          plan={plan}
+                        <SubscriptionAllowedGroups
+                          groups={plan.allowed_groups}
                           className='mt-1'
                         />
                         {getPlanSubtitle(plan.subtitle) && (

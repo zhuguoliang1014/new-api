@@ -26,6 +26,7 @@ function gptPlan(
     | 'allowed_groups'
     | 'billing_ratio'
     | 'group_billing_rules'
+    | 'quota_reset_period'
   >
 } {
   return {
@@ -37,6 +38,7 @@ function gptPlan(
       enabled: true,
       allowed_groups: groups,
       billing_ratio: 1,
+      quota_reset_period: 'never',
     },
   }
 }

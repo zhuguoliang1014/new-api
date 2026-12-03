@@ -2,15 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { getPublicPlans } from '@/features/subscriptions/api'
-import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
 import { useTopupInfoQuery } from '@/features/wallet/hooks/use-topup-info-query'
 import { getUserGroups } from '@/lib/api'
 import { statusQueryOptions } from '@/lib/status-query'
 
 import {
-  computePlanSavings,
-  filterSubscriptionGroups,
+  getBestPlanSavings,
+  getPlanGroupPrices,
+  type PlanPricingContext,
   type PlanSavings,
   type RechargePricing,
 } from '../lib/subscription-savings'
@@ -62,33 +62,23 @@ export function useSubscriptionSavings(
     const byPlan = new Map<number, PlanSavings>()
     let maxSavings = 0
     let comparisonGroup: string | undefined
-    if (!plans || !sharedPricing || !groupsQuery.data?.success) {
-      return { byPlan, maxSavings, comparisonGroup }
+    const pricingContext: PlanPricingContext = {
+      groups: groupsQuery.data?.success ? groupsQuery.data.data : undefined,
+      rechargePricing: sharedPricing,
     }
-    for (const record of plans) {
+    for (const record of plans ?? []) {
       if (!record.plan.enabled) continue
-      const group = filterSubscriptionGroups(
-        groupsQuery.data.data,
-        record.plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP]
-      ).find(
-        (item) => record.plan.group_billing_rules?.[item.name] !== 'wallet'
-      )
-      if (!group) continue
-      const savings = computePlanSavings(
-        record,
-        group.ratio,
-        sharedPricing,
-        promotionNow,
-        group.name
+      const savings = getBestPlanSavings(
+        getPlanGroupPrices(record, pricingContext, promotionNow)
       )
       if (!savings) continue
-      byPlan.set(record.plan.id, { ...savings, comparisonGroup: group.name })
+      byPlan.set(record.plan.id, savings)
       if (savings.savings > maxSavings) {
         maxSavings = savings.savings
-        comparisonGroup = group.name
+        comparisonGroup = savings.comparisonGroup
       }
     }
-    return { byPlan, maxSavings, comparisonGroup }
+    return { byPlan, pricingContext, maxSavings, comparisonGroup }
   }, [plans, groupsQuery.data, sharedPricing, promotionNow])
 
   return result

@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/tooltip'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
+import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import {
   formatDuration,
   formatResetPeriod,
@@ -43,9 +44,14 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import type { PlanSavings } from '../lib/subscription-savings'
+import {
+  getBestPlanSavings,
+  getPlanGroupPrices,
+  type PlanPricingContext,
+  type PlanSavings,
+} from '../lib/subscription-savings'
 import { PlanSavingsDetails } from './plan-savings-details'
-import { SubscriptionGroupPricing } from './subscription-group-pricing'
+import { SubscriptionAllowedGroups } from './subscription-allowed-groups'
 
 interface SubscriptionPlanCardProps {
   record: PlanRecord
@@ -54,6 +60,7 @@ interface SubscriptionPlanCardProps {
   purchaseCount: number
   paymentEnabled: boolean
   savings?: PlanSavings
+  pricingContext?: PlanPricingContext
   comparisonGroup?: string
   onPurchase: (record: PlanRecord) => void
 }
@@ -128,8 +135,28 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
   const sales = getPlanSalesState(p)
   const soldCount = Number(p.sold_count || 0)
   const resetPeriod = formatResetPeriod(plan, t)
-  const savings = props.savings
+  const prices = props.pricingContext
+    ? getPlanGroupPrices(props.record, props.pricingContext, props.now)
+    : undefined
+  const savings = prices ? getBestPlanSavings(prices) : props.savings
   const comparisonGroup = savings?.comparisonGroup ?? props.comparisonGroup
+  const groupPrices =
+    prices ??
+    (savings
+      ? [
+          {
+            group:
+              comparisonGroup ??
+              plan.allowed_groups?.[0] ??
+              DEFAULT_SUBSCRIPTION_GROUP,
+            walletRatio: savings.rechargeRatio,
+            planRatio: savings.planRatio,
+          },
+        ]
+      : [])
+  const hasWalletPricing = plan.allowed_groups?.some(
+    (group) => plan.group_billing_rules?.[group] === 'wallet'
+  )
 
   const sale = computeSaleWindow(plan, props.now)
   const isSaleable = sale.status !== 'upcoming' && sale.status !== 'ended'
@@ -253,8 +280,8 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
             </Badge>
           </div>
 
-          <SubscriptionGroupPricing
-            plan={plan}
+          <SubscriptionAllowedGroups
+            groups={plan.allowed_groups}
             className='mt-3 text-[11px] leading-relaxed'
           />
           {getPlanSubtitle(plan.subtitle) && (
@@ -338,12 +365,14 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
             data-slot='plan-benefits-content'
             className='border-border/70 border-t pt-3'
           >
-            {savings && (
+            {groupPrices.length > 0 && (
               <div data-slot='plan-savings' className='mb-2'>
                 <PlanSavingsDetails
                   savings={savings}
+                  groupPrices={groupPrices}
                   planTitle={plan.title || t('Subscription')}
                   comparisonGroup={comparisonGroup}
+                  showComparisonGroup={hasWalletPricing}
                 />
               </div>
             )}

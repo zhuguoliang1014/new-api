@@ -1,11 +1,10 @@
-import type { PlanSavings } from '../lib/subscription-savings'
+import type { PlanPricingContext } from '../lib/subscription-savings'
 import type { MyWalletTopupInfo } from '../types'
 import { AvailablePlansCard } from './available-plans-card'
 
 interface SubscriptionTabProps {
   topupInfo: MyWalletTopupInfo | null
-  planSavings?: Map<number, PlanSavings>
-  comparisonGroup?: string
+  pricingContext?: PlanPricingContext
   onPurchaseComplete?: () => void
 }
 
@@ -17,8 +16,7 @@ export function SubscriptionTab(props: SubscriptionTabProps) {
     >
       <AvailablePlansCard
         topupInfo={props.topupInfo}
-        planSavings={props.planSavings}
-        comparisonGroup={props.comparisonGroup}
+        pricingContext={props.pricingContext}
         onPurchaseComplete={props.onPurchaseComplete}
       />
     </div>

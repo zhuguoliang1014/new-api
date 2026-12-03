@@ -106,8 +106,7 @@ export function MyWallet(props: MyWalletProps) {
               <TabsContent value='subscription' className='mt-0'>
                 <SubscriptionTab
                   topupInfo={wallet.topupInfo}
-                  planSavings={subscriptionSavings.byPlan}
-                  comparisonGroup={subscriptionSavings.comparisonGroup}
+                  pricingContext={subscriptionSavings.pricingContext}
                   onPurchaseComplete={wallet.refreshUser}
                 />
               </TabsContent>
