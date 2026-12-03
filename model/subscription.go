@@ -426,6 +426,7 @@ type SubscriptionSummary struct {
 	Subscription             *UserSubscription `json:"subscription"`
 	PlanTitle                string            `json:"plan_title,omitempty"`
 	Plan                     *SubscriptionPlan `json:"-"`
+	AllowedGroups            []string          `json:"allowed_groups"`
 	GroupBillingRules        map[string]string `json:"group_billing_rules"`
 	PurchaseUnitValue        *float64          `json:"purchase_unit_value,omitempty"`
 	PurchaseUnitValueStatus  string            `json:"purchase_unit_value_status"`
@@ -1221,24 +1222,21 @@ func buildSubscriptionSummariesWithDB(db *gorm.DB, subs []UserSubscription) []Su
 		if snapshotPlan, err := subscriptionPlanFromSnapshot(sub.PlanSnapshot, plan); err == nil && snapshotPlan != nil {
 			plan = snapshotPlan
 		}
-		planTitle := ""
+		summary := SubscriptionSummary{Subscription: &subCopy, Plan: plan}
 		if plan != nil {
-			planTitle = plan.Title
+			summary.PlanTitle = plan.Title
+			summary.AllowedGroups = plan.EffectiveAllowedGroups()
 		}
-		result = append(result, SubscriptionSummary{
-			Subscription: &subCopy,
-			PlanTitle:    planTitle,
-			Plan:         plan,
-		})
 		value, status := sub.purchasedUnitValue(db)
-		result[len(result)-1].PurchaseUnitValueStatus = status
+		summary.PurchaseUnitValueStatus = status
 		if status == "valid" {
-			result[len(result)-1].PurchaseUnitValue = &value
+			summary.PurchaseUnitValue = &value
 		}
 		if sub.PlanSnapshot != "" && plan != nil {
-			result[len(result)-1].GroupBillingRules = plan.GroupBillingRules
-			result[len(result)-1].PurchaseBalanceUnitPrice = plan.PurchaseBalanceUnitPrice
+			summary.GroupBillingRules = plan.GroupBillingRules
+			summary.PurchaseBalanceUnitPrice = plan.PurchaseBalanceUnitPrice
 		}
+		result = append(result, summary)
 	}
 	return result
 }

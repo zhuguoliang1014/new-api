@@ -1,9 +1,10 @@
 package model
 
 import (
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestPurchasedSubscriptionKeepsOriginalPlanAfterEdit(t *testing.T) {
@@ -17,6 +18,10 @@ func TestPurchasedSubscriptionKeepsOriginalPlanAfterEdit(t *testing.T) {
 	summaries := buildSubscriptionSummaries([]UserSubscription{*sub})
 	require.Equal(t, "Original GPT month", summaries[0].PlanTitle)
 	require.Equal(t, []string{DefaultSubscriptionGroup, "claude混池"}, summaries[0].Plan.AllowedGroups)
+	serialized, err := common.Marshal(summaries[0])
+	require.NoError(t, err)
+	require.Contains(t, string(serialized), `"allowed_groups":["【新】GPT稳定号池","claude混池"]`)
+	require.NotContains(t, string(serialized), `"plan":`)
 	require.Equal(t, "1", summaries[0].Plan.AllowedChannelTypes)
 	require.InDelta(t, 0.3, *summaries[0].Plan.BillingRatio, 0.000001)
 }

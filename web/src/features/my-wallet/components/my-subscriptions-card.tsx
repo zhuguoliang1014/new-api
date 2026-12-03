@@ -177,7 +177,7 @@ function SubscriptionRow({
           </div>
 
           <SubscriptionAllowedGroups
-            groups={record.plan?.allowed_groups}
+            groups={record.allowed_groups ?? record.plan?.allowed_groups}
             className='mt-1'
           />
 
