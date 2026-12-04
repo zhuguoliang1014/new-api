@@ -237,56 +237,69 @@ func TestWalletCreditEmailApprovedTemplates(t *testing.T) {
 }
 
 func TestWalletCreditEmailSMTPRetainsUncertainDelivery(t *testing.T) {
-	user := setupWalletCreditEmailTest(t)
-	configureEmailDelivery(t, map[string]string{"EmailProvider": "smtp"})
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	var accepted atomic.Int64
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			accepted.Add(1)
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			client := textproto.NewConn(conn)
-			_ = client.PrintfLine("220 localhost ESMTP")
-			for {
-				line, err := client.ReadLine()
-				if err != nil {
-					break
+	for _, acknowledged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("DATA acknowledged=%v", acknowledged), func(t *testing.T) {
+
+			user := setupWalletCreditEmailTest(t)
+			configureEmailDelivery(t, map[string]string{"EmailProvider": "smtp"})
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			var accepted atomic.Int64
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for {
+					conn, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					accepted.Add(1)
+					_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+					client := textproto.NewConn(conn)
+					_ = client.PrintfLine("220 localhost ESMTP")
+					for {
+						line, err := client.ReadLine()
+						if err != nil {
+							break
+						}
+						if line == "DATA" {
+							_ = client.PrintfLine("354 Send message")
+							_, _ = client.ReadDotBytes()
+							if acknowledged {
+								_ = client.PrintfLine("250 Accepted")
+								_, _ = client.ReadLine() // QUIT acknowledgement is lost.
+							}
+							break
+						}
+						_ = client.PrintfLine("250 localhost")
+					}
+					_ = client.Close()
 				}
-				if line == "DATA" {
-					_ = client.PrintfLine("354 Send message")
-					_, _ = client.ReadDotBytes()
-					// Delivery may have happened, but the acknowledgement is lost.
-					break
-				}
-				_ = client.PrintfLine("250 localhost")
+			}()
+			t.Cleanup(func() { _ = listener.Close(); <-done })
+			previousPort, previousSSL, previousTLS, previousToken := common.SMTPPort, common.SMTPSSLEnabled, common.SMTPStartTLSEnabled, common.SMTPToken
+			common.SMTPPort = listener.Addr().(*net.TCPAddr).Port
+			common.SMTPServer, common.SMTPFrom, common.SMTPAccount, common.SMTPToken = "127.0.0.1", "sender@example.com", "", ""
+			common.SMTPSSLEnabled, common.SMTPStartTLSEnabled = false, false
+			t.Cleanup(func() {
+				common.SMTPPort, common.SMTPSSLEnabled, common.SMTPStartTLSEnabled, common.SMTPToken = previousPort, previousSSL, previousTLS, previousToken
+			})
+			_, err = model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", 500000, "balance")
+			require.NoError(t, err)
+			require.NoError(t, service.ProcessWalletCreditEmails())
+			var entry model.WalletCreditEmail
+			require.NoError(t, model.DB.First(&entry).Error)
+			expectedStatus := "uncertain"
+			if acknowledged {
+				expectedStatus = "sent"
 			}
-			_ = client.Close()
-		}
-	}()
-	t.Cleanup(func() { _ = listener.Close(); <-done })
-	previousPort, previousSSL, previousTLS, previousToken := common.SMTPPort, common.SMTPSSLEnabled, common.SMTPStartTLSEnabled, common.SMTPToken
-	common.SMTPPort = listener.Addr().(*net.TCPAddr).Port
-	common.SMTPServer, common.SMTPFrom, common.SMTPAccount, common.SMTPToken = "127.0.0.1", "sender@example.com", "", ""
-	common.SMTPSSLEnabled, common.SMTPStartTLSEnabled = false, false
-	t.Cleanup(func() {
-		common.SMTPPort, common.SMTPSSLEnabled, common.SMTPStartTLSEnabled, common.SMTPToken = previousPort, previousSSL, previousTLS, previousToken
-	})
-	_, err = model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", 500000, "balance")
-	require.NoError(t, err)
-	require.NoError(t, service.ProcessWalletCreditEmails())
-	var entry model.WalletCreditEmail
-	require.NoError(t, model.DB.First(&entry).Error)
-	assert.Equal(t, "uncertain", entry.Status)
-	require.NoError(t, service.ProcessWalletCreditEmails())
-	assert.EqualValues(t, 1, accepted.Load(), "ambiguous SMTP delivery must not be sent twice")
-	stored, err := model.GetUserById(user.Id, false)
-	require.NoError(t, err)
-	assert.Equal(t, 5500000, stored.Quota, "mail acknowledgement failure cannot undo a committed credit")
+			assert.Equal(t, expectedStatus, entry.Status)
+			require.NoError(t, service.ProcessWalletCreditEmails())
+			assert.EqualValues(t, 1, accepted.Load(), "SMTP acknowledgement loss must not send a receipt twice")
+			stored, err := model.GetUserById(user.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, 5500000, stored.Quota, "mail acknowledgement failure cannot undo a committed credit")
+
+		})
+	}
 }

@@ -197,6 +197,11 @@ func sendEmail(subject, receiver, content, key, expectedProvider, senderName str
 	err = client.Quit()
 	if err != nil {
 		SysError(LogText("failed to send email to %s: %v", receiver, err))
+		// DATA was already acknowledged. A failed QUIT cannot turn an
+		// accepted receipt into a retry and duplicate it in the inbox.
+		if key != "" {
+			return nil
+		}
 	}
 	return err
 }
