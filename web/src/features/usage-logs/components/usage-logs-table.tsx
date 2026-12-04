@@ -432,7 +432,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                 const cells = row.getVisibleCells()
                 const eventCells = cells.filter(
                   ({ column }) =>
-                    !['created_at', 'user', 'content'].includes(column.id)
+                    !['created_at', 'channel', 'user', 'content'].includes(
+                      column.id
+                    )
                 )
                 const summary = <LogEventSummary log={log} />
                 return (

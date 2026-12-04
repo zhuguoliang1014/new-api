@@ -400,236 +400,6 @@ export function useCommonLogsColumns(
 
     if (isAdmin) {
       columns.push({
-        id: 'user',
-        size: 145,
-        header: t('User'),
-        accessorFn: (row) => row.username,
-        cell: function UserCell({ row }) {
-          const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-            useUsageLogsContext()
-          const log = row.original
-
-          if (!log.username) return null
-
-          return (
-            <div className='group/log-cell flex items-center gap-1'>
-              <Button
-                type='button'
-                variant='ghost'
-                className='h-auto min-w-0 gap-1.5 p-0 text-left font-normal'
-                aria-label={`${t('User')}: ${sensitiveVisible ? log.username : '••••'}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setSelectedUserId(log.user_id)
-                  setUserInfoDialogOpen(true)
-                }}
-              >
-                <Avatar className='size-5 shrink-0 max-sm:hidden'>
-                  <AvatarFallback
-                    className='bg-muted text-muted-foreground text-[10px]! font-semibold'
-                    style={
-                      sensitiveVisible
-                        ? getUserAvatarStyle(log.username)
-                        : undefined
-                    }
-                  >
-                    {sensitiveVisible
-                      ? getUserAvatarFallback(log.username)
-                      : '•'}
-                  </AvatarFallback>
-                </Avatar>
-                <TooltipProvider delay={300}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span className='text-foreground max-w-[130px] truncate text-sm hover:underline' />
-                      }
-                    >
-                      {sensitiveVisible ? log.username : '••••'}
-                    </TooltipTrigger>
-                    {sensitiveVisible && log.username.length > 12 && (
-                      <TooltipContent side='top'>{log.username}</TooltipContent>
-                    )}
-                  </Tooltip>
-                </TooltipProvider>
-              </Button>
-              <LogQuickFilter
-                field='username'
-                value={log.username}
-                label={t('User')}
-                hidden={!sensitiveVisible}
-              />
-            </div>
-          )
-        },
-      })
-    }
-
-    columns.push(
-      {
-        accessorKey: 'model_name',
-        size: 180,
-        header: t('Model'),
-        cell: function ModelCell({ row }) {
-          const log = row.original
-          if (!isDisplayableLogType(log.type)) return null
-
-          const modelInfo = formatModelName(log)
-          const requestPlugins = parseLogOther(log.other)?.request_plugins
-
-          return (
-            <div className='flex w-fit flex-col gap-1'>
-              <div className='group/log-cell flex items-center gap-1'>
-                <ModelBadge
-                  modelName={modelInfo.name}
-                  actualModel={modelInfo.actualModel}
-                  responseModel={modelInfo.responseModel}
-                  className='h-6 rounded-md px-1.5'
-                />
-                <LogQuickFilter
-                  field='model'
-                  value={log.model_name}
-                  label={t('Model')}
-                />
-              </div>
-              {requestPlugins?.length ? (
-                <RequestPluginLogMarker items={requestPlugins} />
-              ) : null}
-            </div>
-          )
-        },
-        meta: { mobileTitle: true },
-      },
-      {
-        accessorKey: 'quota',
-        size: 140,
-        header: t('Cost'),
-        cell: ({ row }) => {
-          const log = row.original
-          if (!isDisplayableLogType(log.type)) return null
-
-          const quota = row.getValue('quota') as number
-          const other = parseLogOther(log.other)
-          return (
-            <LogCostDisplay
-              quota={quota}
-              other={other}
-              showSourceIcon={false}
-              showBillingMethod
-              showSubscriptionEquivalent={isAdmin && log.type === 2}
-            />
-          )
-        },
-      },
-
-      {
-        accessorKey: 'use_time',
-        size: 110,
-        header: t('Timing'),
-        cell: ({ row }) => {
-          const log = row.original
-          if (!isTimingLogType(log.type)) return null
-
-          const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
-
-          return (
-            <TimingMetricsCell
-              useTimeSec={useTime}
-              completionTokens={log.completion_tokens}
-              frtMs={other?.frt}
-              isStream={log.is_stream}
-              indicator='bar'
-              alignValues
-            />
-          )
-        },
-      },
-
-      {
-        accessorKey: 'is_stream',
-        size: 96,
-        header: t('Transport'),
-        cell: ({ row }) => {
-          const log = row.original
-          if (!isTimingLogType(log.type)) return null
-
-          const useTime = row.getValue('use_time') as number
-          const other = parseLogOther(log.other)
-          const tokensPerSecond =
-            useTime > 0 && log.completion_tokens > 0
-              ? log.completion_tokens / useTime
-              : null
-
-          return (
-            <StreamTpsCell
-              className='log-list-pair'
-              clientTransport={getLogClientTransport(other)}
-              isStream={log.is_stream}
-              isTask={other?.is_task === true}
-              isSyncTask={other?.task_sync === true}
-              tokensPerSecond={tokensPerSecond}
-              streamStatus={other?.stream_status}
-            />
-          )
-        },
-        meta: { label: t('Transport') },
-      },
-      {
-        accessorKey: 'prompt_tokens',
-        size: 170,
-        header: t('Tokens', { context: 'usage' }),
-        cell: ({ row }) => {
-          const log = row.original
-          if (!isDisplayableLogType(log.type)) return null
-
-          const other = parseLogOther(log.other)
-
-          const promptTokens = log.prompt_tokens || 0
-          const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
-            return <span className='text-muted-foreground text-xs'>-</span>
-          }
-
-          const cacheReadTokens = other?.cache_tokens || 0
-          const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-          const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-          const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
-          const cacheWriteTokens = hasSplitCache
-            ? cacheWrite5m + cacheWrite1h
-            : other?.cache_creation_tokens || 0
-
-          return (
-            <div className='log-list-pair'>
-              <span className='tabular-nums'>
-                {promptTokens.toLocaleString()} /{' '}
-                {completionTokens.toLocaleString()}
-              </span>
-              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-                <div
-                  className='text-muted-foreground flex items-center gap-1 text-[11px]'
-                  data-table-text='secondary'
-                >
-                  {cacheReadTokens > 0 && (
-                    <span className='text-muted-foreground'>
-                      {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
-                    </span>
-                  )}
-                  {cacheWriteTokens > 0 && (
-                    <span className='text-muted-foreground'>
-                      ↑ {cacheWriteTokens.toLocaleString()}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        },
-      }
-    )
-
-    if (isAdmin) {
-      columns.push({
         id: 'channel',
         size: 130,
         header: t('Channel'),
@@ -772,6 +542,70 @@ export function useCommonLogsColumns(
           )
         },
       })
+      columns.push({
+        id: 'user',
+        size: 145,
+        header: t('User'),
+        accessorFn: (row) => row.username,
+        cell: function UserCell({ row }) {
+          const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
+            useUsageLogsContext()
+          const log = row.original
+
+          if (!log.username) return null
+
+          return (
+            <div className='group/log-cell flex items-center gap-1'>
+              <Button
+                type='button'
+                variant='ghost'
+                className='h-auto min-w-0 gap-1.5 p-0 text-left font-normal'
+                aria-label={`${t('User')}: ${sensitiveVisible ? log.username : '••••'}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setSelectedUserId(log.user_id)
+                  setUserInfoDialogOpen(true)
+                }}
+              >
+                <Avatar className='size-5 shrink-0 max-sm:hidden'>
+                  <AvatarFallback
+                    className='bg-muted text-muted-foreground text-[10px]! font-semibold'
+                    style={
+                      sensitiveVisible
+                        ? getUserAvatarStyle(log.username)
+                        : undefined
+                    }
+                  >
+                    {sensitiveVisible
+                      ? getUserAvatarFallback(log.username)
+                      : '•'}
+                  </AvatarFallback>
+                </Avatar>
+                <TooltipProvider delay={300}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className='text-foreground max-w-[130px] truncate text-sm hover:underline' />
+                      }
+                    >
+                      {sensitiveVisible ? log.username : '••••'}
+                    </TooltipTrigger>
+                    {sensitiveVisible && log.username.length > 12 && (
+                      <TooltipContent side='top'>{log.username}</TooltipContent>
+                    )}
+                  </Tooltip>
+                </TooltipProvider>
+              </Button>
+              <LogQuickFilter
+                field='username'
+                value={log.username}
+                label={t('User')}
+                hidden={!sensitiveVisible}
+              />
+            </div>
+          )
+        },
+      })
     }
 
     columns.push({
@@ -836,6 +670,168 @@ export function useCommonLogsColumns(
       },
       size: 160,
     })
+
+    columns.push(
+      {
+        accessorKey: 'model_name',
+        size: 180,
+        header: t('Model'),
+        cell: function ModelCell({ row }) {
+          const log = row.original
+          if (!isDisplayableLogType(log.type)) return null
+
+          const modelInfo = formatModelName(log)
+          const requestPlugins = parseLogOther(log.other)?.request_plugins
+
+          return (
+            <div className='flex w-fit flex-col gap-1'>
+              <div className='group/log-cell flex items-center gap-1'>
+                <ModelBadge
+                  modelName={modelInfo.name}
+                  actualModel={modelInfo.actualModel}
+                  responseModel={modelInfo.responseModel}
+                  className='h-6 rounded-md px-1.5'
+                />
+                <LogQuickFilter
+                  field='model'
+                  value={log.model_name}
+                  label={t('Model')}
+                />
+              </div>
+              {requestPlugins?.length ? (
+                <RequestPluginLogMarker items={requestPlugins} />
+              ) : null}
+            </div>
+          )
+        },
+        meta: { mobileTitle: true },
+      },
+      {
+        accessorKey: 'is_stream',
+        size: 96,
+        header: t('Transport'),
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isTimingLogType(log.type)) return null
+
+          const useTime = row.getValue('use_time') as number
+          const other = parseLogOther(log.other)
+          const tokensPerSecond =
+            useTime > 0 && log.completion_tokens > 0
+              ? log.completion_tokens / useTime
+              : null
+
+          return (
+            <StreamTpsCell
+              className='log-list-pair'
+              clientTransport={getLogClientTransport(other)}
+              isStream={log.is_stream}
+              isTask={other?.is_task === true}
+              isSyncTask={other?.task_sync === true}
+              tokensPerSecond={tokensPerSecond}
+              streamStatus={other?.stream_status}
+            />
+          )
+        },
+        meta: { label: t('Transport') },
+      },
+      {
+        accessorKey: 'prompt_tokens',
+        size: 170,
+        header: t('Tokens', { context: 'usage' }),
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isDisplayableLogType(log.type)) return null
+
+          const other = parseLogOther(log.other)
+
+          const promptTokens = log.prompt_tokens || 0
+          const completionTokens = log.completion_tokens || 0
+          if (promptTokens === 0 && completionTokens === 0) {
+            return <span className='text-muted-foreground text-xs'>-</span>
+          }
+
+          const cacheReadTokens = other?.cache_tokens || 0
+          const cacheWrite5m = other?.cache_creation_tokens_5m || 0
+          const cacheWrite1h = other?.cache_creation_tokens_1h || 0
+          const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
+          const cacheWriteTokens = hasSplitCache
+            ? cacheWrite5m + cacheWrite1h
+            : other?.cache_creation_tokens || 0
+
+          return (
+            <div className='log-list-pair'>
+              <span className='tabular-nums'>
+                {promptTokens.toLocaleString()} /{' '}
+                {completionTokens.toLocaleString()}
+              </span>
+              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
+                <div
+                  className='text-muted-foreground flex items-center gap-1 text-[11px]'
+                  data-table-text='secondary'
+                >
+                  {cacheReadTokens > 0 && (
+                    <span className='text-muted-foreground'>
+                      {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                    </span>
+                  )}
+                  {cacheWriteTokens > 0 && (
+                    <span className='text-muted-foreground'>
+                      ↑ {cacheWriteTokens.toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        },
+      },
+      {
+        accessorKey: 'quota',
+        size: 140,
+        header: t('Cost'),
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isDisplayableLogType(log.type)) return null
+
+          const quota = row.getValue('quota') as number
+          const other = parseLogOther(log.other)
+          return (
+            <LogCostDisplay
+              quota={quota}
+              other={other}
+              showSourceIcon={false}
+              showBillingMethod
+              showSubscriptionEquivalent={isAdmin && log.type === 2}
+            />
+          )
+        },
+      },
+      {
+        accessorKey: 'use_time',
+        size: 110,
+        header: t('Timing'),
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isTimingLogType(log.type)) return null
+
+          const useTime = row.getValue('use_time') as number
+          const other = parseLogOther(log.other)
+
+          return (
+            <TimingMetricsCell
+              useTimeSec={useTime}
+              completionTokens={log.completion_tokens}
+              frtMs={other?.frt}
+              isStream={log.is_stream}
+              indicator='bar'
+              alignValues
+            />
+          )
+        },
+      }
+    )
+
     columns.push({
       accessorKey: 'content',
       header: t('Details'),

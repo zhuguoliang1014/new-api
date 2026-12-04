@@ -247,12 +247,27 @@ test('gives a system event its own summary spanning the visible request columns'
   const row = await screen.findByRole('row', { name: /System/ })
   const cells = within(row).getAllByRole('cell')
   const summaryCell = within(row).getByText(content).closest('td')
-  expect(summaryCell).toBe(cells[2])
+  expect(
+    screen.getAllByRole('columnheader').map((header) => header.dataset.columnId)
+  ).toEqual([
+    'created_at',
+    'channel',
+    'user',
+    'token_name',
+    'model_name',
+    'is_stream',
+    'prompt_tokens',
+    'quota',
+    'use_time',
+    'content',
+  ])
+  expect(cells[1]).toHaveAttribute('data-column-id', 'channel')
+  expect(summaryCell).toBe(cells[3])
   expect(summaryCell?.colSpan).toBe(
-    screen.getAllByRole('columnheader').length - 3
+    screen.getAllByRole('columnheader').length - 4
   )
   expect(
-    within(cells[1]).getByRole('button', { name: 'User: alice' })
+    within(cells[2]).getByRole('button', { name: 'User: alice' })
   ).toBeVisible()
   const detailsButton = within(row).getByRole('button', {
     name: 'View details',
