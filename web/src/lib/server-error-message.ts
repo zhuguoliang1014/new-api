@@ -23,6 +23,9 @@ import i18next from 'i18next'
 export const safeServerErrorMessage = Symbol('safeServerErrorMessage')
 
 const serverErrorMessageKeys = {
+  EMAIL_BINDING_REQUIRED: 'Bind and verify an email address to continue.',
+  EMAIL_BINDING_SIGN_IN_REQUIRED:
+    'Please sign out and sign in again before binding your email address.',
   TELEGRAM_OAUTH_NOT_CONFIGURED:
     'Telegram OAuth is not configured or enabled. Please contact your administrator.',
   TELEGRAM_OAUTH_CONFLICT:

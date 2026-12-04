@@ -84,6 +84,7 @@ func createMiddlewarePATUser(t *testing.T, username, token string) *model.User {
 	t.Helper()
 	user := &model.User{
 		Username: username, Password: "password-placeholder", Role: common.RoleCommonUser,
+		Email:  username + "@example.com",
 		Status: common.UserStatusEnabled, Group: "default", AccessToken: &token, AuthVersion: 1,
 		AffCode: "middleware-aff-" + username,
 	}

@@ -534,15 +534,8 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	} else {
 		user.DisplayName = provider.GetName() + " User"
 	}
-	if oauthUser.Email != "" {
-		user.Email = model.NormalizeEmail(oauthUser.Email)
-		if err := model.EnsureEmailAvailable(user.Email, 0); err != nil {
-			if errors.Is(err, model.ErrEmailAlreadyTaken) {
-				return nil, nil, &OAuthEmailAlreadyTakenError{}
-			}
-			return nil, nil, err
-		}
-	}
+	// Provider email claims are not site email enrollment. Every new OAuth
+	// account must confirm its mailbox through the authenticated binding flow.
 	user.Role = common.RoleCommonUser
 	user.Status = common.UserStatusEnabled
 

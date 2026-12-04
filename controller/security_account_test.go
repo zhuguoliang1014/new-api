@@ -23,6 +23,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -34,6 +35,145 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestRequiredEmailBindingBlocksDashboardUntilVerified(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	mailbox := newSecurityMailbox(t)
+	// A pure OAuth account must be able to enroll without a password or a
+	// second OAuth popup, including providers without a step-up integration.
+	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "wechat_id": "required-email-user"}).Error)
+	token, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	router := gin.New()
+	router.GET("/api/user/self", middleware.UserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/api/protected", middleware.UserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.POST("/api/oauth/email/required/start", middleware.UserAuth(), RequiredEmailBindStart)
+	router.POST("/api/oauth/email/bind/resend", middleware.UserAuth(), EmailBindResend)
+	router.POST("/api/oauth/email/bind", middleware.UserAuth(), EmailBind)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		router.ServeHTTP(response, req)
+		return response
+	}
+	blocked := request("GET", "/api/protected", "")
+	assert.Equal(t, http.StatusForbidden, blocked.Code)
+	assert.Contains(t, blocked.Body.String(), `"code":"EMAIL_BINDING_REQUIRED"`)
+	assert.Equal(t, http.StatusNoContent, request("GET", "/api/user/self", "").Code)
+	started := request("POST", "/api/oauth/email/required/start", `{"email":" Required@Example.com "}`)
+	var response struct {
+		Success bool                     `json:"success"`
+		Data    service.EmailBindingData `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(started.Body.Bytes(), &response))
+	require.True(t, response.Success, started.Body.String())
+	assert.Equal(t, "required@example.com", response.Data.Email)
+	assert.False(t, response.Data.OldEmailRequired)
+	assert.Equal(t, http.StatusForbidden, request("GET", "/api/protected", "").Code, "sending a code must not unlock the account")
+	code := mailbox.code(t, response.Data.Email)
+	body, err := common.Marshal(map[string]string{"flow_token": response.Data.FlowToken, "new_code": code})
+	require.NoError(t, err)
+	wrongBody, err := common.Marshal(map[string]string{"flow_token": response.Data.FlowToken, "new_code": "invalid"})
+	require.NoError(t, err)
+	assert.Contains(t, request("POST", "/api/oauth/email/bind", string(wrongBody)).Body.String(), `"success":false`)
+	assert.Equal(t, http.StatusForbidden, request("GET", "/api/protected", "").Code)
+	confirmed := request("POST", "/api/oauth/email/bind", string(body))
+	require.Contains(t, confirmed.Body.String(), `"success":true`)
+	var rotation struct {
+		Data struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(confirmed.Body.Bytes(), &rotation))
+	require.NotEmpty(t, rotation.Data.AccessToken)
+	assert.Equal(t, http.StatusUnauthorized, request("GET", "/api/protected", "").Code, "enrollment rotates the previous credentials")
+	token = rotation.Data.AccessToken
+	assert.Equal(t, http.StatusNoContent, request("GET", "/api/protected", "").Code)
+	assert.Contains(t, request("POST", "/api/oauth/email/bind", string(body)).Body.String(), `"success":false`, "a code cannot be replayed")
+	assert.Contains(t, request("POST", "/api/oauth/email/required/start", `{"email":"replacement@example.com"}`).Body.String(), `"success":false`, "initial enrollment cannot replace an existing email")
+	stored, err := model.GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, response.Data.Email, stored.Email)
+}
+
+func TestRequiredEmailBindingRejectsInvalidOrChangedAuthorization(t *testing.T) {
+	for _, scenario := range []string{"existing email", "old session", "other session", "revoked session", "expired flow", "changed email", "delivery failure", "duplicate email", "wrong operation"} {
+		t.Run(scenario, func(t *testing.T) {
+			user, identity := setupSecurityEnrollmentTest(t)
+			mailbox := newSecurityMailbox(t)
+			if scenario == "old session" {
+				require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", identity.SessionID).Update("created_at", time.Now().Add(-time.Hour).Unix()).Error)
+				_, err := service.StartRequiredEmailBinding(identity, "required@example.com", "en")
+				assert.ErrorIs(t, err, service.ErrEmailBindingSignInRequired)
+				return
+			}
+			if scenario == "existing email" {
+				require.NoError(t, model.DB.Model(user).Update("email", "existing@example.com").Error)
+				_, err := service.StartRequiredEmailBinding(identity, "required@example.com", "en")
+				assert.ErrorIs(t, err, model.ErrAccountBindingChanged)
+				return
+			}
+			if scenario == "delivery failure" {
+				common.SMTPServer = ""
+			}
+			if scenario == "duplicate email" {
+				require.NoError(t, model.DB.Create(&model.User{Username: "email-owner", AffCode: "email-owner", Email: "required@example.com"}).Error)
+			}
+			flow, err := service.StartRequiredEmailBinding(identity, "required@example.com", "en")
+			if scenario == "delivery failure" || scenario == "duplicate email" {
+				require.Error(t, err)
+				stored, err := model.GetUserById(user.Id, false)
+				require.NoError(t, err)
+				assert.Empty(t, stored.Email)
+				return
+			}
+			require.NoError(t, err)
+			code := mailbox.code(t, flow.Email)
+			switch scenario {
+			case "other session":
+				bundle, err := service.CreateLoginSession(user.Id, "oauth", "127.0.0.1", "other")
+				require.NoError(t, err)
+				identity, err = service.ParseAccessToken(bundle.AccessToken)
+				require.NoError(t, err)
+			case "revoked session":
+				_, err := model.RevokeUserSession(user.Id, identity.SessionID, "test")
+				require.NoError(t, err)
+			case "expired flow":
+				require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeEmailBinding).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+			case "changed email":
+				require.NoError(t, model.DB.Model(user).Update("email", "changed@example.com").Error)
+			case "wrong operation":
+				_, state, err := model.GetEmailBinding(identity, flow.FlowToken)
+				require.NoError(t, err)
+				assert.ErrorIs(t, service.ValidateFlowAuthorization(identity, service.VerificationOperation{Scope: service.VerificationScopeAccountDelete}, state.Authorization), model.ErrAuthFlowInvalid)
+				return
+			}
+			_, err = service.FinishEmailBinding(identity, flow.FlowToken, code, "")
+			require.Error(t, err)
+			stored, err := model.GetUserById(user.Id, false)
+			require.NoError(t, err)
+			assert.NotEqual(t, flow.Email, stored.Email)
+		})
+	}
+}
+
+func TestRequiredEmailBindingDoesNotTrustNewOAuthEmail(t *testing.T) {
+	setupSecurityEnrollmentTest(t)
+	previousRegister := common.RegisterEnabled
+	common.RegisterEnabled = true
+	t.Cleanup(func() { common.RegisterEnabled = previousRegister })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/api/oauth/test", nil)
+	user, _, err := findOrCreateOAuthUser(c, &authFlowTestOAuthProvider{}, &oauth.OAuthUser{
+		ProviderUserID: "new-required-email-user", Username: "new-email-user", Email: "provider@example.com",
+	}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Empty(t, user.Email)
+	stored, err := model.GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Empty(t, stored.Email)
+}
 
 func TestSecurityAccountDeletionRequiresScopedProof(t *testing.T) {
 	for _, scenario := range []string{"missing", "wrong scope", "expired", "consumed", "other session", "other account", "password disabled", "factor added"} {

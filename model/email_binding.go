@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	EmailBindingTTL         = 10 * time.Minute
-	EmailBindingResendDelay = time.Minute
-	EmailBindingMaxAttempts = 5
+	EmailBindingTTL           = 10 * time.Minute
+	EmailBindingResendDelay   = time.Minute
+	EmailBindingMaxAttempts   = 5
+	InitialEmailBindingMethod = "initial_email_binding"
 )
 
 var (
@@ -199,6 +200,9 @@ func validateEmailBindingAccountWithTx(tx *gorm.DB, identity AuthSessionIdentity
 		return err
 	}
 	if NormalizeEmail(user.Email) != state.CurrentEmail || state.CurrentEmail == state.Email {
+		return ErrAccountBindingChanged
+	}
+	if state.Authorization.Method == InitialEmailBindingMethod && state.CurrentEmail != "" {
 		return ErrAccountBindingChanged
 	}
 	return nil

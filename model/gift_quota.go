@@ -132,7 +132,7 @@ func grantGiftQuotaTx(tx *gorm.DB, userID, amount int, source, reference string,
 		return nil, false, ErrInvalidUserQuotaAdjustment
 	}
 	var user User
-	if err := lockForUpdate(tx).Select("id", "quota", "gift_wallet_enabled").First(&user, userID).Error; err != nil {
+	if err := lockForUpdate(tx).Select("id", "quota", "gift_wallet_enabled", "email", "setting").First(&user, userID).Error; err != nil {
 		return nil, false, err
 	}
 	var existing GiftQuota
@@ -165,6 +165,13 @@ func grantGiftQuotaTx(tx *gorm.DB, userID, amount int, source, reference string,
 	}
 	if err := tx.Model(&User{}).Where("id = ?", userID).Updates(map[string]any{"quota": user.Quota + gift.Remaining, "gift_wallet_enabled": true}).Error; err != nil {
 		return nil, false, err
+	}
+	if source == "admin" && gift.Remaining > 0 {
+		user.Quota += gift.Remaining
+		user.GiftWalletEnabled = true
+		if err := enqueueWalletCreditEmailTx(tx, &user, gift.Remaining, fmt.Sprintf("gift:%d", gift.Id), WalletCreditEmailSnapshot{Kind: "temporary", GrantedAt: gift.GrantedAt, ExpiresAt: gift.ExpiresAt}); err != nil {
+			return nil, false, err
+		}
 	}
 	return &gift, true, nil
 }

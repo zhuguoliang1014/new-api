@@ -96,6 +96,19 @@ api.interceptors.response.use(
     const skipErrorHandler = config?.skipErrorHandler
     const status = error?.response?.status
 
+    if (
+      status === 403 &&
+      error?.response?.data?.code === 'EMAIL_BINDING_REQUIRED'
+    ) {
+      const auth = useAuthStore.getState().auth
+      if (
+        auth.user &&
+        config?.headers?.Authorization === `Bearer ${auth.accessToken}`
+      ) {
+        auth.setUser({ ...auth.user, email: '' })
+      }
+    }
+
     if (status === 401) {
       if (config && !config.skipAuthRefresh && !config.authRetry) {
         config.authRetry = true

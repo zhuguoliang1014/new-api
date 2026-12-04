@@ -77,6 +77,10 @@ func authHelper(c *gin.Context, minRole int) {
 		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_INVALID", common.NewMessage("Unauthorized, invalid user info"))
 		return
 	}
+	if strings.TrimSpace(user.Email) == "" && !allowRequiredEmailBinding(c) {
+		abortWithWebMessage(c, http.StatusForbidden, "EMAIL_BINDING_REQUIRED", common.NewMessage("Bind and verify an email address to continue."))
+		return
+	}
 	setDashboardAuthContext(c, user, identity, useAccessToken)
 	if lookup != nil {
 		setAccessTokenContext(c, lookup)
@@ -93,6 +97,20 @@ func authHelper(c *gin.Context, minRole int) {
 	c.Next()
 
 	finishAdminAudit(c, auditWriter)
+}
+
+// These are the only dashboard operations available before initial email
+// enrollment. Model API keys use TokenAuth and retain their existing behavior.
+func allowRequiredEmailBinding(c *gin.Context) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "GET /api/user/self",
+		"POST /api/oauth/email/required/start",
+		"POST /api/oauth/email/bind/resend",
+		"POST /api/oauth/email/bind":
+		return true
+	default:
+		return false
+	}
 }
 
 func TryUserAuth() func(c *gin.Context) {

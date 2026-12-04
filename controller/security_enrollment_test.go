@@ -421,6 +421,7 @@ func decodeSecurityEnrollmentResponse(t *testing.T, response *httptest.ResponseR
 // makes logs out every browser session and leaves the token usable.
 func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 	user, _ := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
 	browser, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "browser")
 	require.NoError(t, err)
@@ -475,6 +476,7 @@ func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 	t.Run("token scope gates verification", func(t *testing.T) {
 		user, _ := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 		readOnly, _ := createScopedAccessToken(t, user.Id, 0, "profile:read")
 		full, _ := createScopedAccessToken(t, user.Id, 0, "account_security:write", "profile:read", "user:write")
 		router := newAccessTokenTestRouter()
@@ -502,6 +504,7 @@ func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 
 	t.Run("OAuth-only accounts have no method for a token", func(t *testing.T) {
 		user, identity := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 		require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "linked-user"}).Error)
 		oauth.Register("enrollment-oauth", &enrollmentOAuthProvider{externalID: "linked-user"})
 		t.Cleanup(func() { oauth.Unregister("enrollment-oauth") })
@@ -525,6 +528,7 @@ func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 
 	t.Run("a proof stays with the token that obtained it", func(t *testing.T) {
 		user, _ := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 		browser, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "browser")
 		require.NoError(t, err)
 		first, _ := createScopedAccessToken(t, user.Id, 0, "account_security:write")
@@ -544,6 +548,7 @@ func TestSecurityEnrollmentAccessTokenStepUpBoundaries(t *testing.T) {
 
 	t.Run("revoking the token voids its proof", func(t *testing.T) {
 		user, _ := setupSecurityEnrollmentTest(t)
+		require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 		raw, token := createScopedAccessToken(t, user.Id, 0, "account_security:write")
 		router := newAccessTokenTestRouter()
 		body := decodeSecurityEnrollmentResponse(t, accessTokenRequest(router, http.MethodPost, "/api/verify", raw, "", `{"scope":"2fa.setup","method":"password","password":"enrollment-password"}`))
@@ -1042,6 +1047,7 @@ func TestSecurityEnrollmentPendingPasskeyRejectsChangedAuthorization(t *testing.
 
 func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("email", "enrollment@example.com").Error)
 	require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
 	require.NoError(t, model.PublishUserAuthCache(user.Id))
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}))

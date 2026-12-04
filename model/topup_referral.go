@@ -14,7 +14,23 @@ func creditPaidTopUp(tx *gorm.DB, topUp *TopUp, creditedQuota int, updates map[s
 	if err := creditTopUpQuota(tx, topUp.UserId, creditedQuota, updates); err != nil {
 		return err
 	}
-	return creditPaymentReferralTx(tx, topUp)
+	if err := creditPaymentReferralTx(tx, topUp); err != nil {
+		return err
+	}
+	var user User
+	if err := tx.First(&user, topUp.UserId).Error; err != nil {
+		return err
+	}
+	paymentAmount := ""
+	// These gateways persist the actual CNY payment. Other gateways may store
+	// converted credit units in Money, so do not mislabel them as cash paid.
+	if (topUp.PaymentProvider == PaymentProviderEpay || topUp.PaymentProvider == PaymentProviderHupijiao) && !math.IsNaN(topUp.Money) && !math.IsInf(topUp.Money, 0) {
+		paymentAmount = "CNY " + decimal.NewFromFloat(topUp.Money).StringFixed(2)
+	}
+	return enqueueWalletCreditEmailTx(tx, &user, creditedQuota, "topup:"+topUp.TradeNo, WalletCreditEmailSnapshot{
+		Kind: "topup", Reference: topUp.TradeNo, GrantedAt: topUp.CompleteTime,
+		PaymentAmount: paymentAmount,
+	})
 }
 
 // creditPaymentReferralTx rewards an external CNY payment in the existing

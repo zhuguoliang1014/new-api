@@ -138,6 +138,23 @@ export async function sendEmailVerification(
 /**
  * Bind email account
  */
+export function startRequiredEmailBinding(
+  email: string,
+  signal: AbortSignal
+): Promise<EmailBindingFlow> {
+  return authResult(
+    api.post(
+      '/api/oauth/email/required/start',
+      { email },
+      {
+        ...authRequestOptions,
+        singleUseAuthorization: true,
+        signal,
+      }
+    )
+  )
+}
+
 export function startEmailBinding(
   email: string,
   proofToken: string,
@@ -178,7 +195,8 @@ export function bindEmail(
   flowToken: string,
   newCode: string,
   oldCode: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  rotateSession = false
 ): Promise<AccountSecurityResult> {
   return authResult(
     api.post(
@@ -186,6 +204,7 @@ export function bindEmail(
       { flow_token: flowToken, new_code: newCode, old_code: oldCode },
       {
         ...authRequestOptions,
+        acceptAuthRotation: rotateSession,
         singleUseAuthorization: true,
         signal,
       }

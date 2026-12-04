@@ -556,6 +556,27 @@ func ValidateFlowAuthorization(identity AuthIdentity, operation VerificationOper
 	if err := ValidateStepUpIdentity(identity); err != nil {
 		return err
 	}
+	if authorization.Method == model.InitialEmailBindingMethod {
+		if binding.Scope != VerificationScopeAccountBind {
+			return ErrProofScope
+		}
+		var context AccountBindingContext
+		if err := common.Unmarshal(operation.Context, &context); err != nil || context.Provider != "email" {
+			return ErrProofContext
+		}
+		_, _, err := ValidateLoginSession(identity)
+		if err != nil {
+			return err
+		}
+		user, err := model.GetUserById(identity.UserID, false)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(user.Email) != "" {
+			return model.ErrAccountBindingChanged
+		}
+		return nil
+	}
 	_, err = RequireVerificationMethod(identity, binding.Scope, authorization.Method)
 	return err
 }

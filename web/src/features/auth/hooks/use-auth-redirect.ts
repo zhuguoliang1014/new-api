@@ -67,8 +67,10 @@ export function useAuthRedirect() {
         await i18n.changeLanguage(savedLang)
       }
 
-      const targetPath =
-        sanitizeAuthRedirect(redirectTo, window.location.origin) ?? '/dashboard'
+      const targetPath = bundle.user.email?.trim()
+        ? (sanitizeAuthRedirect(redirectTo, window.location.origin) ??
+          '/dashboard')
+        : '/dashboard'
       await navigate({ href: targetPath, replace: true })
     },
     [navigate, sessionID]

@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import {
   startEmailBinding,
+  startRequiredEmailBinding,
   resendEmailBinding,
   bindEmail,
 } from '@/features/profile/api'
@@ -65,7 +66,9 @@ interface EmailBindDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentEmail?: string
-  onSuccess: () => void
+  onSuccess: (email: string) => void
+  required?: boolean
+  onSignOut?: () => void
 }
 
 export function EmailBindDialog(props: EmailBindDialogProps) {
@@ -106,6 +109,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     security.error?.code === 'EMAIL_BINDING_DELIVERY_FAILED'
   const expired = Boolean(flow && (!deadline.isActive || terminalFailure))
   const handleOpenChange = (open: boolean) => {
+    if (!open && props.required) return
     if (!open) {
       security.cancel()
       form.reset(emptyEmailForm)
@@ -128,6 +132,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     if (!flow) {
       const email = values.email.trim().toLowerCase()
       const result = await security.run(async (signal) => {
+        if (props.required) return startRequiredEmailBinding(email, signal)
         const proof = await security.verify(
           {
             scope: 'account.binding.bind',
@@ -160,12 +165,12 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
       return
     }
     const result = await security.run((signal) =>
-      bindEmail(flow.flow_token, newCode, oldCode, signal)
+      bindEmail(flow.flow_token, newCode, oldCode, signal, props.required)
     )
     if (!result) return
     toast.success(t('Email bound successfully!'))
     handleOpenChange(false)
-    props.onSuccess()
+    props.onSuccess(flow.email)
   }
   const resendCodes = async () => {
     if (!flow || resend.isActive || expired) return
@@ -192,24 +197,34 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
       <Dialog
         open={props.open && !security.showVerification}
         onOpenChange={handleOpenChange}
+        showCloseButton={!props.required}
         title={t('Bind Email')}
         description={
-          props.currentEmail
-            ? t('Current email: {{email}}. Enter a new email to change.', {
-                email: props.currentEmail,
-              })
+          props.required
+            ? t('Bind and verify an email address to continue.')
             : t('Bind an email address to your account.')
         }
         contentClassName='sm:max-w-md'
         footer={
           <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => handleOpenChange(false)}
-            >
-              {t('Cancel')}
-            </Button>
+            {props.required ? (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={props.onSignOut}
+                disabled={security.pending}
+              >
+                {t('Sign out')}
+              </Button>
+            ) : (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => handleOpenChange(false)}
+              >
+                {t('Cancel')}
+              </Button>
+            )}
             {expired ? (
               <Button type='button' onClick={restart}>
                 {t('Start again')}
@@ -229,6 +244,20 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
           </>
         }
       >
+        {security.error?.code === 'EMAIL_BINDING_SIGN_IN_REQUIRED' && (
+          <p role='alert' className='text-destructive text-sm'>
+            {t(
+              'Please sign out and sign in again before binding your email address.'
+            )}
+          </p>
+        )}
+        {props.currentEmail && (
+          <p className='text-muted-foreground text-sm'>
+            {t('Current email: {{email}}. Enter a new email to change.', {
+              email: props.currentEmail,
+            })}
+          </p>
+        )}
         <Form {...form}>
           <form
             id='email-bind-form'
@@ -315,6 +344,14 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
                     )}
                   </p>
                 )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  onClick={restart}
+                  disabled={security.pending}
+                >
+                  {t('Change email address')}
+                </Button>
                 <Button
                   type='button'
                   variant='outline'

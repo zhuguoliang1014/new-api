@@ -63,6 +63,7 @@ func performHeaderNavRequest(t *testing.T, handler gin.HandlerFunc, authenticate
 		accessToken = "header-nav-pat"
 		user := model.User{
 			Username:    "tester",
+			Email:       "tester@example.com",
 			Password:    "unused-password-hash",
 			Role:        common.RoleCommonUser,
 			Status:      common.UserStatusEnabled,
@@ -129,6 +130,7 @@ func TestDisabledPricingRequiresRootAuthentication(t *testing.T) {
 			withHeaderNavModules(t, options)
 			user := model.User{
 				Username: "pricing-reader", Password: "unused-password-hash", Role: tc.role,
+				Email:  "pricing-reader@example.com",
 				Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
 			}
 			require.NoError(t, model.DB.Create(&user).Error)

@@ -38,6 +38,9 @@ export const Route = createFileRoute('/_authenticated')({
         search: { redirect: location.href },
       })
     }
+    if (!auth.user.email?.trim() && location.pathname !== '/security') {
+      throw redirect({ to: '/security', replace: true })
+    }
   },
   component: AuthenticatedLayout,
 })

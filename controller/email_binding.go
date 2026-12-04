@@ -18,6 +18,30 @@ type emailBindRequest struct {
 	OldCode   string `json:"old_code"`
 }
 
+func RequiredEmailBindStart(c *gin.Context) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		writeSecurityOperationError(c, service.ErrAuthTokenInvalid)
+		return
+	}
+	succeeded := false
+	defer func() {
+		recordUserSecurityAudit(c, identity.UserID, "user.binding_start", map[string]any{"provider": "email", "success": succeeded})
+	}()
+	var request emailBindRequest
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+		writeSecurityOperationError(c, service.ErrVerificationContextInvalid)
+		return
+	}
+	data, err := service.StartRequiredEmailBinding(identity, request.Email, service.AccountMailLanguage(c, identity.UserID))
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	succeeded = true
+	common.ApiSuccess(c, data)
+}
+
 func EmailBindStart(c *gin.Context) {
 	identity, ok := middleware.GetStepUpIdentity(c)
 	if !ok {
@@ -110,5 +134,16 @@ func EmailBind(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"notification_warning": notificationFailed}})
+	data := gin.H{"notification_warning": notificationFailed}
+	if state.Authorization.Method == model.InitialEmailBindingMethod {
+		bundle, err := service.AdvanceCurrentSessionSecurity(identity, "initial_email_bound")
+		if err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
+		for key, value := range authRotationData(bundle) {
+			data[key] = value
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": data})
 }

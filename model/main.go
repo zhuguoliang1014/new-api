@@ -372,6 +372,7 @@ func migrateDB() error {
 		&OAuthSignupReward{},
 		&GiftQuota{},
 		&WalletGiftAllocation{},
+		&WalletCreditEmail{},
 		&PerfMetric{},
 		&SystemInstance{},
 		&SystemTask{},

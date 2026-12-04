@@ -13,12 +13,62 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
+// Initial enrollment only attaches a first mailbox to a live browser session.
+// It cannot replace an existing address or authorize any other security action.
+func StartRequiredEmailBinding(identity AuthIdentity, email, lang string) (*EmailBindingData, error) {
+	session, user, err := ValidateLoginSession(identity)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(user.Email) != "" {
+		return nil, model.ErrAccountBindingChanged
+	}
+	// Attaching the first recovery address grants account access. An old
+	// remembered session must repeat primary authentication before doing so.
+	if session.CreatedAt < time.Now().Add(-15*time.Minute).Unix() {
+		return nil, ErrEmailBindingSignInRequired
+	}
+	email, err = ValidateAccountEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	context, err := common.Marshal(AccountBindingContext{Provider: "email", Email: email})
+	if err != nil {
+		return nil, err
+	}
+	binding, err := BindVerificationOperation(VerificationOperation{Scope: VerificationScopeAccountBind, Context: context})
+	if err != nil {
+		return nil, err
+	}
+	token, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeSecurityProof, UserId: identity.UserID,
+		SessionId: identity.SessionID, ExpiresAt: time.Now().Add(SecurityProofTTL),
+	})
+	if err != nil {
+		return nil, err
+	}
+	proof, err := model.ConsumeAuthFlowWithAction(token, model.AuthFlowMatch{
+		Purpose: model.AuthFlowPurposeSecurityProof, UserId: identity.UserID, SessionId: identity.SessionID,
+	}, func(tx *gorm.DB, _ *model.AuthFlow) error {
+		return model.ValidateAuthSessionWithTx(tx, identity)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return StartEmailBinding(identity, &model.AuthFlowAuthorization{
+		AuthSessionIdentity: identity, ProofID: proof.Id, Scope: binding.Scope,
+		ContextHash: binding.ContextHash, Method: model.InitialEmailBindingMethod,
+	}, email, lang)
+}
+
 var (
-	ErrAccountEmailInvalid    = errors.New("Please enter a valid email address")
-	ErrAccountEmailRestricted = errors.New("This email address is not allowed by the administrator's email policy.")
-	ErrEmailBindingDelivery   = errors.New("Verification email could not be sent. Start email verification again.")
+	ErrAccountEmailInvalid        = errors.New("Please enter a valid email address")
+	ErrAccountEmailRestricted     = errors.New("This email address is not allowed by the administrator's email policy.")
+	ErrEmailBindingDelivery       = errors.New("Verification email could not be sent. Start email verification again.")
+	ErrEmailBindingSignInRequired = errors.New("Please sign out and sign in again before binding your email address.")
 )
 
 type EmailBindingData struct {

@@ -95,6 +95,11 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, quotaType
 			}
 		}
 		adjustment = UserQuotaAdjustment{UserID: user.Id, Username: user.Username, Before: user.Quota, After: after}
+		if after > user.Quota {
+			added := after - user.Quota
+			user.Quota = after + balance.GiftQuota
+			return enqueueWalletCreditEmailTx(tx, &user, added, "admin:"+common.NewRequestId(), WalletCreditEmailSnapshot{Kind: "permanent", GrantedAt: now})
+		}
 		return nil
 	})
 	if err != nil {
