@@ -10,11 +10,14 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -855,6 +858,9 @@ func TestSecurityAccountMailsFollowTheOwnersLanguage(t *testing.T) {
 	assert.Contains(t, mails("new@example.com"), "您的账户安全设置有变动：邮箱地址已确认。")
 	assert.Contains(t, mails("previous@example.com"), "您的账户正在申请更换邮箱地址，请确认替换当前邮箱。")
 	assert.Contains(t, mails("previous@example.com"), "您的账户安全设置有变动：邮箱地址已更换。")
+	assert.Contains(t, mails("new@example.com"), `class="code"`)
+	assert.Contains(t, mails("previous@example.com"), "确认更换邮箱")
+	assert.Contains(t, mails("new@example.com"), "邮箱已绑定成功")
 
 	for _, tc := range []struct {
 		name, saved, acceptLanguage, receiver, want string
@@ -874,6 +880,72 @@ func TestSecurityAccountMailsFollowTheOwnersLanguage(t *testing.T) {
 			require.NoError(t, service.NotifyAccountSecurityChange(lang, tc.receiver, i18n.MsgSecurityEventLoginLinked, map[string]any{"Provider": "<b>Corp</b>"}))
 			assert.Contains(t, mails(tc.receiver), tc.want)
 		})
+	}
+}
+
+func TestSecurityAccountEmailTemplatesMatchApprovedDesign(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previousName, previousURL := common.SystemName, system_setting.ServerAddress
+	common.SystemName, system_setting.ServerAddress = "AiProxy", "https://example.com/base?query=discard#fragment"
+	t.Cleanup(func() { common.SystemName, system_setting.ServerAddress = previousName, previousURL })
+	for _, language := range []string{"zhCN", "zhTW", "en"} {
+		for _, kind := range []string{"bind", "change", "confirmed", "notice"} {
+			t.Run(language+"/"+kind, func(t *testing.T) {
+				message := service.AccountEmail{Kind: kind, Language: language, Recipient: "reader@example.com", Event: "Security settings changed", SentAt: time.Date(2026, 12, 4, 3, 26, 0, 0, time.UTC)}
+				if kind == "bind" || kind == "change" {
+					message.Code = "001234"
+				}
+				if kind == "confirmed" || kind == "notice" {
+					eventKey := i18n.MsgSecurityEventPasswordUpdated
+					if kind == "confirmed" {
+						eventKey = i18n.MsgSecurityEventEmailConfirmed
+					}
+					message.Event = i18n.Translate(language, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": i18n.Translate(language, eventKey)})
+				}
+				subject, body, err := service.RenderAccountEmail(message)
+				require.NoError(t, err)
+				assert.Contains(t, subject, "[AiProxy]")
+				assert.Contains(t, body, `<table role="presentation"`)
+				assert.Contains(t, body, "reader@example.com")
+				assert.NotContains(t, body, "account_email.")
+				assert.NotContains(t, body, "ZgotmplZ")
+				assert.NotContains(t, body, "<script")
+				if message.Code != "" {
+					assert.Contains(t, body, "<strong>001234</strong>")
+					assert.Contains(t, body, "font-size:42px")
+					assert.Contains(t, body, "10")
+					assert.NotContains(t, subject, message.Code)
+					assert.NotContains(t, body, "<a ", "code emails should direct users back to their existing page")
+				} else {
+					assert.NotContains(t, body, "001234")
+					assert.Contains(t, body, `href="https://example.com/security"`)
+					assert.Contains(t, html.UnescapeString(body), "2026-12-04 11:26 (UTC+8)")
+				}
+				if language == "en" {
+					assert.NotRegexp(t, `\p{Han}`, body)
+				}
+				if directory := os.Getenv("ACCOUNT_EMAIL_RENDER_DIR"); directory != "" && language == "zhCN" {
+					require.NoError(t, os.MkdirAll(directory, 0700))
+					require.NoError(t, os.WriteFile(filepath.Join(directory, kind+".html"), []byte(body), 0600))
+				}
+			})
+		}
+	}
+	common.SystemName = "<script>alert(1)</script>"
+	_, body, err := service.RenderAccountEmail(service.AccountEmail{Kind: "notice", Language: "en", Recipient: `<img src=x onerror=alert(1)>`, Event: `<b>untrusted provider</b>`})
+	require.NoError(t, err)
+	assert.NotContains(t, body, "<script>")
+	assert.NotContains(t, body, "<img src=x")
+	assert.Contains(t, body, "&lt;b&gt;untrusted provider&lt;/b&gt;")
+	system_setting.ServerAddress = "javascript:alert(1)"
+	_, body, err = service.RenderAccountEmail(service.AccountEmail{Kind: "notice", Language: "en"})
+	require.NoError(t, err)
+	assert.NotContains(t, body, "<a ")
+	for _, invalid := range []service.AccountEmail{
+		{Kind: "bind", Code: "<script>"}, {Kind: "bind", Code: "12345"}, {Kind: "notice", Code: "123456"}, {Kind: "unknown"},
+	} {
+		_, _, err := service.RenderAccountEmail(invalid)
+		require.Error(t, err)
 	}
 }
 

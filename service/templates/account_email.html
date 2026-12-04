@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="{{index .Text "html_lang"}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{{.Subject}}</title>
+<style>
+body{margin:0;background:#f1f3f2;color:#23352c;-webkit-text-size-adjust:100%;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif}
+table{border-spacing:0;border-collapse:separate}a{color:#147a56}
+@media(max-width:480px){.outer{padding:14px 10px!important}.brand{padding:23px 25px!important}.main{padding:26px 25px 30px!important}.code{font-size:36px!important;letter-spacing:8px!important;padding-left:8px!important}.codebox{padding:23px 12px!important}.title{font-size:25px!important}.foot{padding:20px 25px!important}}
+</style>
+</head>
+<body>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">{{.Title}}{{if .Code}} · {{.Validity}}{{end}}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td class="outer" align="center" style="padding:30px 20px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:white;border:1px solid #e0e7e2;border-radius:16px;overflow:hidden">
+<tr><td class="brand" style="padding:25px 34px;border-bottom:1px solid #edf1ed">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="font-size:20px;font-weight:700;letter-spacing:-.7px;color:#203e2c">{{.SystemName}}</td>
+<td align="right" style="font-size:11px;color:#96a397">{{if .Code}}{{index .Text "verification"}}{{else}}{{index .Text "account_security"}}{{end}}</td>
+</tr></table>
+</td></tr>
+<tr><td class="main" style="padding:30px 34px 34px">
+<p style="margin:0 0 13px"><span style="display:inline-block;padding:5px 9px;font-size:10px;line-height:16px;color:#5c846a;background:#eef5ef;border-radius:5px">{{if .Code}}{{index .Text "protect"}}{{else}}{{index .Text "updated"}}{{end}}</span></p>
+<h1 class="title" style="margin:0 0 19px;font-size:27px;font-weight:650;line-height:1.5;color:#263e2e;letter-spacing:-.4px">{{.Title}}</h1>
+<p style="margin:0 0 12px;color:#738477;font-size:13px;line-height:24px">{{index .Text "greeting"}}<span style="color:#374e3e;font-weight:600;word-break:break-word">{{.Recipient}}</span></p>
+<p style="margin:0;color:#879389;font-size:13px;line-height:24px">{{.Intro}}{{if .Code}}<br>{{index .Text "instruction"}}{{end}}</p>
+{{if .Code}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 20px;background:#f1f7f3;border:1px solid #e0eae2;border-radius:12px"><tr><td class="codebox" align="center" style="padding:25px 24px 23px">
+<p style="margin:0 0 12px;font-size:11px;color:#7c9684;letter-spacing:1px">{{index .Text "code_label"}}</p>
+<p class="code" style="margin:0;padding-left:12px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:42px;line-height:1.4;letter-spacing:12px;font-weight:600;color:#1b6949;white-space:nowrap"><strong>{{.Code}}</strong></p>
+<p style="margin:13px 0 0;font-size:11px;color:#7d9183">{{.Validity}}</p>
+</td></tr></table>
+<p style="margin:0 0 24px;font-size:12px;line-height:22px;color:#839087">{{index .Text "return_to_page"}}<br>{{index .Text "no_reply"}}</p>
+{{else}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0;background:#f3f8f5;border:1px solid #e0ebe3;border-radius:10px"><tr><td style="padding:20px 22px">
+<p style="margin:0 0 15px;font-size:13px;color:#3b7755;font-weight:600">✓ &nbsp; {{if eq .Kind "confirmed"}}{{index .Text "confirmed_badge"}}{{else}}{{index .Text "updated"}}{{end}}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="padding:7px 0;font-size:12px;color:#8a978d">{{index .Text "recipient_label"}}</td><td style="padding:7px 0;font-size:13px;color:#344a3c;text-align:right;word-break:break-word">{{.Recipient}}</td></tr>
+<tr><td style="padding:7px 0;font-size:12px;color:#8a978d">{{index .Text "time_label"}}</td><td style="padding:7px 0;font-size:12px;color:#344a3c;text-align:right">{{.Timestamp}}</td></tr>
+</table>
+{{if eq .Kind "confirmed"}}<p style="margin:12px 0 0;font-size:11px;line-height:20px;color:#839087">{{index .Text "confirmed_advice"}}</p>{{end}}
+</td></tr></table>
+{{end}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #edf0ec"><tr><td style="padding-top:20px">
+<p style="margin:0 0 6px;font-size:12px;font-weight:600;color:#667a6c">{{if .Code}}{{index .Text "code_warning"}}{{else}}{{index .Text "notice_warning"}}{{end}}</p>
+<p style="margin:0;font-size:11px;line-height:21px;color:#96a197">{{if eq .Kind "change"}}{{index .Text "change_advice"}}{{else if .Code}}{{index .Text "code_advice"}}{{else}}{{index .Text "notice_advice"}}{{end}}</p>
+</td></tr></table>
+{{if .SecurityURL}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:23px"><tr><td style="background:#176f4d;border-radius:8px;text-align:center"><a href="{{.SecurityURL}}" style="display:block;padding:14px 20px;color:white;text-decoration:none;font-size:13px;font-weight:600">{{index .Text "button"}} &nbsp; →</a></td></tr></table>
+<p style="margin:12px 0 0;font-size:10px;line-height:18px;color:#9ba59e;text-align:center">{{index .Text "button_fallback"}}</p>
+{{end}}
+</td></tr>
+<tr><td class="foot" style="background:#fafbf9;border-top:1px solid #edf1ec;padding:19px 34px"><p style="margin:0;font-size:10px;line-height:19px;color:#9ca69d">{{index .Text "footer"}}<br>{{index .Text "support"}}</p></td></tr>
+</table>
+<p style="margin:18px 0 0;font-size:10px;color:#a6afa7;letter-spacing:.3px">{{.SystemName}} · {{index .Text "account_service"}}</p>
+</td></tr></table>
+</body>
+</html>
