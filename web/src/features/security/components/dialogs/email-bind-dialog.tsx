@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Mail } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -44,6 +44,7 @@ import {
 } from '@/features/profile/api'
 import type { EmailBindingFlow } from '@/features/profile/types'
 import { useCountdown } from '@/hooks/use-countdown'
+import { useSystemConfig } from '@/hooks/use-system-config'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
 
@@ -69,6 +70,25 @@ interface EmailBindDialogProps {
   onSuccess: (email: string) => void
   required?: boolean
   onSignOut?: () => void
+}
+
+function BindingBrand() {
+  const { logo, systemName } = useSystemConfig()
+  return (
+    <div className='mb-3 flex min-w-0 items-center gap-2 text-sm font-semibold'>
+      <img
+        src={logo}
+        alt=''
+        className='size-6 shrink-0 rounded-md object-contain'
+      />
+      <span className='truncate'>{systemName}</span>
+      <Mail
+        aria-hidden='true'
+        strokeWidth={1}
+        className='ml-auto h-9 w-12 shrink-0 -rotate-8 text-slate-400'
+      />
+    </div>
+  )
 }
 
 export function EmailBindDialog(props: EmailBindDialogProps) {
@@ -102,6 +122,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     }
   }, [props.open, cancel, reset, resetResend, resetDeadline])
 
+  const startLabel = props.required ? t('Send code') : t('Continue')
   const terminalFailure =
     security.error?.code === 'EMAIL_BINDING_LOCKED' ||
     security.error?.code === 'AUTH_FLOW_INVALID' ||
@@ -204,13 +225,36 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
             ? t('Bind and verify an email address to continue.')
             : t('Bind an email address to your account.')
         }
-        contentClassName='sm:max-w-md'
+        overlayClassName={
+          props.required
+            ? 'bg-[#e4e9ec] bg-[radial-gradient(#acbac266_0.7px,transparent_0.9px)] bg-size-[7px_7px] dark:bg-slate-950 dark:bg-[radial-gradient(#3e505e66_0.7px,transparent_0.9px)]'
+            : undefined
+        }
+        headerLeading={props.required && <BindingBrand />}
+        contentClassName={
+          props.required
+            ? 'w-[calc(100%-2rem)] max-w-[412px] gap-0 rounded-2xl p-0 shadow-xl shadow-slate-900/10 sm:max-w-[412px] sm:p-0 [&>[data-slot=dialog-body]]:mx-0'
+            : 'sm:max-w-md'
+        }
+        headerClassName={props.required ? 'gap-1 px-6 pt-6 sm:px-7' : undefined}
+        titleClassName={
+          props.required ? 'text-2xl font-semibold tracking-tight' : undefined
+        }
+        bodyClassName={
+          props.required ? 'px-6 pt-5 pb-6 sm:px-7 [&_input]:h-11' : undefined
+        }
+        footerClassName={
+          props.required
+            ? 'm-0 flex-row flex-wrap items-center justify-between rounded-none bg-slate-50 px-6 py-3.5 sm:m-0 sm:justify-between sm:px-7 sm:py-3.5 dark:bg-muted/50'
+            : undefined
+        }
         footer={
           <>
             {props.required ? (
               <Button
                 type='button'
-                variant='outline'
+                variant='ghost'
+                className='text-muted-foreground h-10 px-0 hover:bg-transparent hover:underline'
                 onClick={props.onSignOut}
                 disabled={security.pending}
               >
@@ -232,13 +276,18 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
             ) : (
               <Button
                 type='submit'
+                className={
+                  props.required
+                    ? 'h-10 bg-[#263e4e] px-4 text-white hover:bg-[#182f3e] dark:bg-slate-200 dark:text-slate-900'
+                    : undefined
+                }
                 form='email-bind-form'
                 disabled={security.pending}
               >
                 {security.pending && (
                   <Loader2 className='size-4 animate-spin' />
                 )}
-                {t(flow ? 'Confirm email' : 'Continue')}
+                {flow ? t('Confirm email') : startLabel}
               </Button>
             )}
           </>

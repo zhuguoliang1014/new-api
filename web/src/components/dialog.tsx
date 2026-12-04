@@ -37,6 +37,8 @@ type DialogProps = React.ComponentProps<typeof DialogRoot> & {
   footer?: React.ReactNode
   contentHeight?: React.CSSProperties['height']
   contentClassName?: string
+  headerLeading?: React.ReactNode
+  overlayClassName?: string
   headerClassName?: string
   titleClassName?: string
   descriptionClassName?: string
@@ -58,6 +60,8 @@ export function Dialog({
   footer,
   contentHeight = 'auto',
   contentClassName,
+  headerLeading,
+  overlayClassName,
   headerClassName,
   titleClassName,
   descriptionClassName,
@@ -77,6 +81,7 @@ export function Dialog({
           contentClassName,
           dialogContentMotionClassName
         )}
+        overlayClassName={overlayClassName}
         initialFocus={initialFocus}
         showCloseButton={showCloseButton}
         style={
@@ -88,6 +93,7 @@ export function Dialog({
         <DialogHeader
           className={cn('flex-shrink-0 text-start', headerClassName)}
         >
+          {headerLeading}
           <DialogTitle className={titleClassName}>{title}</DialogTitle>
           {description ? (
             <DialogDescription className={descriptionClassName}>

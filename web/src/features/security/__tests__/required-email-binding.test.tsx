@@ -106,7 +106,7 @@ it('applies the rotated browser credentials after required enrollment and keeps 
     screen.getByRole('textbox', { name: 'Email Address' }),
     'user@example.com'
   )
-  await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByRole('button', { name: 'Send code' }))
   await user.type(
     await screen.findByRole('textbox', { name: 'New email verification code' }),
     '123456'
@@ -194,7 +194,7 @@ it('enrolls a pure OAuth account and unlocks it only after the server confirms t
     screen.getByRole('textbox', { name: 'Email Address' }),
     'user@example.com'
   )
-  await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByRole('button', { name: 'Send code' }))
   expect(
     await screen.findByRole('textbox', { name: 'New email verification code' })
   ).toBeEnabled()
@@ -245,9 +245,9 @@ it('keeps the account locked when sending fails and lets the user correct the ad
     screen.getByRole('textbox', { name: 'Email Address' }),
     'wrong@example.com'
   )
-  await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByRole('button', { name: 'Send code' }))
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Send code' })).toBeEnabled()
   )
   expect(useAuthStore.getState().auth.user?.email).toBe('')
   await user.clear(screen.getByRole('textbox', { name: 'Email Address' }))
@@ -255,7 +255,7 @@ it('keeps the account locked when sending fails and lets the user correct the ad
     screen.getByRole('textbox', { name: 'Email Address' }),
     'correct@example.com'
   )
-  await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByRole('button', { name: 'Send code' }))
   await waitFor(() =>
     expect(post).toHaveBeenLastCalledWith(
       '/api/oauth/email/required/start',
