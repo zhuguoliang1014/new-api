@@ -25,51 +25,32 @@ import { cn } from '@/lib/utils'
 
 import { getLogTypeConfig } from '../lib/utils'
 
-export function LogTimeCell(props: {
-  timestamp: number
-  type: number
-  description?: string
-}) {
+export function LogTimeCell(props: { timestamp: number; type: number }) {
   const { t } = useTranslation()
   const time = dayjs.unix(props.timestamp)
   const config = getLogTypeConfig(props.type)
   return (
-    <div className='flex min-w-0 flex-col gap-1 whitespace-nowrap'>
-      <time
-        dateTime={time.toISOString()}
-        title={`${formatTimestampToDate(props.timestamp)} ${time.format('Z')}`}
-        className='text-foreground font-medium! tabular-nums'
-      >
-        {time.format('HH:mm:ss')}
-      </time>
-      <div className='text-muted-foreground flex items-center gap-1.5 text-[11px]! leading-4'>
-        <span className='text-[11px]! font-normal! tabular-nums'>
+    <div className='flex min-w-0 items-center gap-2.5 whitespace-nowrap'>
+      <div className='flex flex-col gap-0.5'>
+        <time
+          dateTime={time.toISOString()}
+          title={`${formatTimestampToDate(props.timestamp)} ${time.format('Z')}`}
+          className='text-foreground leading-5 font-medium! tabular-nums'
+        >
+          {time.format('HH:mm:ss')}
+        </time>
+        <span className='text-muted-foreground text-[11px]! leading-4 font-normal! tabular-nums'>
           {time.format('YYYY-MM-DD')}
         </span>
-        <span
-          aria-hidden='true'
-          className='text-muted-foreground/50 text-[11px]!'
-        >
-          ·
-        </span>
-        <span
-          className={cn(
-            'text-[11px]! font-normal!',
-            textColorMap[config.color === 'default' ? 'neutral' : config.color]
-          )}
-        >
-          {t(config.label)}
-        </span>
       </div>
-      {props.description && (
-        <span
-          data-table-text='secondary'
-          className='text-muted-foreground max-w-32 truncate'
-          title={props.description}
-        >
-          {props.description}
-        </span>
-      )}
+      <span
+        className={cn(
+          'text-[11px]! font-normal! leading-4',
+          textColorMap[config.color === 'default' ? 'neutral' : config.color]
+        )}
+      >
+        {t(config.label)}
+      </span>
     </div>
   )
 }

@@ -18,13 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
+import { flexRender, type ColumnDef, type Row } from '@tanstack/react-table'
 import { ArrowUp } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
+import { TableCell, TableRow } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
@@ -42,11 +43,12 @@ import type { LogFilterField } from '../hooks/use-common-log-actions'
 import { useLogUpdates } from '../hooks/use-log-updates'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
-import { fetchLogsByCategory } from '../lib/utils'
+import { fetchLogsByCategory, isDisplayableLogType } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogActionsProvider } from './common-log-actions'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { DetailsDialog } from './dialogs/details-dialog'
+import { LogEventSummary } from './log-event-summary'
 import { LogViewControls } from './log-view-controls'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
@@ -118,7 +120,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const compact = density?.key === densityKey ? density.compact : savedCompact
   const getColumnClassName = useCallback(() => {
     if (logCategory !== 'common') return 'py-3.5'
-    return compact ? 'py-1.5' : 'py-2.5'
+    return compact ? 'py-1' : 'py-2'
   }, [logCategory, compact])
 
   const {
@@ -283,6 +285,28 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const isCommon = logCategory === 'common'
+  function getRowClassName(row: Row<Record<string, unknown>>) {
+    const logType = (row.original as Record<string, unknown>).type as
+      | number
+      | undefined
+    let tintClass =
+      isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
+    if (isCommon && isAdmin) {
+      const other = parseLogOther(
+        ((row.original as Record<string, unknown>).other as string) ?? ''
+      )
+      if (other?.admin_info?.quota_saturation) {
+        tintClass = quotaSaturationRowTint
+      }
+    }
+
+    return cn(
+      'transition-colors',
+      tintClass,
+      selectedLog?.id === row.original.id &&
+        'bg-primary/5 ring-1 ring-inset ring-primary/20'
+    )
+  }
 
   return (
     <CommonLogActionsProvider value={actions}>
@@ -317,7 +341,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           isCommon
             ? 'rounded-xl! [&_[data-slot=table]_td]:font-normal [&_[data-slot=table]_th]:text-xs [&_[data-slot=table]_th]:font-medium [&_[data-slot=table]_th]:text-muted-foreground [&_[data-table-text=secondary]]:text-[11px]! [&_[data-table-text=secondary]_*]:text-[11px]! [&_[data-table-text=secondary]_*]:font-normal!'
             : '[&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]',
-          isCommon && (compact ? '[&_tbody>tr]:h-14' : '[&_tbody>tr]:h-17')
+          isCommon && (compact ? '[&_tbody>tr]:h-11' : '[&_tbody>tr]:h-14')
         )}
         tableHeaderClassName={
           isCommon ? 'z-20 bg-muted/30 [&_th]:h-10' : undefined
@@ -397,28 +421,56 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
             <TaskLogsFilterBar table={table} logCategory={logCategory} />
           )
         }
-        getRowClassName={(row) => {
-          const logType = (row.original as Record<string, unknown>).type as
-            | number
-            | undefined
-          let tintClass =
-            isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
-          if (isCommon && isAdmin) {
-            const other = parseLogOther(
-              ((row.original as Record<string, unknown>).other as string) ?? ''
-            )
-            if (other?.admin_info?.quota_saturation) {
-              tintClass = quotaSaturationRowTint
-            }
-          }
-
-          return cn(
-            'transition-colors',
-            tintClass,
-            selectedLog?.id === row.original.id &&
-              'bg-primary/5 ring-1 ring-inset ring-primary/20'
-          )
-        }}
+        getRowClassName={getRowClassName}
+        renderRow={
+          isCommon
+            ? (row, helpers) => {
+                const log = row.original as UsageLog
+                if (isDisplayableLogType(log.type)) {
+                  return helpers.renderDefaultRow()
+                }
+                const cells = row.getVisibleCells()
+                const eventCells = cells.filter(
+                  ({ column }) =>
+                    !['created_at', 'user', 'content'].includes(column.id)
+                )
+                const summary = <LogEventSummary log={log} />
+                return (
+                  <TableRow key={row.id} className={getRowClassName(row)}>
+                    {cells.map((cell) => {
+                      if (eventCells.includes(cell)) {
+                        if (cell !== eventCells[0]) return null
+                        return (
+                          <TableCell
+                            key={cell.id}
+                            colSpan={eventCells.length}
+                            className={helpers.getCellClassName(cell.column.id)}
+                          >
+                            {summary}
+                          </TableCell>
+                        )
+                      }
+                      return (
+                        <TableCell
+                          key={cell.id}
+                          data-column-id={cell.column.id}
+                          className={helpers.getCellClassName(cell.column.id)}
+                        >
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext()
+                          )}
+                          {eventCells.length === 0 &&
+                            cell.column.id === 'created_at' &&
+                            summary}
+                        </TableCell>
+                      )
+                    })}
+                  </TableRow>
+                )
+              }
+            : undefined
+        }
       />
       {isCommon && selectedLog && (
         <DetailsDialog

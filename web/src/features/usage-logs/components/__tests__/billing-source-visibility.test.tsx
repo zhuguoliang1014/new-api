@@ -138,11 +138,11 @@ test.each([
   async (scenario) => {
     await renderLogs(scenario)
     expect(
-      screen.getByRole('columnheader', { name: 'Billing method' })
-    ).toBeVisible()
+      screen.queryByRole('columnheader', { name: 'Billing method' })
+    ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('columnheader', { name: 'Network route' })
-    ).toBeVisible()
+      screen.queryByRole('columnheader', { name: 'Network route' })
+    ).not.toBeInTheDocument()
     expect(screen.getByText('Balance')).toBeVisible()
     expect(screen.getByText('Subscription')).toBeVisible()
     expect(

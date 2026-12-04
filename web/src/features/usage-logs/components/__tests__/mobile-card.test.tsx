@@ -244,18 +244,16 @@ it.each([false, true])(
         },
       ],
     })
-    const duration = screen.getByText('Total time')
+    const duration = screen.getByText('Duration')
     expect(duration.nextElementSibling).toHaveTextContent('58.0s')
     if (streaming) {
       expect(
         screen.getByText('First token').nextElementSibling
       ).toHaveTextContent('58.0s')
-      expect(
-        screen.getByText('Output speed').nextElementSibling
-      ).toHaveTextContent('14t/s')
+      expect(screen.getByText('14 t/s')).toBeVisible()
     } else {
       expect(screen.queryByText('First token')).not.toBeInTheDocument()
-      expect(screen.queryByText('Output speed')).not.toBeInTheDocument()
+      expect(screen.queryByText(/ t\/s$/)).not.toBeInTheDocument()
     }
   }
 )
@@ -306,7 +304,7 @@ it.each([
     expect(screen.getByText('First token').nextElementSibling).toHaveClass(
       firstTokenColor
     )
-    expect(screen.getByText('Total time').nextElementSibling).toHaveClass(
+    expect(screen.getByText('Duration').nextElementSibling).toHaveClass(
       totalTimeColor
     )
   }
@@ -332,7 +330,7 @@ it('omits unused token and throughput placeholders for async jobs', () => {
   })
   expect(screen.getByText('Async')).toBeVisible()
   expect(screen.queryByText('Input')).not.toBeInTheDocument()
-  expect(screen.queryByText('Output speed')).not.toBeInTheDocument()
+  expect(screen.queryByText(/ t\/s$/)).not.toBeInTheDocument()
 })
 
 it('labels a task whose result was returned in the response as synchronous', () => {
@@ -424,11 +422,11 @@ it('mobile log shows the purchased plan multiplier instead of the unit deduction
   ).not.toBeInTheDocument()
 })
 
-it('mobile log gives the recorded billing method its own field', () => {
+it('mobile log shows the recorded billing method alongside the cost', () => {
   renderLogs({
     logs: [{ ...log, other: JSON.stringify({ billing_source: 'wallet' }) }],
   })
-  expect(screen.getByText('Billing method')).toBeVisible()
+  expect(screen.queryByText('Billing method')).not.toBeInTheDocument()
   expect(screen.getByText('Balance')).toBeVisible()
   expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
 })

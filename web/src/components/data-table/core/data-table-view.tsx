@@ -278,6 +278,8 @@ function renderTableBodyContent<TData>(
   return rows.map((row) =>
     props.renderRow
       ? props.renderRow(row, {
+          renderDefaultRow: () =>
+            renderDefaultRow(props, row, getColumnClassName),
           getCellClassName: (columnId, className) =>
             cn(getColumnClassName(columnId, 'cell'), className),
         })

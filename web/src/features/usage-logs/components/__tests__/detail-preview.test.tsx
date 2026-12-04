@@ -521,37 +521,36 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
 test.each([
   { source: 'wallet', label: 'Balance' },
   { source: 'subscription', label: 'Subscription' },
-])(
-  'billing method column shows $label separately from the cost',
-  ({ source, label }) => {
-    render(
-      <I18nextProvider i18n={i18n}>
-        <QueryClientProvider client={client}>
-          <UsageLogsProvider>
-            <DetailPreview
-              isAdmin={false}
-              columnId='billing_source'
-              other={{ billing_source: source as 'wallet' | 'subscription' }}
-            />
-          </UsageLogsProvider>
-        </QueryClientProvider>
-      </I18nextProvider>
-    )
-    expect(screen.getByText(label)).toBeVisible()
-  }
-)
-
-test('historical rows without a billing source show a dash', () => {
+])('cost includes the recorded $label billing method', ({ source, label }) => {
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
         <UsageLogsProvider>
-          <DetailPreview isAdmin={false} columnId='billing_source' other={{}} />
+          <DetailPreview
+            isAdmin={false}
+            columnId='quota'
+            other={{ billing_source: source as 'wallet' | 'subscription' }}
+          />
         </UsageLogsProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
-  expect(screen.getByText('—')).toBeVisible()
+  expect(screen.getByText(label)).toBeVisible()
+})
+
+test('historical costs without a billing source omit the badge', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <UsageLogsProvider>
+          <DetailPreview isAdmin={false} columnId='quota' other={{}} />
+        </UsageLogsProvider>
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(screen.getByText('$0.01')).toBeVisible()
+  expect(screen.queryByText('Balance')).not.toBeInTheDocument()
+  expect(screen.queryByText('Subscription')).not.toBeInTheDocument()
 })
 
 test('token column keeps only the key and group while cost owns multipliers', () => {

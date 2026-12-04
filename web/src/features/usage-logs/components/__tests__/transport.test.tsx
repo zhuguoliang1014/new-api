@@ -23,6 +23,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
 import { usageLogSchema } from '../../data/schema'
@@ -103,19 +104,23 @@ function renderLogDetails(other: LogOtherData, admin: boolean) {
 
 describe('usage log transport evidence', () => {
   test.each([false, true])(
-    'shows the direct route name without displaying a domain: %s',
-    (mobile) => {
+    'reveals the recorded domain when the route multiplier is opened: mobile=%s',
+    async (mobile) => {
       render(
         <QueryClientProvider client={new QueryClient()}>
           <UsageLogsProvider>
-            <LogTransportFixture mobile={mobile} column='endpoint' />
+            <LogTransportFixture mobile={mobile} column='quota' />
           </UsageLogsProvider>
         </QueryClientProvider>
       )
       expect(screen.getByText('Direct route', { exact: !mobile })).toBeVisible()
       expect(screen.queryByText('us.aiproxycode.com')).not.toBeInTheDocument()
-      if (mobile) expect(screen.getByText(/Network route:/)).toBeVisible()
-      if (!mobile) expect(screen.queryByText(/×0\.95/)).not.toBeInTheDocument()
+      await userEvent
+        .setup()
+        .click(
+          screen.getByRole('button', { name: /Network route · Direct route/ })
+        )
+      expect(await screen.findByText('us.aiproxycode.com')).toBeVisible()
     }
   )
 
@@ -127,7 +132,7 @@ describe('usage log transport evidence', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <UsageLogsProvider>
-          <LogTransportFixture endpoint={endpoint} column='endpoint' />
+          <LogTransportFixture endpoint={endpoint} column='quota' />
         </UsageLogsProvider>
       </QueryClientProvider>
     )

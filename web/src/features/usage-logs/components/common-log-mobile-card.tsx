@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { flexRender, type Cell } from '@tanstack/react-table'
-import { ChevronRight, KeyRound, CircleAlert } from 'lucide-react'
+import { ChevronRight, KeyRound, CircleAlert, Filter } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +27,11 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
@@ -43,7 +48,6 @@ import {
   useCommonLogActions,
   type LogFilterField,
 } from '../hooks/use-common-log-actions'
-import { getEndpointLabelKey } from '../lib/endpoint'
 import {
   formatModelName,
   getLogClientTransport,
@@ -57,7 +61,7 @@ import {
   isTimingLogType,
 } from '../lib/utils'
 import { ChannelAffinityButton } from './channel-affinity-button'
-import { LogQuickFilter } from './common-log-actions'
+import { LogEventSummary } from './log-event-summary'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
@@ -88,6 +92,7 @@ export function CommonLogMobileCard<TData>(props: {
   const context = useUsageLogsContext()
   const actions = useCommonLogActions()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const log = props.log
   const other = parseLogOther(log.other)
   const affinity = other?.admin_info?.channel_affinity
@@ -101,6 +106,7 @@ export function CommonLogMobileCard<TData>(props: {
       label: t('Model'),
       value: model.name,
       visible: displayable && props.cells.has('model_name') && !!model.name,
+      quickFilter: { field: 'model', value: log.model_name },
     },
     cost: {
       label: t('Cost'),
@@ -148,10 +154,9 @@ export function CommonLogMobileCard<TData>(props: {
     selected?.visible && (!selected.sensitive || context.sensitiveVisible)
       ? selected
       : undefined
-  const metadata: FieldName[] = ['channel', 'token', 'user', 'group']
+  const metadata: FieldName[] = ['user', 'channel', 'token', 'group']
   const visibleMetadata = metadata.filter((id) => fields[id].visible)
   const costCell = props.cells.get('quota')
-  const billingSourceCell = props.cells.get('billing_source')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
   const cacheRead = other?.cache_tokens || 0
@@ -184,366 +189,320 @@ export function CommonLogMobileCard<TData>(props: {
   } else if (log.type === LOG_TYPE_ENUM.REFUND) {
     issue = other?.reason
   }
-  const showTiming = timing && props.cells.has('use_time')
-  const throughput =
-    props.cells.has('is_stream') &&
-    log.is_stream &&
-    !other?.is_task &&
-    log.use_time > 0 &&
-    log.completion_tokens > 0
-      ? Math.round(log.completion_tokens / log.use_time)
-      : null
-
+  const openUser = () => {
+    context.setSelectedUserId(log.user_id)
+    context.setUserInfoDialogOpen(true)
+  }
+  const filters = Object.values(fields).filter(
+    (field) =>
+      field.visible &&
+      field.quickFilter?.value &&
+      (!field.sensitive || context.sensitiveVisible)
+  )
+  const typeBadge = (
+    <StatusBadge
+      label={t(config.label)}
+      variant={config.color === 'default' ? 'neutral' : config.color}
+      copyable={false}
+      showDot
+      className='h-5 px-0 text-xs'
+    />
+  )
+  const timeButton = (
+    <Button
+      variant='ghost'
+      aria-label={`${t('Time')}: ${fields.time.value}`}
+      aria-haspopup='dialog'
+      onClick={() => setSelectedField('time')}
+      className='text-muted-foreground h-auto min-h-5 p-0 text-xs font-normal tabular-nums'
+    >
+      {dayjs.unix(log.created_at).format('MM-DD HH:mm:ss')}
+    </Button>
+  )
   return (
     <div className='min-w-0 space-y-2.5 text-sm leading-5'>
-      <div
-        className='flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1'
-        data-slot='log-request-heading'
-      >
-        <div className='flex min-w-0 flex-wrap items-center gap-2'>
-          <StatusBadge
-            label={t(config.label)}
-            variant={config.color === 'default' ? 'neutral' : config.color}
-            type='text'
-            copyable={false}
-            className={cn(
-              'h-6 p-0 text-xs',
-              log.type === LOG_TYPE_ENUM.CONSUME
-                ? 'font-normal'
-                : 'font-semibold'
-            )}
-          />
-          {hasStreamIssue && (
-            <span className='text-destructive text-xs font-semibold'>
-              {t('Stream Status')}: {t('Error')}
-            </span>
-          )}
-        </div>
-        {fields.time.visible && (
-          <Button
-            variant='ghost'
-            aria-label={`${t('Time')}: ${fields.time.value}`}
-            aria-haspopup='dialog'
-            onClick={() => setSelectedField('time')}
-            className='text-foreground h-auto min-h-7 shrink-0 px-0 py-0 text-[13px] font-medium tabular-nums'
-          >
-            {dayjs.unix(log.created_at).format('MM-DD HH:mm:ss')}
-          </Button>
-        )}
-      </div>
-      {issue && (
-        <div
-          role='note'
-          aria-label={hasStreamIssue ? t('Stream Status') : t(config.label)}
-          className={cn(
-            'flex min-w-0 items-start gap-1.5 text-xs',
-            hasStreamIssue || log.type === LOG_TYPE_ENUM.ERROR
-              ? 'text-destructive'
-              : 'text-muted-foreground'
-          )}
-        >
-          <CircleAlert
-            className='mt-0.5 size-3.5 shrink-0'
-            aria-hidden='true'
-          />
-          <p className='line-clamp-2 min-w-0 [overflow-wrap:anywhere]'>
-            {issue}
-          </p>
-        </div>
-      )}
-      {(fields.model.visible || (timing && props.cells.has('is_stream'))) && (
-        <div
-          className='flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1'
-          data-slot='log-request-context'
-        >
-          {fields.model.visible && (
-            <div className='flex min-w-0 flex-[1_1_12rem] items-center gap-1'>
-              <div className='min-w-0'>
+      {displayable ? (
+        <>
+          <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1'>
+            {fields.model.visible && (
+              <div className='col-start-1 row-start-1 min-w-0'>
                 <ModelBadge
                   modelName={model.name}
                   actualModel={model.actualModel}
                   responseModel={model.responseModel}
                   wrapText
-                  className='text-muted-foreground border-0 bg-transparent px-0 text-xs [&_span]:font-normal [&_svg]:size-3.5'
                   onInspect={() => setSelectedField('model')}
                 />
               </div>
-              <LogQuickFilter
-                inCard
-                field='model'
-                value={log.model_name}
-                label={fields.model.label}
-              />
-            </div>
-          )}
-          {timing && props.cells.has('is_stream') && (
-            <StreamTpsCell
-              clientTransport={getLogClientTransport(other)}
-              compact
-              className='min-w-0 shrink-0 text-[11px]'
-              isStream={log.is_stream}
-              isTask={other?.is_task === true}
-              isSyncTask={other?.task_sync === true}
-              streamStatus={other?.stream_status}
-            />
-          )}
-        </div>
-      )}
-      {showTiming && (
-        <div
-          className='border-border/60 flex min-w-0 items-stretch gap-3 border-y py-2.5'
-          data-slot='log-performance'
-        >
-          <TimingMetricsCell
-            useTimeSec={log.use_time}
-            completionTokens={log.completion_tokens}
-            frtMs={other?.frt}
-            isStream={log.is_stream}
-            presentation='metrics'
-            className={cn(
-              'min-w-0',
-              throughput != null ? 'flex-[2]' : 'flex-1'
             )}
-          />
-          {throughput != null && (
-            <dl className='border-border/60 flex min-w-0 flex-1 flex-col justify-center border-l pl-3'>
-              <dt className='text-muted-foreground text-[10px]'>
-                {t('Output speed')}
-              </dt>
-              <dd className='text-foreground mt-0.5 text-[15px] font-semibold tabular-nums'>
-                {formatNumber(throughput, locale)}
-                <span className='text-muted-foreground ml-1 text-[10px] font-normal'>
-                  t/s
-                </span>
-              </dd>
-            </dl>
-          )}
-        </div>
-      )}
-      {visibleMetadata.length > 0 && (
-        <div className='grid min-w-0 grid-cols-2 gap-x-3 gap-y-0.5'>
-          {visibleMetadata.map((id) => {
-            const field = fields[id]
-            const showAffinity =
-              id === 'channel' && !!affinity && context.sensitiveVisible
-            let fieldContent = <span className='truncate'>{field.value}</span>
-            if (id === 'channel' && log.channel > 0) {
-              fieldContent = (
-                <span className='flex min-w-0 items-baseline gap-1'>
-                  <StatusBadge
-                    label={`#${log.channel}`}
-                    autoColor={String(log.channel)}
-                    type='text'
-                    copyable={false}
-                    className='shrink-0 p-0 font-medium tabular-nums'
-                  />
-                  {log.channel_name && (
-                    <span className='max-w-full truncate'>
-                      {log.channel_name}
-                    </span>
-                  )}
-                </span>
-              )
-            } else if (id === 'group') {
-              fieldContent = (
-                <GroupBadge
-                  group={field.value}
-                  type='text'
-                  className='max-w-full p-0 text-xs'
-                />
-              )
-            } else if (id === 'token') {
-              fieldContent = (
-                <StatusBadge
-                  label={field.value}
-                  copyable={false}
-                  icon={KeyRound}
-                  type='text'
-                  className='text-foreground [&>svg]:text-muted-foreground max-w-full p-0 text-xs [&>svg]:size-3'
-                />
-              )
-            }
-            return (
-              <div key={id} className='flex min-w-0 items-center gap-1'>
-                <span
-                  className={cn(
-                    'text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]',
-                    showAffinity && 'max-[400px]:sr-only'
-                  )}
-                >
-                  {id === 'user' ? (
-                    <Avatar className='size-5 shrink-0'>
-                      <AvatarFallback
-                        className='bg-muted text-muted-foreground text-[10px] font-semibold'
-                        style={
-                          context.sensitiveVisible
-                            ? getUserAvatarStyle(log.username)
-                            : undefined
-                        }
-                      >
-                        {context.sensitiveVisible
-                          ? getUserAvatarFallback(log.username)
-                          : '•'}
-                      </AvatarFallback>
-                    </Avatar>
-                  ) : (
-                    field.label
-                  )}
-                </span>
-                {context.sensitiveVisible ? (
-                  <Button
-                    variant='ghost'
-                    aria-label={`${field.label}: ${field.value}`}
-                    aria-haspopup='dialog'
-                    onClick={() => {
-                      if (id === 'user') {
-                        context.setSelectedUserId(log.user_id)
-                        context.setUserInfoDialogOpen(true)
-                        return
-                      }
-                      setSelectedField(id)
-                    }}
-                    className={cn(
-                      'text-foreground h-auto min-h-8 min-w-0 shrink justify-start px-0 py-1 text-left text-xs font-normal',
-                      !showAffinity && 'flex-1'
-                    )}
-                  >
-                    {fieldContent}
-                  </Button>
-                ) : (
-                  <span className='min-w-0 py-1.5'>••••</span>
-                )}
-                {showAffinity && <ChannelAffinityButton affinity={affinity} />}
-                {context.sensitiveVisible && field.quickFilter && (
-                  <div className='ms-auto flex shrink-0'>
-                    <LogQuickFilter
-                      inCard
-                      label={field.label}
-                      {...field.quickFilter}
-                    />
-                  </div>
-                )}
+            {fields.time.visible && (
+              <div
+                data-slot='log-type-time'
+                className='col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5'
+              >
+                {typeBadge}
+                {timeButton}
               </div>
-            )
-          })}
-        </div>
-      )}
-      {showTokens && (
-        <div
-          className='text-muted-foreground flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]'
-          data-slot='log-token-summary'
-        >
-          <span>
-            {t('Input')}{' '}
-            <span className='text-foreground tabular-nums'>
-              {formatNumber(log.prompt_tokens, locale)}
-            </span>
-          </span>
-          <span>
-            {t('Output')}{' '}
-            <span className='text-foreground tabular-nums'>
-              {formatNumber(log.completion_tokens, locale)}
-            </span>
-          </span>
-          {cacheRead > 0 && (
-            <span>
-              {t('Cache')} ↓{' '}
-              <span className='tabular-nums'>
-                {formatNumber(cacheRead, locale)}
-              </span>
-            </span>
-          )}
-          {cacheWrite > 0 && (
-            <span>
-              {t('Cache')} ↑ {formatNumber(cacheWrite, locale)}
-            </span>
-          )}
-        </div>
-      )}
-      {((fields.cost.visible && costCell) ||
-        (billingSourceCell && displayable) ||
-        (props.cells.has('endpoint') && other?.endpoint)) && (
-        <div
-          className='border-border/50 flex min-w-0 flex-wrap items-start justify-between gap-3 border-t pt-2'
-          data-slot='log-billing-summary'
-        >
-          {fields.cost.visible && costCell && (
-            <div className='flex max-w-full min-w-0 items-baseline gap-2'>
-              <span className='text-muted-foreground shrink-0 text-xs'>
-                {t('Cost')}
-              </span>
-              <div className='max-w-full min-w-0 [overflow-wrap:anywhere] [&_.inline-flex]:h-auto [&_.inline-flex]:max-w-full [&_.inline-flex]:flex-wrap'>
+            )}
+            {fields.cost.visible && costCell && (
+              <div className='col-start-2 row-span-2 row-start-1 max-w-full min-w-0 justify-self-end text-right [overflow-wrap:anywhere] [&_.inline-flex]:h-auto [&_.inline-flex]:max-w-full [&_.inline-flex]:flex-wrap [&_div.inline-flex]:min-h-6 [&>div]:items-end'>
                 {flexRender(
                   costCell.column.columnDef.cell,
                   costCell.getContext()
                 )}
               </div>
+            )}
+          </div>
+          {issue && (
+            <div
+              role='note'
+              aria-label={hasStreamIssue ? t('Stream Status') : t(config.label)}
+              className={cn(
+                'flex min-w-0 items-start gap-1.5 text-xs',
+                hasStreamIssue || log.type === LOG_TYPE_ENUM.ERROR
+                  ? 'text-destructive'
+                  : 'text-muted-foreground'
+              )}
+            >
+              <CircleAlert
+                className='mt-0.5 size-3.5 shrink-0'
+                aria-hidden='true'
+              />
+              <p className='line-clamp-2 min-w-0 [overflow-wrap:anywhere]'>
+                {hasStreamIssue && (
+                  <span className='me-1'>
+                    {t('Stream Status')}: {t('Error')}
+                  </span>
+                )}
+                {context.sensitiveVisible ? issue : '••••'}
+              </p>
             </div>
           )}
-          {((billingSourceCell && displayable) ||
-            (props.cells.has('endpoint') && other?.endpoint)) && (
-            <div className='[&_[data-slot=status-badge]]:text-foreground ml-auto flex min-w-0 flex-col items-end gap-1 text-right text-xs leading-5 [&_*]:text-xs! [&_*]:leading-5! [&_*]:font-normal!'>
-              {billingSourceCell && displayable && (
-                <div className='flex flex-wrap items-baseline justify-end gap-x-1.5'>
-                  <span className='text-muted-foreground'>
-                    {t('Billing method')}
-                  </span>
-                  {flexRender(
-                    billingSourceCell.column.columnDef.cell,
-                    billingSourceCell.getContext()
-                  )}
-                </div>
+          {timing &&
+            (props.cells.has('is_stream') || props.cells.has('use_time')) && (
+              <div
+                data-slot='log-performance-line'
+                className='border-border/50 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-y py-1.5 text-xs'
+              >
+                {props.cells.has('is_stream') && (
+                  <StreamTpsCell
+                    clientTransport={getLogClientTransport(other)}
+                    compact
+                    isStream={log.is_stream}
+                    isTask={other?.is_task === true}
+                    isSyncTask={other?.task_sync === true}
+                    tokensPerSecond={
+                      log.is_stream &&
+                      !other?.is_task &&
+                      log.use_time > 0 &&
+                      log.completion_tokens > 0
+                        ? log.completion_tokens / log.use_time
+                        : null
+                    }
+                    streamStatus={other?.stream_status}
+                  />
+                )}
+                {props.cells.has('use_time') && (
+                  <TimingMetricsCell
+                    useTimeSec={log.use_time}
+                    completionTokens={log.completion_tokens}
+                    frtMs={other?.frt}
+                    isStream={log.is_stream}
+                    indicator='bar'
+                    compact
+                    className='max-w-full'
+                  />
+                )}
+              </div>
+            )}
+          {visibleMetadata.length > 0 && (
+            <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
+              {visibleMetadata.map((id) => {
+                const field = fields[id]
+                let fieldContent = (
+                  <span className='truncate'>{field.value}</span>
+                )
+                if (id === 'group') {
+                  fieldContent = (
+                    <GroupBadge
+                      group={field.value}
+                      type='text'
+                      showDot={false}
+                      className='text-foreground max-w-full p-0 text-[13px] font-normal'
+                    />
+                  )
+                } else if (id === 'token') {
+                  fieldContent = (
+                    <StatusBadge
+                      label={field.value}
+                      copyable={false}
+                      icon={KeyRound}
+                      type='text'
+                      showDot={false}
+                      className='text-foreground max-w-full p-0 text-[13px] font-normal'
+                    />
+                  )
+                }
+                return (
+                  <div key={id} className='flex min-w-0 items-center gap-2'>
+                    <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]'>
+                      {id === 'user' ? (
+                        <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
+                          <AvatarFallback
+                            className='text-[11px] font-semibold'
+                            style={
+                              context.sensitiveVisible
+                                ? getUserAvatarStyle(log.username)
+                                : undefined
+                            }
+                          >
+                            {context.sensitiveVisible
+                              ? getUserAvatarFallback(log.username)
+                              : '•'}
+                          </AvatarFallback>
+                        </Avatar>
+                      ) : (
+                        field.label
+                      )}
+                    </span>
+                    {context.sensitiveVisible ? (
+                      <Button
+                        variant='ghost'
+                        aria-label={`${field.label}: ${field.value}`}
+                        aria-haspopup='dialog'
+                        onClick={() =>
+                          id === 'user' ? openUser() : setSelectedField(id)
+                        }
+                        className='text-foreground h-auto min-h-8 min-w-0 flex-1 shrink justify-start px-0 py-1 text-left text-[13px] font-normal'
+                      >
+                        {fieldContent}
+                      </Button>
+                    ) : (
+                      <span className='min-w-0 py-1.5'>••••</span>
+                    )}
+                    {id === 'channel' &&
+                      context.sensitiveVisible &&
+                      affinity && <ChannelAffinityButton affinity={affinity} />}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {showTokens && (
+            <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]'>
+              <span>
+                {t('Input')}{' '}
+                <span className='text-foreground tabular-nums'>
+                  {formatNumber(log.prompt_tokens, locale)}
+                </span>
+              </span>
+              <span>
+                {t('Output')}{' '}
+                <span className='text-foreground tabular-nums'>
+                  {formatNumber(log.completion_tokens, locale)}
+                </span>
+              </span>
+              {cacheRead > 0 && (
+                <span>
+                  {t('Cache')} ↓ {formatNumber(cacheRead, locale)}
+                </span>
               )}
-              {props.cells.has('endpoint') && other?.endpoint && (
-                <span className='text-muted-foreground max-w-full [overflow-wrap:anywhere]'>
-                  {t('Network route')}: {t(getEndpointLabelKey(other.endpoint))}
+              {cacheWrite > 0 && (
+                <span>
+                  {t('Cache')} ↑ {formatNumber(cacheWrite, locale)}
                 </span>
               )}
             </div>
           )}
-        </div>
+        </>
+      ) : (
+        <>
+          {fields.time.visible && (
+            <div className='flex items-center justify-between gap-2'>
+              {typeBadge}
+              {timeButton}
+            </div>
+          )}
+          <LogEventSummary log={log} />
+          {fields.user.visible &&
+            (context.sensitiveVisible ? (
+              <Button
+                variant='ghost'
+                className='h-auto gap-1.5 p-0 text-xs font-normal'
+                aria-label={`${fields.user.label}: ${log.username}`}
+                onClick={openUser}
+              >
+                <Avatar className='size-5'>
+                  <AvatarFallback style={getUserAvatarStyle(log.username)}>
+                    {getUserAvatarFallback(log.username)}
+                  </AvatarFallback>
+                </Avatar>
+                {log.username}
+              </Button>
+            ) : (
+              <span>••••</span>
+            ))}
+        </>
       )}
-      {contentCell && (
-        <div
-          className='border-border/50 flex min-w-0 items-center justify-between gap-2 border-t pt-1.5'
-          data-slot='log-request-actions'
-        >
-          {log.request_id ? (
+      {(contentCell || (actions && filters.length > 0)) && (
+        <div className='flex min-w-0 items-center gap-1 border-t pt-1'>
+          {contentCell && (
+            <div className='flex min-w-0 flex-1 items-center gap-1 [&_button]:min-h-8 [&_button]:max-w-full [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
+              {flexRender(
+                contentCell.column.columnDef.cell,
+                contentCell.getContext()
+              )}
+              <ChevronRight
+                aria-hidden='true'
+                className='text-muted-foreground size-3.5 shrink-0'
+              />
+            </div>
+          )}
+          {contentCell && log.request_id && (
             <CopyButton
               value={log.request_id}
               aria-label={`${t('Request ID')}: ${log.request_id}`}
               tooltip={`${t('Copy')} ${t('Request ID')}`}
-              size='sm'
-              className='text-muted-foreground h-8 min-w-0 shrink justify-start gap-1.5 px-0 text-[10px] font-normal'
-              iconClassName='size-3 shrink-0'
-            >
-              <span className='min-w-0 truncate tabular-nums'>
-                {log.request_id}
-              </span>
-            </CopyButton>
-          ) : (
-            <span className='text-muted-foreground text-[10px] tabular-nums'>
-              #{log.id}
-            </span>
+              size='icon'
+              className='text-muted-foreground size-8'
+            />
           )}
-          <div className='ml-auto flex max-w-full min-w-0 items-center gap-1 [&_button]:min-h-8 [&_button]:w-auto [&_button]:max-w-full [&_button]:text-xs'>
-            {actions ? (
-              <Button
-                variant='ghost'
-                aria-label={t('View details')}
-                onClick={() => actions.inspect(log)}
-                className='h-8 gap-1 px-1.5 text-xs font-normal'
+          {actions && filters.length > 0 && (
+            <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    variant='ghost'
+                    size='icon'
+                    className='text-muted-foreground size-8'
+                    aria-label={`${t('Filter')} · #${log.id}`}
+                  />
+                }
               >
-                {t('Details')}
-                <ChevronRight className='size-3.5' aria-hidden='true' />
-              </Button>
-            ) : (
-              flexRender(
-                contentCell.column.columnDef.cell,
-                contentCell.getContext()
-              )
-            )}
-          </div>
+                <Filter className='size-3.5' />
+              </PopoverTrigger>
+              <PopoverContent className='w-auto max-w-[85vw] p-1'>
+                {filters.map(
+                  ({ label, quickFilter }) =>
+                    quickFilter && (
+                      <Button
+                        key={quickFilter.field}
+                        variant='ghost'
+                        className='flex w-full justify-start text-xs'
+                        aria-label={`${t('Filter')}: ${label} · ${quickFilter.value}`}
+                        onClick={() => {
+                          setFiltersOpen(false)
+                          actions.filter(quickFilter.field, quickFilter.value)
+                        }}
+                      >
+                        {label} ·{' '}
+                        <span className='truncate'>{quickFilter.value}</span>
+                      </Button>
+                    )
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
       )}
       <Dialog
@@ -592,19 +551,6 @@ export function CommonLogMobileCard<TData>(props: {
                   channelCell.getContext()
                 )}
               </div>
-            )}
-            {selectedField === 'user' && (
-              <Button
-                variant='outline'
-                className='min-h-11'
-                onClick={() => {
-                  setSelectedField(null)
-                  context.setSelectedUserId(log.user_id)
-                  context.setUserInfoDialogOpen(true)
-                }}
-              >
-                {t('User Information')}
-              </Button>
             )}
           </div>
         )}

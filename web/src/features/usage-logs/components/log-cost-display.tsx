@@ -27,6 +27,11 @@ import { useTranslation } from 'react-i18next'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -34,7 +39,12 @@ import {
 } from '@/components/ui/tooltip'
 import { formatLogQuota } from '@/lib/format'
 
-import { getBillingRatio, getPlanDisplayRatio } from '../lib/billing-source'
+import {
+  getBillingSourceLabelKey,
+  getBillingRatio,
+  getPlanDisplayRatio,
+} from '../lib/billing-source'
+import { getEndpointLabelKey } from '../lib/endpoint'
 import { hasToolSurcharge } from '../lib/format'
 import type { LogOtherData } from '../types'
 
@@ -42,6 +52,7 @@ interface LogCostDisplayProps {
   quota: number
   other: LogOtherData | null
   showBillingSource?: boolean
+  showBillingMethod?: boolean
   showSourceIcon?: boolean
   showSubscriptionEquivalent?: boolean
 }
@@ -118,6 +129,8 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
     ? (props.other.endpoint_ratio ?? 1)
     : undefined
   const isSubscription = props.other?.billing_source === 'subscription'
+  const billingMethod =
+    props.showBillingMethod && getBillingSourceLabelKey(props.other)
   const showToolSurcharge = hasToolSurcharge(props.other)
   const quota = isSubscription
     ? (props.other?.subscription_consumed ?? props.quota)
@@ -179,6 +192,13 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
           </Tooltip>
         ) : null}
         <span className='whitespace-nowrap'>{formatLogQuota(quota)}</span>
+        {billingMethod && (
+          <span
+            className={`shrink-0 rounded-md px-[6px] py-[2px] text-[11px]! leading-4 font-medium! ${isSubscription ? 'bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300' : 'bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300'}`}
+          >
+            {t(billingMethod)}
+          </span>
+        )}
       </StatusBadge>
       {showToolSurcharge ? <ToolSurchargeMarker /> : null}
     </div>
@@ -204,20 +224,48 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
                 </span>
               </span>
             )}
-            {endpointRatio != null && Number.isFinite(endpointRatio) && (
-              <span
-                className='not-first:border-border flex items-baseline gap-1 whitespace-nowrap not-first:border-l not-first:pl-2'
-                title={t('Route multiplier')}
-                aria-label={`${t('Route multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
-              >
-                <span className='text-muted-foreground text-[11px]! font-normal!'>
-                  {t('Network route')}
+            {props.showBillingMethod &&
+              props.other?.endpoint &&
+              endpointRatio != null &&
+              Number.isFinite(endpointRatio) && (
+                <Popover>
+                  <PopoverTrigger
+                    className='not-first:border-border inline-flex items-baseline gap-1 whitespace-nowrap not-first:border-l not-first:pl-2'
+                    aria-label={`${t('Network route')} · ${t(getEndpointLabelKey(props.other.endpoint))} ×${formatMultiplier(endpointRatio, 4)}`}
+                  >
+                    <span className='text-muted-foreground text-[11px]! font-normal!'>
+                      {t(getEndpointLabelKey(props.other.endpoint))}
+                    </span>
+                    <span className='text-foreground/75 text-[11px]! font-medium!'>
+                      ×{formatMultiplier(endpointRatio, 4)}
+                    </span>
+                  </PopoverTrigger>
+                  <PopoverContent className='w-fit max-w-64 p-2.5 text-xs'>
+                    <strong>
+                      {t(getEndpointLabelKey(props.other.endpoint))}
+                    </strong>
+                    <div className='text-muted-foreground mt-1'>
+                      {props.other.endpoint}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+            {!props.showBillingMethod &&
+              endpointRatio != null &&
+              Number.isFinite(endpointRatio) && (
+                <span
+                  className='not-first:border-border flex items-baseline gap-1 whitespace-nowrap not-first:border-l not-first:pl-2'
+                  title={t('Route multiplier')}
+                  aria-label={`${t('Route multiplier')}: ×${formatMultiplier(endpointRatio, 4)}`}
+                >
+                  <span className='text-muted-foreground text-[11px]! font-normal!'>
+                    {t('Network route')}
+                  </span>
+                  <span className='text-foreground/75 text-[11px]! font-medium!'>
+                    ×{formatMultiplier(endpointRatio, 4)}
+                  </span>
                 </span>
-                <span className='text-foreground/75 text-[11px]! font-medium!'>
-                  ×{formatMultiplier(endpointRatio, 4)}
-                </span>
-              </span>
-            )}
+              )}
           </div>
         )}
         {equivalentQuota != null && Number.isFinite(equivalentQuota) && (

@@ -33,6 +33,7 @@ export type DataTablePinnedColumn = {
 }
 
 export type DataTableRenderRowHelpers = {
+  renderDefaultRow: () => React.ReactNode
   getCellClassName: (columnId: string, className?: string) => string | undefined
 }
 

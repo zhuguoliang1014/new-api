@@ -225,7 +225,7 @@ function setViewportWidth(width: number) {
   })
 }
 
-test('keeps system event summaries out of the desktop details column', async () => {
+test('gives a system event its own summary spanning the visible request columns', async () => {
   setViewportWidth(1280)
   const user = userEvent.setup()
   const fixture = await renderList()
@@ -246,7 +246,14 @@ test('keeps system event summaries out of the desktop details column', async () 
 
   const row = await screen.findByRole('row', { name: /System/ })
   const cells = within(row).getAllByRole('cell')
-  expect(within(cells[0]).getByText(content)).toBeVisible()
+  const summaryCell = within(row).getByText(content).closest('td')
+  expect(summaryCell).toBe(cells[2])
+  expect(summaryCell?.colSpan).toBe(
+    screen.getAllByRole('columnheader').length - 3
+  )
+  expect(
+    within(cells[1]).getByRole('button', { name: 'User: alice' })
+  ).toBeVisible()
   const detailsButton = within(row).getByRole('button', {
     name: 'View details',
   })
@@ -255,6 +262,30 @@ test('keeps system event summaries out of the desktop details column', async () 
   await user.click(detailsButton)
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText(content)).toBeVisible()
+})
+
+test('shows a localized account event directly on a mobile card', async () => {
+  setViewportWidth(390)
+  const fixture = await renderList()
+  fixture.setLatest([
+    ...records,
+    {
+      ...records[0],
+      id: 3,
+      type: LOG_TYPE_ENUM.TOPUP,
+      content: 'legacy fallback',
+      other: JSON.stringify({
+        content_parts: [
+          { key: 'Credit received: {{amount}}', params: { amount: '$5.00' } },
+        ],
+      }),
+    },
+  ])
+  await act(async () => {
+    await fixture.client.invalidateQueries({ queryKey: ['logs'] })
+  })
+  expect(await screen.findByText('Credit received: $5.00')).toBeVisible()
+  expect(screen.queryByText('legacy fallback')).not.toBeInTheDocument()
 })
 
 test.each([320, 1280])(
@@ -337,6 +368,7 @@ test.each([
       '/usage-logs/common?page=2&group=team-a'
     )
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Filter · #2' }))
     const shortcut = screen.getByRole('button', {
       name: `Filter: ${label} · ${value}`,
     })
@@ -388,10 +420,17 @@ test.each([320, 1280])(
       'Filter: Token · alpha',
       'Filter: Channel · 77',
     ]
+    if (width === 320) {
+      await user.click(screen.getByRole('button', { name: 'Filter · #2' }))
+    }
     for (const name of sensitiveShortcuts) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
+    if (width === 320) await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Hide' }))
+    if (width === 320) {
+      await user.click(screen.getByRole('button', { name: 'Filter · #2' }))
+    }
     for (const name of [...sensitiveShortcuts, 'Channel Affinity']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }

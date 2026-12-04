@@ -131,7 +131,8 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
     <div
       className={cn(
         'flex min-h-8 min-w-0 flex-col justify-center gap-0.5 text-xs leading-tight',
-        props.alignValues && 'w-full',
+        props.alignValues &&
+          'grid w-full grid-cols-[max-content_minmax(5ch,1fr)] content-center gap-x-2',
         props.compact &&
           'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1'
       )}
@@ -140,7 +141,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
         <div
           className={cn(
             'flex items-baseline gap-1.5',
-            props.alignValues && 'grid grid-cols-[auto_minmax(5ch,1fr)] gap-x-2'
+            props.alignValues && 'col-span-2 grid grid-cols-subgrid'
           )}
         >
           {indicator === 'dot' && (
@@ -169,7 +170,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
       <div
         className={cn(
           'flex items-baseline gap-1.5',
-          props.alignValues && 'grid grid-cols-[auto_minmax(5ch,1fr)] gap-x-2'
+          props.alignValues && 'col-span-2 grid grid-cols-subgrid'
         )}
       >
         {indicator === 'dot' && (

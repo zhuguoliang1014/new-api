@@ -766,3 +766,35 @@ For commercial licensing, please contact support@quantumnous.com
     animation: subscription-savings-attention 4s ease-in-out infinite;
   }
 }
+
+/* Paired log values share the same baselines across desktop columns. */
+[data-slot='table'] .log-list-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+[data-slot='table'] .log-list-pair > :first-child {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  color: var(--foreground);
+  font-size: 13px !important;
+  line-height: 20px;
+  font-weight: 400;
+}
+[data-slot='table'] .log-list-pair > .text-destructive:first-child {
+  color: var(--destructive);
+}
+[data-slot='table'] .log-list-pair > :nth-child(2) {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  color: var(--muted-foreground);
+}
+[data-slot='table'] .log-list-pair > :nth-child(2),
+[data-slot='table'] .log-list-pair > :nth-child(2) span {
+  font-size: 11px !important;
+  font-weight: 400 !important;
+  line-height: 16px;
+}
