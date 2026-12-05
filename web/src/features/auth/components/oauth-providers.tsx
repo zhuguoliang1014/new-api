@@ -36,7 +36,7 @@ import type { SystemStatus } from '../types'
 type OAuthProvidersProps = {
   status: SystemStatus | null
   disabled?: boolean
-  className?: string
+  showDivider?: boolean
   onWeChatLogin?: () => void
   isWeChatLoading?: boolean
   redirectTo?: string
@@ -78,7 +78,7 @@ function CustomOAuthIcon({ icon }: { icon?: string }) {
 export function OAuthProviders({
   status,
   disabled = false,
-  className,
+  showDivider = false,
   onWeChatLogin,
   isWeChatLoading = false,
   redirectTo,
@@ -101,7 +101,7 @@ export function OAuthProviders({
   if (status?.wechat_login && onWeChatLogin) {
     providerButtons.push({
       key: 'wechat',
-      label: t('Continue with WeChat'),
+      label: t('WeChat'),
       onClick: onWeChatLogin,
       icon: <IconWeChat className='h-4 w-4' />,
       disabled: isWeChatLoading,
@@ -111,7 +111,7 @@ export function OAuthProviders({
   if (status?.github_oauth) {
     providerButtons.push({
       key: 'github',
-      label: githubButtonText || t('Continue with GitHub'),
+      label: (githubButtonDisabled && githubButtonText) || t('GitHub'),
       onClick: handleGitHubLogin,
       icon: <IconGithub className='h-4 w-4' />,
       disabled: githubButtonDisabled,
@@ -121,7 +121,7 @@ export function OAuthProviders({
   if (status?.discord_oauth) {
     providerButtons.push({
       key: 'discord',
-      label: t('Continue with Discord'),
+      label: t('Discord'),
       onClick: handleDiscordLogin,
       icon: <IconDiscord className='h-4 w-4' />,
     })
@@ -131,9 +131,7 @@ export function OAuthProviders({
     const oidcDisplayName = status.oidc_display_name?.trim() || 'OIDC'
     providerButtons.push({
       key: 'oidc',
-      label: t('Continue with {{name}}', {
-        name: oidcDisplayName,
-      }),
+      label: oidcDisplayName,
       onClick: handleOIDCLogin,
     })
   }
@@ -141,7 +139,7 @@ export function OAuthProviders({
   if (status?.linuxdo_oauth) {
     providerButtons.push({
       key: 'linuxdo',
-      label: t('Continue with LinuxDO'),
+      label: t('LinuxDO'),
       onClick: handleLinuxDOLogin,
       icon: <IconLinuxDo className='h-4 w-4' />,
     })
@@ -150,7 +148,7 @@ export function OAuthProviders({
   if (status?.telegram_oauth) {
     providerButtons.push({
       key: 'telegram',
-      label: t('Continue with Telegram'),
+      label: t('Telegram'),
       onClick: handleTelegramLogin,
       icon: <IconTelegram data-icon='inline-start' />,
     })
@@ -162,7 +160,7 @@ export function OAuthProviders({
     for (const provider of customProviders) {
       providerButtons.push({
         key: `custom-${provider.slug}`,
-        label: t('Continue with {{name}}', { name: provider.name }),
+        label: provider.name,
         onClick: () => handleCustomOAuthLogin(provider),
         icon: <CustomOAuthIcon icon={provider.icon} />,
       })
@@ -172,19 +170,11 @@ export function OAuthProviders({
   if (providerButtons.length === 0) return null
 
   return (
-    <div className={cn('space-y-3', className)}>
-      <div className='relative'>
-        <div className='absolute inset-0 flex items-center'>
-          <span className='w-full border-t' />
-        </div>
-        <div className='relative flex justify-center text-xs uppercase'>
-          <span className='bg-background text-muted-foreground px-2'>
-            {t('Or continue with')}
-          </span>
-        </div>
-      </div>
-
-      <div className='flex flex-col gap-2'>
+    <div className={cn(showDivider && 'space-y-3')}>
+      {showDivider && (
+        <div className='paper-auth-divider'>{t('Or continue with')}</div>
+      )}
+      <div className='grid grid-cols-2 gap-[9px] [&>:only-child]:col-span-full'>
         {providerButtons.map(
           ({ key, label, onClick, icon, disabled: extraDisabled }) => (
             <Button
@@ -193,10 +183,10 @@ export function OAuthProviders({
               type='button'
               disabled={disabled || isLoading || extraDisabled}
               onClick={onClick}
-              className='h-11 w-full justify-center gap-2 rounded-lg'
+              className='paper-auth-option'
             >
-              {icon}
-              {label}
+              {icon && <span aria-hidden='true'>{icon}</span>}
+              <span className='min-w-0 [overflow-wrap:anywhere]'>{label}</span>
             </Button>
           )
         )}

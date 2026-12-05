@@ -19,17 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useForm, useWatch } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { z } from 'zod'
 
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
-import {
-  PasswordConfirmationStatus,
-  PasswordStrength,
-} from '@/components/password-strength'
 import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import {
@@ -45,6 +41,7 @@ import { Label } from '@/components/ui/label'
 import { register, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
+import { PaperAuthSubmit } from '@/features/auth/components/paper-auth-submit'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
@@ -101,17 +98,9 @@ export function SignUpForm({
       confirmPassword: '',
     },
   })
-  const passwordValue = useWatch({ control: form.control, name: 'password' })
-  const confirmationValue = useWatch({
-    control: form.control,
-    name: 'confirmPassword',
-  })
 
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
-  const hasUserAgreement = Boolean(status?.user_agreement_enabled)
-  const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
-  const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
   const oauthRegisterEnabled =
     status?.oauth_register_enabled ??
     status?.data?.oauth_register_enabled ??
@@ -134,14 +123,6 @@ export function SignUpForm({
   }, [status])
 
   useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
-
-  useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
     if (aff) {
       saveAffiliateCode(aff)
@@ -149,7 +130,7 @@ export function SignUpForm({
   }, [])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
-    if (requiresLegalConsent && !agreedToLegal) {
+    if (!agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
     }
@@ -202,7 +183,7 @@ export function SignUpForm({
   }
 
   const handleOpenWeChatDialog = () => {
-    if (requiresLegalConsent && !agreedToLegal) {
+    if (!agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
     }
@@ -256,8 +237,12 @@ export function SignUpForm({
   return (
     <Form {...form}>
       <form
+        id='sign-up-form'
+        name='sign-up-form'
+        method='post'
+        autoComplete='on'
         onSubmit={form.handleSubmit(onSubmit)}
-        className={cn('grid gap-4', className)}
+        className={cn('paper-auth-form', className)}
         {...props}
       >
         {/* Username Field */}
@@ -265,10 +250,16 @@ export function SignUpForm({
           control={form.control}
           name='username'
           render={({ field }) => (
-            <FormItem>
+            <FormItem controlId='sign-up-username' className='gap-1.5'>
               <FormLabel>{t('Username')}</FormLabel>
               <FormControl>
-                <Input placeholder={t('Enter your username')} {...field} />
+                <Input
+                  placeholder={t('Enter your username')}
+                  autoComplete='username'
+                  autoCapitalize='none'
+                  spellCheck={false}
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -280,19 +271,16 @@ export function SignUpForm({
           control={form.control}
           name='password'
           render={({ field }) => (
-            <FormItem>
+            <FormItem controlId='sign-up-password' className='gap-1.5'>
               <FormLabel>{t('Password')}</FormLabel>
-              <FormControl describedBy='sign-up-password-strength'>
+              <FormControl>
                 <PasswordInput
-                  placeholder={t('Enter password (8–128 characters)')}
+                  className='paper-auth-password'
+                  placeholder={t('Enter password')}
                   autoComplete='new-password'
                   {...field}
                 />
               </FormControl>
-              <PasswordStrength
-                id='sign-up-password-strength'
-                value={passwordValue}
-              />
               <FormMessage />
             </FormItem>
           )}
@@ -302,22 +290,17 @@ export function SignUpForm({
         <FormField
           control={form.control}
           name='confirmPassword'
-          render={({ field, fieldState }) => (
-            <FormItem>
+          render={({ field }) => (
+            <FormItem controlId='sign-up-confirm-password' className='gap-1.5'>
               <FormLabel>{t('Confirm password')}</FormLabel>
-              <FormControl describedBy='sign-up-password-confirmation-status'>
+              <FormControl>
                 <PasswordInput
+                  className='paper-auth-password'
                   placeholder={t('Confirm password')}
                   autoComplete='new-password'
                   {...field}
                 />
               </FormControl>
-              <PasswordConfirmationStatus
-                id='sign-up-password-confirmation-status'
-                password={passwordValue}
-                confirmation={confirmationValue}
-                hasFieldError={!!fieldState.error}
-              />
               <FormMessage />
             </FormItem>
           )}
@@ -331,7 +314,7 @@ export function SignUpForm({
               control={form.control}
               name='email'
               render={({ field }) => (
-                <FormItem>
+                <FormItem controlId='sign-up-email' className='gap-1.5'>
                   <FormLabel>
                     {t('Email (required for verification)')}
                   </FormLabel>
@@ -339,6 +322,7 @@ export function SignUpForm({
                     <Input
                       placeholder={t('name@example.com')}
                       type='email'
+                      autoComplete='email'
                       {...field}
                     />
                   </FormControl>
@@ -347,72 +331,71 @@ export function SignUpForm({
               )}
             />
 
-            {/* Verification Code Field */}
-            <div className='flex items-end gap-2'>
-              <div className='flex-1'>
+            <div className='paper-auth-verification'>
+              <Label htmlFor='sign-up-verification-code'>
+                {t('Verification code')}
+              </Label>
+              <div className='paper-auth-verification-controls'>
                 <Input
+                  id='sign-up-verification-code'
+                  name='sign-up-verification-code'
                   placeholder={t('Verification code')}
+                  autoComplete='one-time-code'
                   value={verificationCode}
-                  onChange={(e) => setVerificationCode(e.target.value)}
+                  onChange={(event) => setVerificationCode(event.target.value)}
                 />
+                <Button
+                  variant='outline'
+                  type='button'
+                  className='paper-auth-option'
+                  aria-label={isSendingCode ? t('Send code') : undefined}
+                  aria-busy={isSendingCode}
+                  disabled={
+                    isLoading ||
+                    isSendingCode ||
+                    isActive ||
+                    !emailValue ||
+                    !turnstileReady
+                  }
+                  onClick={handleSendVerificationCode}
+                >
+                  {verificationCodeAction}
+                </Button>
               </div>
-              <Button
-                variant='outline'
-                type='button'
-                disabled={
-                  isLoading ||
-                  isSendingCode ||
-                  isActive ||
-                  !emailValue ||
-                  !turnstileReady
-                }
-                onClick={handleSendVerificationCode}
-              >
-                {verificationCodeAction}
-              </Button>
             </div>
           </>
         )}
 
         {/* Turnstile */}
         {isTurnstileEnabled && (
-          <div className='mt-2'>
-            <Turnstile
-              key={turnstileWidgetKey}
-              siteKey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
-            />
-          </div>
+          <Turnstile
+            key={turnstileWidgetKey}
+            siteKey={turnstileSiteKey}
+            size='compact'
+            onVerify={setTurnstileToken}
+          />
         )}
 
         <LegalConsent
-          status={status}
           checked={agreedToLegal}
           onCheckedChange={setAgreedToLegal}
-          className='mt-1'
+          className='paper-auth-consent'
         />
 
-        {/* Submit Button */}
-        <Button
-          type='submit'
-          className='mt-2 w-full justify-center gap-2'
-          disabled={
-            isLoading ||
-            (requiresLegalConsent && !agreedToLegal) ||
-            !turnstileReady
-          }
+        <PaperAuthSubmit
+          loading={isLoading}
+          disabled={(!agreedToLegal) || !turnstileReady}
         >
-          {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
           {t('Create account')}
-        </Button>
+        </PaperAuthSubmit>
 
         {oauthRegisterEnabled && (
           <OAuthProviders
+            showDivider
             status={status}
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            disabled={isLoading || (!agreedToLegal)}
             onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
             isWeChatLoading={isWeChatSubmitting}
-            className='pt-2'
           />
         )}
       </form>
@@ -445,7 +428,7 @@ export function SignUpForm({
                 disabled={
                   isWeChatSubmitting ||
                   !wechatCode.trim() ||
-                  (requiresLegalConsent && !agreedToLegal)
+                  (!agreedToLegal)
                 }
                 className='gap-2'
               >

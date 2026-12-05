@@ -161,12 +161,12 @@ const useFormField = () => {
     throw new Error('useFormField should be used within <FormField>')
   }
 
-  const { id } = itemContext
+  const { id, controlId } = itemContext
 
   return {
     id,
     name: fieldContext.name,
-    formItemId: `${id}-form-item`,
+    formItemId: controlId ?? `${id}-form-item`,
     formDescriptionId: `${id}-form-item-description`,
     formMessageId: `${id}-form-item-message`,
     ...fieldState,
@@ -175,18 +175,23 @@ const useFormField = () => {
 
 type FormItemContextValue = {
   id: string
+  controlId?: string
 }
 
 const FormItemContext = React.createContext<FormItemContextValue>(
   {} as FormItemContextValue
 )
 
-function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
+function FormItem({
+  className,
+  controlId,
+  ...props
+}: React.ComponentProps<'div'> & { controlId?: string }) {
   const id = React.useId()
   const formContext = React.useContext(FormRootContext)
 
   return (
-    <FormItemContext.Provider value={{ id }}>
+    <FormItemContext.Provider value={{ id, controlId }}>
       <div
         data-slot='form-item'
         data-form-root={formContext?.id}
