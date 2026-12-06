@@ -41,7 +41,11 @@ export function PaperAuthSubmit({
     >
       {children}
       <span className='paper-auth-arrow' aria-hidden='true'>
-        {loading ? <Loader2 className='animate-spin' /> : <ArrowRight />}
+        {loading ? (
+          <Loader2 className='size-5 animate-spin' />
+        ) : (
+          <ArrowRight className='size-5' />
+        )}
       </span>
     </Button>
   )

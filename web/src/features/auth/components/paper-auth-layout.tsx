@@ -42,6 +42,34 @@ const marqueeRows = [
   { id: 'bottom-models', content: 'Kimi · GLM · Grok · Llama · Mistral ·' },
 ]
 
+const fanoutEnds = [3, 9.5, 16, 22.5, 29]
+
+/** 一把密钥（左侧单线）散开通向多个模型（右侧节点），光点依次流过。 */
+function KeyFanout() {
+  return (
+    <svg
+      className='paper-auth-fanout'
+      viewBox='0 0 64 32'
+      width='64'
+      height='32'
+      aria-hidden='true'
+      focusable='false'
+    >
+      {fanoutEnds.map((y) => {
+        const d = `M6 16 C 28 16, 30 ${y}, 52 ${y}`
+        return (
+          <g key={y}>
+            <path className='paper-auth-fanout-line' d={d} />
+            <path className='paper-auth-fanout-light' d={d} pathLength='1' />
+            <circle className='paper-auth-fanout-node' cx='58' cy={y} r='2.2' />
+          </g>
+        )
+      })}
+      <circle className='paper-auth-fanout-key' cx='5' cy='16' r='3' />
+    </svg>
+  )
+}
+
 type PaperAuthLayoutProps = {
   title: string
   accountLink?: ReactNode
@@ -116,7 +144,10 @@ export function PaperAuthLayout({
         </section>
       </main>
 
-      <footer className='paper-auth-footer'>{tagline}</footer>
+      <footer className='paper-auth-footer'>
+        <KeyFanout />
+        <span>{tagline}</span>
+      </footer>
     </div>
   )
 }
