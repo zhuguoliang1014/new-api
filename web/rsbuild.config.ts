@@ -54,16 +54,9 @@ export default defineConfig(({ envMode }) => {
           priority: 0,
           enforce: true,
         },
-        'locale-en': {
-          test: /[\\/]i18n[\\/]locales[\\/](?:local-)?en\.json$/,
-          name: 'locale-en',
-          chunks: 'all',
-          priority: 20,
-          enforce: true,
-        },
-        'locale-zh': {
-          test: /[\\/]i18n[\\/]locales[\\/](?:local-)?zh\.json$/,
-          name: 'locale-zh',
+        'interface-locales': {
+          test: /[\\/]i18n[\\/]locale-resources\.ts$/,
+          name: 'interface-locales',
           chunks: 'all',
           priority: 20,
           enforce: true,
@@ -107,6 +100,19 @@ export default defineConfig(({ envMode }) => {
     },
     tools: {
       rspack: {
+        module: {
+          rules: isProd
+            ? [
+                {
+                  test: /[\\/]i18n[\\/]locale-resources\.ts$/,
+                  use: path.resolve(
+                    __dirname,
+                    'scripts/pack-interface-locales.mjs'
+                  ),
+                },
+              ]
+            : [],
+        },
         plugins: [
           tanstackRouter({
             target: 'react',
