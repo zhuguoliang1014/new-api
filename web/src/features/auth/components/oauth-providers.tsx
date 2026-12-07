@@ -36,6 +36,7 @@ import type { SystemStatus } from '../types'
 type OAuthProvidersProps = {
   status: SystemStatus | null
   disabled?: boolean
+  beforeLogin?: () => boolean
   showDivider?: boolean
   onWeChatLogin?: () => void
   isWeChatLoading?: boolean
@@ -78,6 +79,7 @@ function CustomOAuthIcon({ icon }: { icon?: string }) {
 export function OAuthProviders({
   status,
   disabled = false,
+  beforeLogin,
   showDivider = false,
   onWeChatLogin,
   isWeChatLoading = false,
@@ -182,7 +184,10 @@ export function OAuthProviders({
               variant='outline'
               type='button'
               disabled={disabled || isLoading || extraDisabled}
-              onClick={onClick}
+              onClick={() => {
+                if (beforeLogin && !beforeLogin()) return
+                onClick()
+              }}
               className='paper-auth-option'
             >
               {icon && <span aria-hidden='true'>{icon}</span>}

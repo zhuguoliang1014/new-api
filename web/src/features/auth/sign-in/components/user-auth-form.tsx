@@ -20,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
 import { KeyRound, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, type FieldErrors } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { z } from 'zod'
@@ -61,6 +61,27 @@ import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+type LoginFields = z.infer<typeof loginFormSchema>
+
+function shakeValidationTarget(target: HTMLElement | null) {
+  if (
+    !target?.animate ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return
+  }
+
+  const animationId = 'sign-in-validation'
+  target
+    .getAnimations()
+    .find((animation) => animation.id === animationId)
+    ?.cancel()
+  target.animate(
+    { translate: ['0', '-5px', '4px', '-3px', '2px', '0'] },
+    { id: animationId, duration: 300, easing: 'ease-out' }
+  )
+}
+
 export function UserAuthForm({
   className,
   redirectTo,
@@ -70,6 +91,9 @@ export function UserAuthForm({
   const [isLoading, setIsLoading] = useState(false)
   const [wechatCode, setWeChatCode] = useState('')
   const [agreedToLegal, setAgreedToLegal] = useState(false)
+  const usernameItemRef = useRef<HTMLDivElement>(null)
+  const passwordItemRef = useRef<HTMLDivElement>(null)
+  const legalConsentRef = useRef<HTMLDivElement>(null)
   const [passkeySupported, setPasskeySupported] = useState(false)
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
   const [passkeyDomains, setPasskeyDomains] = useState<PasskeyDomains | null>(
@@ -105,8 +129,7 @@ export function UserAuthForm({
   } = useTurnstile()
   const { handleLoginResult } = useAuthRedirect()
 
-  const passkeyButtonDisabled =
-    isPasskeyLoading || !passkeySupported || !agreedToLegal
+  const passkeyButtonDisabled = isPasskeyLoading || !passkeySupported
   const hasWeChatLogin = Boolean(status?.wechat_login)
   const hasOAuthLogin = Boolean(
     status?.github_oauth ||
@@ -123,7 +146,7 @@ export function UserAuthForm({
       .catch(() => setPasskeySupported(false))
   }, [])
 
-  const form = useForm<z.infer<typeof loginFormSchema>>({
+  const form = useForm<LoginFields>({
     resolver: zodResolver(loginFormSchema),
     defaultValues: {
       username: '',
@@ -145,13 +168,26 @@ export function UserAuthForm({
     )
   }, [status])
 
-  async function onSubmit(data: z.infer<typeof loginFormSchema>) {
-    if (!agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
+  function checkLegalConsent(focusCheckbox = true) {
+    if (agreedToLegal) return true
 
-    if (!validateTurnstile()) return
+    const consent = legalConsentRef.current
+    shakeValidationTarget(consent)
+    if (focusCheckbox) {
+      consent?.querySelector<HTMLElement>('[role="checkbox"]')?.focus()
+    }
+    toast.error(legalConsentErrorMessage)
+    return false
+  }
+
+  function onInvalid(errors: FieldErrors<LoginFields>) {
+    if (errors.username) shakeValidationTarget(usernameItemRef.current)
+    if (errors.password) shakeValidationTarget(passwordItemRef.current)
+    checkLegalConsent(false)
+  }
+
+  async function onSubmit(data: LoginFields) {
+    if (!checkLegalConsent() || !validateTurnstile()) return
 
     const submittedTurnstileToken = turnstileToken
     if (isTurnstileEnabled) {
@@ -181,15 +217,6 @@ export function UserAuthForm({
     } finally {
       setIsLoading(false)
     }
-  }
-
-  const handleOpenWeChatDialog = () => {
-    if (!agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
-
-    setIsWeChatDialogOpen(true)
   }
 
   const handleWeChatDialogChange = (open: boolean) => {
@@ -227,10 +254,7 @@ export function UserAuthForm({
   }
 
   async function handlePasskeyLogin() {
-    if (!agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
+    if (!checkLegalConsent()) return
 
     if (!passkeySupported) {
       toast.error(t('Passkey is not supported on this device'))
@@ -292,7 +316,7 @@ export function UserAuthForm({
         name='sign-in-form'
         method='post'
         autoComplete='on'
-        onSubmit={form.handleSubmit(onSubmit)}
+        onSubmit={form.handleSubmit(onSubmit, onInvalid)}
         className={cn('paper-auth-form', className)}
         {...props}
       >
@@ -301,9 +325,10 @@ export function UserAuthForm({
             <OAuthProviders
               status={status}
               redirectTo={redirectTo}
-              disabled={isLoading || (!agreedToLegal)}
+              disabled={isLoading}
+              beforeLogin={checkLegalConsent}
               onWeChatLogin={
-                hasWeChatLogin ? handleOpenWeChatDialog : undefined
+                hasWeChatLogin ? () => setIsWeChatDialogOpen(true) : undefined
               }
               isWeChatLoading={isWeChatSubmitting}
             />
@@ -319,7 +344,11 @@ export function UserAuthForm({
               control={form.control}
               name='username'
               render={({ field }) => (
-                <FormItem controlId='sign-in-username' className='gap-1.5'>
+                <FormItem
+                  ref={usernameItemRef}
+                  controlId='sign-in-username'
+                  className='gap-1.5'
+                >
                   <FormLabel>{t('Username or Email')}</FormLabel>
                   <FormControl>
                     <Input
@@ -339,7 +368,11 @@ export function UserAuthForm({
               control={form.control}
               name='password'
               render={({ field }) => (
-                <FormItem controlId='sign-in-password' className='gap-1.5'>
+                <FormItem
+                  ref={passwordItemRef}
+                  controlId='sign-in-password'
+                  className='gap-1.5'
+                >
                   <div className='paper-auth-label-row'>
                     <FormLabel>{t('Password')}</FormLabel>
                     <Link to='/forgot-password'>{t('Forgot password?')}</Link>
@@ -370,15 +403,14 @@ export function UserAuthForm({
         )}
 
         <LegalConsent
+          ref={legalConsentRef}
           checked={agreedToLegal}
           onCheckedChange={setAgreedToLegal}
           className='paper-auth-consent'
         />
 
         {passwordLoginEnabled && (
-          <PaperAuthSubmit loading={isLoading} disabled={!agreedToLegal}>
-            {t('Sign in')}
-          </PaperAuthSubmit>
+          <PaperAuthSubmit loading={isLoading}>{t('Sign in')}</PaperAuthSubmit>
         )}
 
         {passkeyLoginEnabled && (
@@ -438,9 +470,7 @@ export function UserAuthForm({
                 type='button'
                 onClick={handleWeChatLogin}
                 disabled={
-                  isWeChatSubmitting ||
-                  !wechatCode.trim() ||
-                  (!agreedToLegal)
+                  isWeChatSubmitting || !wechatCode.trim() || !agreedToLegal
                 }
                 className='gap-2'
               >

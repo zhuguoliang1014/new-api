@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox } from '@/components/ui/checkbox'
@@ -23,12 +24,14 @@ import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 
 interface LegalConsentProps {
+  ref?: Ref<HTMLDivElement>
   checked: boolean
   onCheckedChange: (nextValue: boolean) => void
   className?: string
 }
 
 export function LegalConsent({
+  ref,
   checked,
   onCheckedChange,
   className,
@@ -41,7 +44,7 @@ export function LegalConsent({
   }
 
   return (
-    <div className={cn('flex items-start gap-3', className)}>
+    <div ref={ref} className={cn('flex items-start gap-3', className)}>
       <Checkbox
         id='legal-consent'
         checked={checked}
