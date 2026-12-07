@@ -52,6 +52,10 @@ export function financeKindLabel(t: TFunction, kind: FinanceKind): string {
       return t('Supplier refund')
     case 'fee_refund':
       return t('Payment fee refund')
+    case 'opening_balance':
+      return t('Opening balance')
+    case 'wallet_exchange':
+      return t('Convert to CNY')
   }
 }
 export function financeCategories(

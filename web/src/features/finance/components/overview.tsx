@@ -25,9 +25,11 @@ import { toIntlLocale } from '@/i18n/languages'
 
 import { financeCategories, financeMoney } from '../lib'
 import type { FinanceReport } from '../types'
+import { FinanceWalletSummary } from './wallet-summary'
 
 export function FinanceOverview(props: {
   report: FinanceReport
+  onWallet: () => void
   onMonth: (month: string) => void
 }): React.JSX.Element {
   const { t, i18n } = useTranslation()
@@ -37,6 +39,11 @@ export function FinanceOverview(props: {
   const categories = financeCategories(t, props.report.categories)
   return (
     <div className='flex flex-col gap-5'>
+      <FinanceWalletSummary summary={s}>
+        <Button variant='outline' size='sm' onClick={props.onWallet}>
+          {t('Open wallet')}
+        </Button>
+      </FinanceWalletSummary>
       {s.unresolved > 0 && (
         <Alert variant='destructive'>
           <AlertDescription>

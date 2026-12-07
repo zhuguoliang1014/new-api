@@ -84,6 +84,10 @@ export function FinanceEntryDetails(props: {
       downloadFinanceFile(`attachments/${attachment.id}`, attachment.name),
   })
   const data = query.data
+  const canReconcile =
+    props.canWrite &&
+    data?.entry.source === 'payment' &&
+    data.entry.currency !== 'USDT'
   return (
     <Dialog
       open
@@ -101,11 +105,24 @@ export function FinanceEntryDetails(props: {
             {[
               [t('Type'), financeKindLabel(t, data.entry.kind)],
               [t('Accounting month'), data.entry.month],
-              [t('Payment reference'), data.entry.source_ref || '—'],
+              [
+                t('Payment reference'),
+                data.entry.source_ref || data.entry.wallet_ref || '—',
+              ],
               [
                 t('Amount'),
-                `${data.entry.currency} ${(data.entry.amount_cents / 100).toFixed(2)}`,
+                data.entry.wallet_amount
+                  ? `${data.entry.wallet_amount} USDT`
+                  : `${data.entry.currency} ${(data.entry.amount_cents / 100).toFixed(2)}`,
               ],
+              ...(data.entry.kind === 'wallet_exchange'
+                ? [
+                    [
+                      t('CNY actually received'),
+                      financeMoney(data.entry.amount_cents, locale),
+                    ],
+                  ]
+                : []),
               [t('Payer'), data.entry.payer || '—'],
               [t('Notes'), data.entry.note || '—'],
             ].map(([label, value]) => (
@@ -115,7 +132,7 @@ export function FinanceEntryDetails(props: {
               </div>
             ))}
           </dl>
-          {data.entry.source === 'payment' && props.canWrite && (
+          {canReconcile && (
             <form
               className='grid gap-3 rounded-lg border p-4 sm:grid-cols-2'
               onSubmit={(event) => {

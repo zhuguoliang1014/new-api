@@ -340,7 +340,7 @@ func ExportFinanceCSV(c *gin.Context) {
 		var buffer strings.Builder
 		buffer.WriteString("\uFEFF")
 		w := csv.NewWriter(&buffer)
-		_ = w.Write([]string{"month", "net_income_cny", "payment_fees_cny", "expenses_cny", "customer_refunds_cny", "supplier_refunds_cny", "fee_refunds_cny", "cash_surplus_cny", "historical_net", "estimated_fee_count", "excluded_payment_count"})
+		_ = w.Write([]string{"month", "net_income_cny", "payment_fees_cny", "expenses_cny", "customer_refunds_cny", "supplier_refunds_cny", "fee_refunds_cny", "cash_surplus_cny", "historical_net", "estimated_fee_count", "excluded_payment_count", "usdt_balance", "usdt_received", "usdt_spent", "usdt_exchanged", "exchange_cny_received", "cny_balance"})
 		for _, summary := range append(report.Months, report.Summary) {
 			month := summary.Month
 			if month == "" {
@@ -350,7 +350,7 @@ func ExportFinanceCSV(c *gin.Context) {
 			if summary.HistoricalNet {
 				fee = "not fully itemized"
 			}
-			_ = w.Write([]string{month, financeCSVAmount(summary.NetIncomeCents), fee, financeCSVAmount(summary.ExpenseCents), financeCSVAmount(summary.CustomerRefundCents), financeCSVAmount(summary.SupplierRefundCents), financeCSVAmount(summary.FeeRefundCents), financeCSVAmount(summary.BalanceCents), strconv.FormatBool(summary.HistoricalNet), strconv.Itoa(summary.EstimatedFees), strconv.Itoa(summary.Unresolved)})
+			_ = w.Write([]string{month, financeCSVAmount(summary.NetIncomeCents), fee, financeCSVAmount(summary.ExpenseCents), financeCSVAmount(summary.CustomerRefundCents), financeCSVAmount(summary.SupplierRefundCents), financeCSVAmount(summary.FeeRefundCents), financeCSVAmount(summary.BalanceCents), strconv.FormatBool(summary.HistoricalNet), strconv.Itoa(summary.EstimatedFees), strconv.Itoa(summary.Unresolved), summary.Wallet.Balance.String(), summary.Wallet.Received.String(), summary.Wallet.Spent.String(), summary.Wallet.Exchanged.String(), financeCSVAmount(summary.Wallet.ExchangeCNYYield), financeCSVAmount(summary.CNYBalanceCents)})
 		}
 		w.Flush()
 		c.Header("Content-Disposition", "attachment; filename=finance-summary-"+f.From+"-"+f.To+".csv")
@@ -367,7 +367,7 @@ func ExportFinanceCSV(c *gin.Context) {
 	var buffer strings.Builder
 	buffer.WriteString("\uFEFF")
 	w := csv.NewWriter(&buffer)
-	_ = w.Write([]string{"id", "month", "date", "kind", "original_currency_amount", "fee_cny", "net_income_cny", "currency", "fee_confirmed", "method", "source", "reference", "category", "counterparty", "payer", "note", "related_id", "voided"})
+	_ = w.Write([]string{"id", "month", "date", "kind", "original_currency_amount", "fee_cny", "net_income_cny", "currency", "fee_confirmed", "method", "source", "reference", "category", "counterparty", "payer", "note", "related_id", "voided", "wallet_reference", "exchange_cny_received"})
 	for _, row := range rows {
 		fee, net := "", ""
 		if row.FeeCents != nil {
@@ -380,7 +380,14 @@ func ExportFinanceCSV(c *gin.Context) {
 				net = financeCSVAmount(row.AmountCents - *row.FeeCents)
 			}
 		}
-		values := []string{strconv.Itoa(row.ID), row.Month, row.Date, row.Kind, financeCSVAmount(row.AmountCents), fee, net, row.Currency, strconv.FormatBool(row.FeeConfirmed), row.Method, row.Source, row.SourceRef, row.Category, row.Counterparty, row.Payer, row.Note, strconv.Itoa(row.RelatedID), strconv.FormatBool(row.Voided)}
+		original, exchangeCNY := financeCSVAmount(row.AmountCents), ""
+		if row.WalletAmount != "" {
+			original = row.WalletAmount
+			if row.Kind == "wallet_exchange" {
+				exchangeCNY = financeCSVAmount(row.AmountCents)
+			}
+		}
+		values := []string{strconv.Itoa(row.ID), row.Month, row.Date, row.Kind, original, fee, net, row.Currency, strconv.FormatBool(row.FeeConfirmed), row.Method, row.Source, row.SourceRef, row.Category, row.Counterparty, row.Payer, row.Note, strconv.Itoa(row.RelatedID), strconv.FormatBool(row.Voided), row.WalletRef, exchangeCNY}
 		for i, value := range values {
 			values[i] = financeCSVText(value)
 		}

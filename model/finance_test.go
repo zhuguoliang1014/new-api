@@ -47,7 +47,7 @@ func TestFinanceDatabaseMatrix(t *testing.T) {
 			common.SetMainDatabaseType(common.DatabaseType(dialect))
 			models := []any{&FinanceEntry{}, &FinanceAudit{}, &FinanceRule{}, &FinancePeriod{}, &FinanceState{}, &FinanceAttachment{}, &FinanceCategory{}, &TopUp{}, &SubscriptionOrder{}}
 			t.Cleanup(func() {
-				assert.NoError(t, db.Migrator().DropTable(models...))
+				assert.NoError(t, db.Migrator().DropTable(append(models, &financeChainReceipt{})...))
 				DB = previousDB
 				common.SetMainDatabaseType(previousType)
 				assert.NoError(t, sqlDB.Close())
@@ -234,6 +234,7 @@ func TestFinanceDatabaseMatrix(t *testing.T) {
 				require.NotNil(t, edited.FeeCents)
 				assert.Zero(t, *edited.FeeCents)
 			})
+			t.Run("usdt wallet", testFinanceWallet)
 		})
 	}
 }

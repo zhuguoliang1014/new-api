@@ -23,11 +23,15 @@ export type FinanceKind =
   | 'customer_refund'
   | 'supplier_refund'
   | 'fee_refund'
+  | 'wallet_exchange'
+  | 'opening_balance'
 export interface FinanceInput {
   kind: FinanceKind
   month: string
   date: string
   amount_cents: number
+  wallet_amount?: string
+  wallet_ref?: string
   fee_cents: number | null
   method: string
   category: string
@@ -74,6 +78,15 @@ export interface FinanceSummary {
   unresolved: number
   count: number
   categories: Record<string, number>
+  cny_balance_cents?: number
+  wallet?: FinanceWalletSummary
+}
+export interface FinanceWalletSummary {
+  balance: string
+  received: string
+  spent: string
+  exchanged: string
+  exchange_cny_cents: number
 }
 export interface FinanceReport {
   categories: FinanceCategory[]

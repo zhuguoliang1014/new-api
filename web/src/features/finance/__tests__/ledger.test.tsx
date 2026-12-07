@@ -143,6 +143,81 @@ it('opens expense entry from the page and submits exact cents without crediting 
   )
 })
 
+it('records a USDT receipt without requiring a CNY value or conversion', async () => {
+  const user = userEvent.setup()
+  const request = vi
+    .spyOn(api, 'request')
+    .mockResolvedValue({ data: { success: true, data: { id: 5 } } })
+  renderFinance()
+  await user.click(await screen.findByRole('tab', { name: 'USDT wallet' }))
+  expect(screen.getByText('USDT balance at period end')).toBeVisible()
+  expect(screen.getByText('CNY balance at period end')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Receive USDT' }))
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Record USDT receipt',
+  })
+  await user.type(
+    within(dialog).getByLabelText('USDT received'),
+    '100.012345678901234567'
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: '/api/finance/entries',
+        data: expect.objectContaining({
+          kind: 'income',
+          amount_cents: 0,
+          wallet_amount: '100.012345678901234567',
+          fee_cents: null,
+        }),
+      })
+    )
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+})
+
+it.each([
+  ['Record income', 'Record USDT receipt', 'USDT received', 'income'],
+  ['Record expense', 'Record USDT expense', 'USDT debited', 'expense'],
+])(
+  'lets %s switch currencies without posting a CNY amount',
+  async (button, title, amountLabel, kind) => {
+    const user = userEvent.setup()
+    const request = vi
+      .spyOn(api, 'request')
+      .mockResolvedValue({ data: { success: true, data: { id: 6 } } })
+    renderFinance()
+    await user.click(await screen.findByRole('button', { name: button }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Amount (CNY)'), '50')
+    await user.selectOptions(within(dialog).getByLabelText('Currency'), 'USDT')
+    expect(await screen.findByRole('dialog', { name: title })).toBeVisible()
+    expect(
+      within(dialog).queryByLabelText('Amount (CNY)')
+    ).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText(amountLabel), '12.5')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            kind,
+            amount_cents: 0,
+            wallet_amount: '12.5',
+            fee_cents: null,
+          }),
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+  }
+)
+
 it('shows the recorded creation date and time in Shanghai while preserving the payment date', async () => {
   const user = userEvent.setup()
   const createdAt = Date.parse('2026-11-24T18:23:45Z') / 1000

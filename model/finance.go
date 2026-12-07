@@ -33,6 +33,8 @@ type FinanceEntry struct {
 	Month        string `json:"month" gorm:"size:7;index"`
 	Date         string `json:"date" gorm:"size:10"`
 	AmountCents  int64  `json:"amount_cents"`
+	WalletAmount string `json:"wallet_amount" gorm:"size:40"`
+	WalletRef    string `json:"wallet_ref" gorm:"size:120;index"`
 	FeeCents     *int64 `json:"fee_cents"`
 	FeeConfirmed bool   `json:"fee_confirmed"`
 	RateBPS      int    `json:"rate_bps"`
@@ -107,6 +109,8 @@ type FinanceInput struct {
 	Month        string `json:"month"`
 	Date         string `json:"date"`
 	AmountCents  int64  `json:"amount_cents"`
+	WalletAmount string `json:"wallet_amount"`
+	WalletRef    string `json:"wallet_ref"`
 	FeeCents     *int64 `json:"fee_cents"`
 	Method       string `json:"method"`
 	Category     string `json:"category"`
@@ -178,16 +182,17 @@ func financeOpen(tx *gorm.DB, month string) error {
 func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 	in.Note, in.Reason = strings.TrimSpace(in.Note), strings.TrimSpace(in.Reason)
 	in.SourceRef = strings.TrimSpace(in.SourceRef)
-	if !FinanceMonthValid(in.Month) || in.AmountCents <= 0 || in.AmountCents > financeMaxCents {
+	wallet := in.WalletAmount != "" || in.Kind == "wallet_exchange"
+	if !FinanceMonthValid(in.Month) || in.AmountCents < 0 || (!wallet && in.Kind != "opening_balance" && in.AmountCents == 0) || in.AmountCents > financeMaxCents {
 		return financeInvalid("Invalid financial month or amount")
 	}
-	if !slices.Contains([]string{"income", "expense", "customer_refund", "supplier_refund", "historical_income", "fee_refund"}, in.Kind) {
+	if !slices.Contains([]string{"income", "expense", "customer_refund", "supplier_refund", "historical_income", "fee_refund", "wallet_exchange", "opening_balance"}, in.Kind) {
 		return financeInvalid("Invalid financial entry type")
 	}
 	if in.Kind == "historical_income" && (!historical || in.Month >= FinanceStartMonth || in.FeeCents != nil) {
 		return financeInvalid("Historical income must be a net amount before automatic income starts")
 	}
-	if in.Kind == "income" && (in.Month < FinanceStartMonth || !slices.Contains([]string{"wechat_offline", "alipay_offline"}, in.Method) || in.FeeCents == nil) {
+	if !wallet && in.Kind == "income" && (in.Month < FinanceStartMonth || !slices.Contains([]string{"wechat_offline", "alipay_offline"}, in.Method) || in.FeeCents == nil) {
 		return financeInvalid("Manual income must be a direct WeChat or Alipay payment after automatic income starts")
 	}
 	if in.Date != "" {
@@ -195,7 +200,7 @@ func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 		if err != nil || date.Format("2006-01") != in.Month {
 			return financeInvalid("Payment date must belong to the selected month")
 		}
-	} else if !historical {
+	} else if !historical || wallet || in.Kind == "opening_balance" {
 		return financeInvalid("Payment date is required")
 	}
 	if in.FeeCents != nil && (*in.FeeCents < 0 || *in.FeeCents > in.AmountCents) {
@@ -204,16 +209,16 @@ func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 	if in.Kind != "income" && in.FeeCents != nil {
 		return financeInvalid("Only receipt entries can contain a payment fee")
 	}
-	if in.Kind == "expense" && (strings.TrimSpace(in.Category) == "" || strings.TrimSpace(in.Counterparty) == "" || strings.TrimSpace(in.Payer) == "") {
+	if !wallet && in.Kind == "expense" && (strings.TrimSpace(in.Category) == "" || strings.TrimSpace(in.Counterparty) == "" || strings.TrimSpace(in.Payer) == "") {
 		return financeInvalid("Category, payee and payer are required")
 	}
-	if in.Kind == "expense" && in.Payer != "西强" && in.Payer != "国良" {
+	if !wallet && in.Kind == "expense" && in.Payer != "西强" && in.Payer != "国良" {
 		return financeInvalid("Payer must be Xiqiang or Guoliang")
 	}
 	if in.Kind != "expense" {
 		in.Category, in.Payer, in.Counterparty = "", "", ""
 	}
-	if in.Kind == "income" && in.Note == "" && in.SourceRef == "" {
+	if !wallet && in.Kind == "income" && in.Note == "" && in.SourceRef == "" {
 		return financeInvalid("A receipt reference or note is required")
 	}
 	for _, field := range []struct {
@@ -224,12 +229,23 @@ func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 			return financeInvalid("Financial entry text is too long")
 		}
 	}
+	if wallet {
+		return normalizeFinanceWalletInput(in)
+	}
+	if in.WalletRef != "" {
+		return financeInvalid("Invalid USDT wallet entry")
+	}
 	return nil
 }
 
 func financeEntryFromInput(in FinanceInput) FinanceEntry {
+	currency := "CNY"
+	if in.WalletAmount != "" {
+		currency = "USDT"
+	}
 	return FinanceEntry{Kind: in.Kind, Month: in.Month, Date: in.Date, AmountCents: in.AmountCents, FeeCents: in.FeeCents,
-		FeeConfirmed: true, Currency: "CNY", Method: in.Method, Category: strings.TrimSpace(in.Category),
+		WalletAmount: in.WalletAmount, WalletRef: in.WalletRef,
+		FeeConfirmed: true, Currency: currency, Method: in.Method, Category: strings.TrimSpace(in.Category),
 		Counterparty: strings.TrimSpace(in.Counterparty), Payer: strings.TrimSpace(in.Payer), Note: in.Note,
 		RelatedID: in.RelatedID, SourceRef: in.SourceRef, Source: "manual"}
 }
@@ -294,7 +310,7 @@ func SaveFinanceEntry(id, actor int, in FinanceInput) (*FinanceEntry, error) {
 			if in.Reason == "" {
 				return financeInvalid("A reason is required for financial changes")
 			}
-			if old.Kind != in.Kind {
+			if old.Kind != in.Kind || old.Currency != entry.Currency {
 				return financeInvalid("The entry type cannot be changed")
 			}
 			if old.Source != "import" && in.Date == "" {
@@ -344,6 +360,20 @@ func SaveFinanceEntry(id, actor int, in FinanceInput) (*FinanceEntry, error) {
 				return financeInvalid("This payment reference belongs to a platform order; reconcile the automatic entry")
 			}
 		}
+		if entry.Kind == "opening_balance" {
+			var count int64
+			if err := tx.Model(&FinanceEntry{}).Where("kind = ? AND currency = ? AND voided = ? AND id <> ?", entry.Kind, entry.Currency, false, entry.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return financeInvalid("An opening balance is already recorded for this currency")
+			}
+		}
+		if entry.WalletRef != "" {
+			if err := checkFinanceWalletReference(tx, entry); err != nil {
+				return err
+			}
+		}
 		if err := financeValidateRelated(tx, entry); err != nil {
 			return err
 		}
@@ -356,6 +386,11 @@ func SaveFinanceEntry(id, actor int, in FinanceInput) (*FinanceEntry, error) {
 		entry.UpdatedAt, entry.UpdatedBy = time.Now().Unix(), actor
 		if err := tx.Save(&entry).Error; err != nil {
 			return err
+		}
+		if entry.WalletAmount != "" {
+			if err := validateFinanceWalletBalance(tx); err != nil {
+				return err
+			}
 		}
 		return financeAudit(tx, entry.ID, actor, "save", in.Reason, before, entry)
 	})
@@ -394,6 +429,11 @@ func VoidFinanceEntry(id, actor, version int, reason string) error {
 		entry.Voided, entry.Version, entry.UpdatedBy, entry.UpdatedAt = true, entry.Version+1, actor, time.Now().Unix()
 		if err := tx.Save(&entry).Error; err != nil {
 			return err
+		}
+		if entry.WalletAmount != "" {
+			if err := validateFinanceWalletBalance(tx); err != nil {
+				return err
+			}
 		}
 		return financeAudit(tx, id, actor, "void", reason, before, entry)
 	})

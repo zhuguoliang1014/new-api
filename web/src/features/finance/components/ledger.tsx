@@ -48,7 +48,7 @@ export function FinanceLedger(props: {
   filter: FinanceFilter
   canWrite: boolean
   onEdit: (entry: FinanceEntry) => void
-  onRefund: (entry: FinanceEntry, kind: FinanceKind) => void
+  onRefund?: (entry: FinanceEntry, kind: FinanceKind) => void
 }): React.JSX.Element {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -74,6 +74,7 @@ export function FinanceLedger(props: {
     queryFn: () => listFinanceEntries(filter),
   })
   const categories = financeCategories(t, props.categories)
+  const walletView = props.filter.kind === 'wallet'
   const exportMutation = useMutation({
     mutationFn: () =>
       downloadFinanceFile(
@@ -101,8 +102,16 @@ export function FinanceLedger(props: {
       <div className='flex flex-wrap items-center gap-3'>
         <Input
           className='w-full sm:w-64'
-          aria-label={t('Search financial records')}
-          placeholder={t('Search financial records')}
+          aria-label={
+            walletView
+              ? t('Search references or notes')
+              : t('Search financial records')
+          }
+          placeholder={
+            walletView
+              ? t('Search references or notes')
+              : t('Search financial records')
+          }
           value={search}
           onChange={(e) => {
             setSearch(e.target.value)
@@ -180,7 +189,7 @@ export function FinanceLedger(props: {
                 cell: (row) => (
                   <div className='flex flex-col gap-1'>
                     <span>{row.date || row.month}</span>
-                    {row.created_at > 0 && (
+                    {!walletView && row.created_at > 0 && (
                       <span className='text-muted-foreground text-xs'>
                         {t('Created At')}:{' '}
                         <time
@@ -224,7 +233,12 @@ export function FinanceLedger(props: {
                 header: t('Payee or reference'),
                 cell: (row) => (
                   <div className='max-w-56 break-words whitespace-normal'>
-                    <p>{row.counterparty || row.source_ref || row.note}</p>
+                    <p>
+                      {row.counterparty ||
+                        row.note ||
+                        row.source_ref ||
+                        row.wallet_ref}
+                    </p>
                     <p className='text-muted-foreground text-xs'>
                       {row.payer}{' '}
                       {
@@ -238,15 +252,31 @@ export function FinanceLedger(props: {
               {
                 id: 'amount',
                 header: t('Amount'),
-                cell: (row) =>
-                  row.currency === 'CNY'
+                cell: (row) => {
+                  if (row.wallet_amount) {
+                    const sign = row.kind === 'income' ? '+' : '−'
+                    return (
+                      <span className='tabular-nums'>
+                        {row.kind === 'opening_balance' ? '' : sign}
+                        {row.wallet_amount} USDT
+                      </span>
+                    )
+                  }
+                  return row.currency === 'CNY'
                     ? financeMoney(row.amount_cents, locale)
-                    : `${row.currency || '?'} ${(row.amount_cents / 100).toFixed(2)}`,
+                    : `${row.currency || '?'} ${(row.amount_cents / 100).toFixed(2)}`
+                },
               },
               {
                 id: 'fees',
-                header: t('Payment fees'),
+                header: walletView
+                  ? t('CNY actually received')
+                  : t('Payment fees'),
                 cell: (row) => {
+                  if (row.kind === 'wallet_exchange') {
+                    return financeMoney(row.amount_cents, locale)
+                  }
+                  if (row.wallet_amount) return '—'
                   if (row.kind === 'historical_income') {
                     return t('Already deducted')
                   }
@@ -288,36 +318,40 @@ export function FinanceLedger(props: {
                               {t('Edit')}
                             </Button>
                           )}
-                        {row.kind === 'expense' && (
+                        {row.currency === 'CNY' && row.kind === 'expense' && (
                           <Button
                             variant='ghost'
                             size='sm'
                             onClick={() =>
-                              props.onRefund(row, 'supplier_refund')
+                              props.onRefund?.(row, 'supplier_refund')
                             }
                           >
                             {t('Supplier refund')}
                           </Button>
                         )}
-                        {(row.kind === 'income' ||
-                          row.kind === 'historical_income') && (
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            onClick={() =>
-                              props.onRefund(row, 'customer_refund')
-                            }
-                          >
-                            {t('Customer refund')}
-                          </Button>
-                        )}
-                        {row.kind === 'income' &&
+                        {row.currency === 'CNY' &&
+                          (row.kind === 'income' ||
+                            row.kind === 'historical_income') && (
+                            <Button
+                              variant='ghost'
+                              size='sm'
+                              onClick={() =>
+                                props.onRefund?.(row, 'customer_refund')
+                              }
+                            >
+                              {t('Customer refund')}
+                            </Button>
+                          )}
+                        {row.currency === 'CNY' &&
+                          row.kind === 'income' &&
                           row.fee_confirmed &&
                           (row.fee_cents ?? 0) > 0 && (
                             <Button
                               variant='ghost'
                               size='sm'
-                              onClick={() => props.onRefund(row, 'fee_refund')}
+                              onClick={() =>
+                                props.onRefund?.(row, 'fee_refund')
+                              }
                             >
                               {t('Payment fee refund')}
                             </Button>

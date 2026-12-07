@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -49,12 +49,10 @@ import type {
 const schema = z.object({
   date: z.string(),
   month: z.string().regex(/^\d{4}-\d{2}$/, 'Invalid financial month or amount'),
-  amount: z
-    .string()
-    .refine(
-      (value) => (financeCents(value) ?? 0) > 0,
-      'Invalid financial amount'
-    ),
+  amount: z.string(),
+  currency: z.enum(['CNY', 'USDT']),
+  wallet_amount: z.string(),
+  wallet_ref: z.string().max(120),
   fee: z
     .string()
     .refine((value) => financeCents(value) !== null, 'Invalid payment fee'),
@@ -72,6 +70,7 @@ export function FinanceEntryDialog(props: {
   kind: FinanceKind
   entry?: FinanceEntry
   related?: FinanceEntry
+  wallet?: boolean
   onClose: () => void
 }): React.JSX.Element {
   const { t } = useTranslation()
@@ -79,12 +78,22 @@ export function FinanceEntryDialog(props: {
   const [requestID] = useState(() => crypto.randomUUID())
   const [error, setError] = useState('')
   const entry = props.entry
+  const opening = props.kind === 'opening_balance'
+  const exchange = props.kind === 'wallet_exchange'
+  const chooseCurrency =
+    !entry &&
+    (opening ||
+      (!props.wallet && (props.kind === 'income' || props.kind === 'expense')))
+  const initialWallet = props.wallet || !!entry?.wallet_amount
   const form = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: {
       date: entry?.date ?? financeToday(),
       month: entry?.month ?? financeToday().slice(0, 7),
       amount: entry ? (entry.amount_cents / 100).toFixed(2) : '',
+      currency: initialWallet ? 'USDT' : 'CNY',
+      wallet_amount: entry?.wallet_amount ?? '',
+      wallet_ref: entry?.wallet_ref ?? '',
       fee: ((entry?.fee_cents ?? 0) / 100).toFixed(2),
       category: entry?.category ?? 'upstream_credit',
       counterparty: entry?.counterparty ?? '',
@@ -97,6 +106,27 @@ export function FinanceEntryDialog(props: {
       reason: '',
     },
   })
+  const currency = useWatch({ control: form.control, name: 'currency' })
+  const wallet = currency === 'USDT'
+  const walletSpend = wallet && props.kind === 'expense'
+  const walletReceipt = wallet && props.kind === 'income'
+  const needsCNY = !wallet || exchange
+  let title = financeKindLabel(t, props.kind)
+  if (entry) title = t('Edit financial entry')
+  else if (walletReceipt) title = t('Record USDT receipt')
+  else if (walletSpend) title = t('Record USDT expense')
+  let description: string | undefined
+  if (exchange) {
+    description = t('Enter the USDT debited and the CNY received after fees.')
+  } else if (opening) {
+    description = t(
+      'Enter the actual balance at the start of the selected day.'
+    )
+  } else if (!wallet && props.kind === 'income') {
+    description = t(
+      'Record direct WeChat or Alipay payments. Enter the actual payment fee and avoid duplicating platform orders. This does not credit a user balance.'
+    )
+  }
   const mutation = useMutation({
     mutationFn: (input: FinanceInput) => saveFinanceEntry(entry?.id, input),
     onSuccess: async () => {
@@ -107,17 +137,30 @@ export function FinanceEntryDialog(props: {
   })
   const submit = (values: Form): void => {
     setError('')
-    const amount = financeCents(values.amount),
+    const amount = needsCNY ? financeCents(values.amount) : 0,
       fee = financeCents(values.fee)
-    if (amount === null || fee === null) {
+    if (
+      wallet &&
+      (!/^\d{1,10}(\.\d{1,18})?$/.test(values.wallet_amount.trim()) ||
+        (!opening && !/[1-9]/.test(values.wallet_amount)))
+    ) {
+      setError(t('Enter a positive USDT amount with up to 18 decimal places'))
+      return
+    }
+    if (
+      amount === null ||
+      (needsCNY && !opening && amount === 0) ||
+      fee === null
+    ) {
       setError(t('Invalid financial amount'))
       return
     }
-    if (props.kind === 'income' && fee > amount) {
+    if (!wallet && props.kind === 'income' && fee > amount) {
       setError(t('Invalid payment fee'))
       return
     }
     if (
+      !wallet &&
       props.kind === 'expense' &&
       (!values.counterparty.trim() || !values.payer.trim())
     ) {
@@ -133,7 +176,9 @@ export function FinanceEntryDialog(props: {
       kind: props.kind,
       month: values.date ? values.date.slice(0, 7) : values.month,
       amount_cents: amount,
-      fee_cents: props.kind === 'income' ? fee : null,
+      wallet_amount: wallet ? values.wallet_amount : '',
+      wallet_ref: wallet ? values.wallet_ref : '',
+      fee_cents: !wallet && props.kind === 'income' ? fee : null,
       related_id: props.related?.id ?? entry?.related_id ?? 0,
       request_id: requestID,
       version: entry?.version ?? 0,
@@ -145,16 +190,8 @@ export function FinanceEntryDialog(props: {
       onOpenChange={(open) => {
         if (!open && !mutation.isPending) props.onClose()
       }}
-      title={
-        entry ? t('Edit financial entry') : financeKindLabel(t, props.kind)
-      }
-      description={
-        props.kind === 'income'
-          ? t(
-              'Record direct WeChat or Alipay payments. Enter the actual payment fee and avoid duplicating platform orders. This does not credit a user balance.'
-            )
-          : t('Record actual payments in CNY.')
-      }
+      title={title}
+      description={description}
       contentClassName='sm:max-w-xl'
       footer={
         <>
@@ -195,21 +232,61 @@ export function FinanceEntryDialog(props: {
             {...form.register('date')}
           />
         </div>
-        <div className='grid gap-2'>
-          <Label htmlFor='finance-amount'>{t('Amount')} (CNY)</Label>
-          <Input
-            id='finance-amount'
-            inputMode='decimal'
-            placeholder='0.00'
-            {...form.register('amount')}
-            aria-invalid={!!form.formState.errors.amount}
-          />
-          {form.formState.errors.amount && (
-            <p role='alert' className='text-destructive text-sm'>
-              {t('Invalid financial amount')}
-            </p>
-          )}
-        </div>
+        {chooseCurrency && (
+          <div className='grid gap-2'>
+            <Label htmlFor='finance-currency'>{t('Currency')}</Label>
+            <NativeSelect
+              id='finance-currency'
+              className='w-full'
+              {...form.register('currency')}
+            >
+              <NativeSelectOption value='CNY'>CNY</NativeSelectOption>
+              <NativeSelectOption value='USDT'>USDT</NativeSelectOption>
+            </NativeSelect>
+          </div>
+        )}
+        {wallet && (
+          <div className='grid gap-2'>
+            <Label htmlFor='finance-usdt'>
+              {opening && 'USDT'}
+              {!opening &&
+                (walletReceipt ? t('USDT received') : t('USDT debited'))}
+            </Label>
+            <Input
+              id='finance-usdt'
+              inputMode='decimal'
+              placeholder='0.00'
+              required
+              {...form.register('wallet_amount')}
+            />
+          </div>
+        )}
+        {needsCNY && (
+          <div className='grid gap-2'>
+            <Label htmlFor='finance-amount'>
+              {exchange ? t('CNY actually received') : `${t('Amount')} (CNY)`}
+            </Label>
+            <Input
+              id='finance-amount'
+              inputMode='decimal'
+              placeholder='0.00'
+              required
+              {...form.register('amount')}
+            />
+          </div>
+        )}
+        {wallet && !opening && (
+          <div className='grid gap-2'>
+            <Label htmlFor='finance-wallet-ref'>
+              {t('Transaction reference')}
+            </Label>
+            <Input
+              id='finance-wallet-ref'
+              maxLength={120}
+              {...form.register('wallet_ref')}
+            />
+          </div>
+        )}
         {entry?.source === 'import' && (
           <div className='grid gap-2'>
             <Label htmlFor='finance-month'>{t('Accounting month')}</Label>
@@ -220,7 +297,7 @@ export function FinanceEntryDialog(props: {
             />
           </div>
         )}
-        {props.kind === 'income' && (
+        {!wallet && props.kind === 'income' && (
           <>
             <div className='grid gap-2'>
               <Label htmlFor='finance-fee'>
@@ -258,33 +335,39 @@ export function FinanceEntryDialog(props: {
                   ))}
               </NativeSelect>
             </div>
-            <div className='grid gap-2'>
-              <Label htmlFor='finance-payer'>{t('Payer')}</Label>
-              <NativeSelect
-                id='finance-payer'
-                className='w-full'
-                {...form.register('payer')}
-                required
-              >
-                <NativeSelectOption value='西强'>
-                  {t('Xiqiang')}
-                </NativeSelectOption>
-                <NativeSelectOption value='国良'>
-                  {t('Guoliang')}
-                </NativeSelectOption>
-              </NativeSelect>
-            </div>
-            <div className='grid gap-2'>
-              <Label htmlFor='finance-payee'>{t('Payee or supplier')}</Label>
-              <Input
-                id='finance-payee'
-                {...form.register('counterparty')}
-                required
-              />
-            </div>
+            {!wallet && (
+              <>
+                <div className='grid gap-2'>
+                  <Label htmlFor='finance-payer'>{t('Payer')}</Label>
+                  <NativeSelect
+                    id='finance-payer'
+                    className='w-full'
+                    {...form.register('payer')}
+                    required
+                  >
+                    <NativeSelectOption value='西强'>
+                      {t('Xiqiang')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='国良'>
+                      {t('Guoliang')}
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </div>
+                <div className='grid gap-2'>
+                  <Label htmlFor='finance-payee'>
+                    {t('Payee or supplier')}
+                  </Label>
+                  <Input
+                    id='finance-payee'
+                    {...form.register('counterparty')}
+                    required
+                  />
+                </div>
+              </>
+            )}
           </>
         )}
-        {(props.kind === 'income' || props.kind === 'expense') && (
+        {!wallet && (props.kind === 'income' || props.kind === 'expense') && (
           <Field>
             <FieldLabel htmlFor='finance-method'>
               {t('Payment Method')}
@@ -322,7 +405,7 @@ export function FinanceEntryDialog(props: {
           <Textarea
             id='finance-note'
             {...form.register('note')}
-            required={props.kind === 'income'}
+            required={!wallet && props.kind === 'income'}
           />
         </div>
         {entry && (

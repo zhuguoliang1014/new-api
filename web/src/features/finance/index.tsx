@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Plus, RefreshCw } from 'lucide-react'
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Download,
+  Plus,
+  RefreshCw,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -39,6 +46,7 @@ import { FinanceImportPanel } from './components/import-panel'
 import { FinanceLedger } from './components/ledger'
 import { FinanceOverview } from './components/overview'
 import { FinanceSettings } from './components/settings'
+import { FinanceWalletSummary } from './components/wallet-summary'
 import { financeToday } from './lib'
 import type { FinanceEntry, FinanceKind } from './types'
 
@@ -58,6 +66,7 @@ export function Finance(): React.JSX.Element {
     kind: FinanceKind
     entry?: FinanceEntry
     related?: FinanceEntry
+    wallet?: boolean
   } | null>(null)
   const client = useQueryClient()
   const sync = useQuery({
@@ -88,8 +97,8 @@ export function Finance(): React.JSX.Element {
         { from, to, view: summary ? 'summary' : undefined }
       ),
   })
-  const newEntry = (kind: FinanceKind): void =>
-    setDialog({ key: crypto.randomUUID(), kind })
+  const newEntry = (kind: FinanceKind, wallet = false): void =>
+    setDialog({ key: crypto.randomUUID(), kind, wallet })
   if (!canRead) return <ErrorState title={t('Access denied')} />
   return (
     <SectionPageLayout>
@@ -152,7 +161,7 @@ export function Finance(): React.JSX.Element {
                     : t('Export CSV')}
                 </Button>
               )}
-              {canWrite && (
+              {canWrite && tab !== 'wallet' && (
                 <>
                   <Button
                     variant='outline'
@@ -186,7 +195,7 @@ export function Finance(): React.JSX.Element {
           )}
           {report.data && (
             <p className='text-muted-foreground text-xs'>
-              {t('CNY · Beijing time')} · {t('Last income sync')}:{' '}
+              {t('Beijing time')} · {t('Last income sync')}:{' '}
               {report.data.synced_at
                 ? new Date(report.data.synced_at * 1000).toLocaleString(
                     locale,
@@ -211,6 +220,9 @@ export function Finance(): React.JSX.Element {
                 <TabsTrigger className='h-8 flex-none' value='expense'>
                   {t('Expense management')}
                 </TabsTrigger>
+                <TabsTrigger className='h-8 flex-none' value='wallet'>
+                  {t('USDT wallet')}
+                </TabsTrigger>
                 <TabsTrigger className='h-8 flex-none' value='refunds'>
                   {t('Refund records')}
                 </TabsTrigger>
@@ -224,6 +236,7 @@ export function Finance(): React.JSX.Element {
               <TabsContent value='overview'>
                 <FinanceOverview
                   report={report.data}
+                  onWallet={() => setTab('wallet')}
                   onMonth={(month) => {
                     setFrom(month)
                     setTo(month)
@@ -277,6 +290,63 @@ export function Finance(): React.JSX.Element {
                       key: crypto.randomUUID(),
                       kind,
                       related: entry,
+                    })
+                  }
+                />
+              </TabsContent>
+              <TabsContent value='wallet' className='space-y-4'>
+                <FinanceWalletSummary summary={report.data.summary}>
+                  {canWrite && (
+                    <div className='flex flex-wrap gap-2'>
+                      <Button
+                        size='sm'
+                        onClick={() => newEntry('income', true)}
+                      >
+                        <ArrowDownLeft aria-hidden />
+                        {t('Receive USDT')}
+                      </Button>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        onClick={() => newEntry('expense', true)}
+                      >
+                        <ArrowUpRight aria-hidden />
+                        {t('Spend USDT')}
+                      </Button>
+                      <Button
+                        variant='outline'
+                        size='sm'
+                        onClick={() => newEntry('wallet_exchange', true)}
+                      >
+                        <ArrowLeftRight aria-hidden />
+                        {t('Convert to CNY')}
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        onClick={() => newEntry('opening_balance')}
+                      >
+                        {t('Opening balance')}
+                      </Button>
+                    </div>
+                  )}
+                </FinanceWalletSummary>
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Balances use recorded transactions and any opening balance.'
+                  )}
+                </p>
+                <FinanceLedger
+                  canExport={canExport}
+                  categories={report.data.categories}
+                  key={`wallet:${from}:${to}`}
+                  filter={{ from, to, kind: 'wallet' }}
+                  canWrite={canWrite}
+                  onEdit={(entry) =>
+                    setDialog({
+                      key: String(entry.id),
+                      kind: entry.kind,
+                      entry,
                     })
                   }
                 />
@@ -347,6 +417,7 @@ export function Finance(): React.JSX.Element {
             kind={dialog.kind}
             entry={dialog.entry}
             related={dialog.related}
+            wallet={dialog.wallet}
             onClose={() => setDialog(null)}
           />
         )}

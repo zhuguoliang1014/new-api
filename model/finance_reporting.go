@@ -14,20 +14,22 @@ import (
 )
 
 type FinanceSummary struct {
-	Month               string           `json:"month"`
-	NetIncomeCents      int64            `json:"net_income_cents"`
-	GrossIncomeCents    int64            `json:"gross_income_cents"`
-	FeeCents            int64            `json:"fee_cents"`
-	ExpenseCents        int64            `json:"expense_cents"`
-	CustomerRefundCents int64            `json:"customer_refund_cents"`
-	SupplierRefundCents int64            `json:"supplier_refund_cents"`
-	FeeRefundCents      int64            `json:"fee_refund_cents"`
-	BalanceCents        int64            `json:"balance_cents"`
-	HistoricalNet       bool             `json:"historical_net"`
-	EstimatedFees       int              `json:"estimated_fees"`
-	Unresolved          int              `json:"unresolved"`
-	Count               int              `json:"count"`
-	Categories          map[string]int64 `json:"categories"`
+	Month               string               `json:"month"`
+	NetIncomeCents      int64                `json:"net_income_cents"`
+	GrossIncomeCents    int64                `json:"gross_income_cents"`
+	FeeCents            int64                `json:"fee_cents"`
+	ExpenseCents        int64                `json:"expense_cents"`
+	CustomerRefundCents int64                `json:"customer_refund_cents"`
+	SupplierRefundCents int64                `json:"supplier_refund_cents"`
+	FeeRefundCents      int64                `json:"fee_refund_cents"`
+	BalanceCents        int64                `json:"balance_cents"`
+	HistoricalNet       bool                 `json:"historical_net"`
+	EstimatedFees       int                  `json:"estimated_fees"`
+	Unresolved          int                  `json:"unresolved"`
+	Count               int                  `json:"count"`
+	Categories          map[string]int64     `json:"categories"`
+	CNYBalanceCents     int64                `json:"cny_balance_cents"`
+	Wallet              FinanceWalletSummary `json:"wallet"`
 }
 
 type FinanceReport struct {
@@ -50,7 +52,9 @@ func financeQuery(db *gorm.DB, filter FinanceFilter) *gorm.DB {
 	if !filter.IncludeVoided {
 		q = q.Where("voided = ?", false)
 	}
-	if filter.Kind == "income" {
+	if filter.Kind == "wallet" {
+		q = q.Where("(currency = ? AND wallet_amount <> ?) OR kind = ?", "USDT", "", "opening_balance")
+	} else if filter.Kind == "income" {
 		q = q.Where("kind IN ?", []string{"income", "historical_income"})
 	} else if filter.Kind == "refunds" {
 		q = q.Where("kind IN ?", []string{"customer_refund", "supplier_refund", "fee_refund"})
@@ -68,7 +72,8 @@ func financeQuery(db *gorm.DB, filter FinanceFilter) *gorm.DB {
 	}
 	if filter.Search != "" {
 		pattern := "%" + filter.Search + "%"
-		q = q.Where("(source_ref LIKE ? OR counterparty LIKE ? OR note LIKE ? OR payer LIKE ?)", pattern, pattern, pattern, pattern)
+		walletPattern := "%" + financeWalletReference(filter.Search) + "%"
+		q = q.Where("(source_ref LIKE ? OR wallet_ref LIKE ? OR counterparty LIKE ? OR note LIKE ? OR payer LIKE ?)", pattern, walletPattern, pattern, pattern, pattern)
 	}
 	return q
 }
@@ -106,32 +111,51 @@ func financeAccumulate(summary *FinanceSummary, row FinanceEntry) {
 		return
 	}
 	summary.Count++
-	if row.Currency != "CNY" || (row.Kind == "income" && row.FeeCents == nil) {
+	if row.Currency == "USDT" && row.WalletAmount != "" {
+		summary.Wallet.accumulate(row)
+	} else if row.Currency != "CNY" || (row.Kind == "income" && row.FeeCents == nil) {
 		summary.Unresolved++
 		return
-	}
-	switch row.Kind {
-	case "historical_income":
-		summary.NetIncomeCents += row.AmountCents
-		summary.HistoricalNet = true
-	case "income":
-		summary.GrossIncomeCents += row.AmountCents
-		summary.FeeCents += *row.FeeCents
-		summary.NetIncomeCents += row.AmountCents - *row.FeeCents
-		if !row.FeeConfirmed {
-			summary.EstimatedFees++
+	} else {
+		switch row.Kind {
+		case "historical_income":
+			summary.NetIncomeCents += row.AmountCents
+			summary.HistoricalNet = true
+		case "income":
+			summary.GrossIncomeCents += row.AmountCents
+			summary.FeeCents += *row.FeeCents
+			summary.NetIncomeCents += row.AmountCents - *row.FeeCents
+			if !row.FeeConfirmed {
+				summary.EstimatedFees++
+			}
+		case "expense":
+			summary.ExpenseCents += row.AmountCents
+			summary.Categories[row.Category] += row.AmountCents
+		case "customer_refund":
+			summary.CustomerRefundCents += row.AmountCents
+		case "supplier_refund":
+			summary.SupplierRefundCents += row.AmountCents
+		case "fee_refund":
+			summary.FeeRefundCents += row.AmountCents
 		}
-	case "expense":
-		summary.ExpenseCents += row.AmountCents
-		summary.Categories[row.Category] += row.AmountCents
-	case "customer_refund":
-		summary.CustomerRefundCents += row.AmountCents
-	case "supplier_refund":
-		summary.SupplierRefundCents += row.AmountCents
-	case "fee_refund":
-		summary.FeeRefundCents += row.AmountCents
 	}
-	summary.BalanceCents = summary.NetIncomeCents - summary.CustomerRefundCents - summary.ExpenseCents + summary.SupplierRefundCents + summary.FeeRefundCents
+	if row.Currency == "CNY" {
+		summary.BalanceCents += financeCNYMovement(row)
+	}
+}
+
+func financeCNYMovement(row FinanceEntry) int64 {
+	switch row.Kind {
+	case "income":
+		if row.FeeCents != nil {
+			return row.AmountCents - *row.FeeCents
+		}
+	case "historical_income", "supplier_refund", "fee_refund":
+		return row.AmountCents
+	case "expense", "customer_refund":
+		return -row.AmountCents
+	}
+	return 0
 }
 
 func GetFinanceReport(from, to string) (*FinanceReport, error) {
@@ -144,18 +168,44 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 		monthly[key] = &FinanceSummary{Month: key, Categories: map[string]int64{}}
 	}
 	// One SELECT snapshot prevents concurrent edits from moving rows between batches.
-	rows, err := financeQuery(DB, FinanceFilter{From: from, To: to}).Rows()
+	rows, err := DB.Model(&FinanceEntry{}).Where("voided = ? AND month <= ?", false, to).Order("month ASC, date ASC, CASE WHEN kind = 'opening_balance' THEN 0 ELSE 1 END ASC, id ASC").Rows()
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	type endingBalance struct {
+		cnyCents int64
+		usdt     decimal.Decimal
+	}
+	var running endingBalance
+	balances := map[string]endingBalance{}
 	for rows.Next() {
 		var row FinanceEntry
 		if err := DB.ScanRows(rows, &row); err != nil {
 			return nil, err
 		}
-		financeAccumulate(&result.Summary, row)
+		if row.WalletAmount != "" && row.Currency == "USDT" {
+			amount, err := decimal.NewFromString(row.WalletAmount)
+			if err != nil {
+				return nil, err
+			}
+			running.usdt = financeWalletBalanceAfter(running.usdt, amount, row.Kind)
+		}
+		switch {
+		case row.Kind == "opening_balance" && row.Currency == "CNY":
+			running.cnyCents = row.AmountCents
+		case row.Kind == "wallet_exchange":
+			running.cnyCents += row.AmountCents
+		case row.Currency == "CNY":
+			running.cnyCents += financeCNYMovement(row)
+		}
+		key := row.Month
+		if key < from {
+			key = ""
+		}
+		balances[key] = running
 		if summary := monthly[row.Month]; summary != nil {
+			financeAccumulate(&result.Summary, row)
 			financeAccumulate(summary, row)
 		}
 	}
@@ -165,6 +215,15 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	balance := balances[""]
+	for month := start; !month.After(end); month = month.AddDate(0, 1, 0) {
+		key := month.Format("2006-01")
+		if current, ok := balances[key]; ok {
+			balance = current
+		}
+		monthly[key].Wallet.Balance, monthly[key].CNYBalanceCents = balance.usdt, balance.cnyCents
+	}
+	result.Summary.Wallet.Balance, result.Summary.CNYBalanceCents = balance.usdt, balance.cnyCents
 	for month := end; !month.Before(start); month = month.AddDate(0, -1, 0) {
 		result.Months = append(result.Months, *monthly[month.Format("2006-01")])
 	}
@@ -243,11 +302,38 @@ func SyncFinanceIncome(actor int) (int, error) {
 			for _, trade := range mirrors {
 				mirrored[trade] = true
 			}
+			var walletIDs []int
 			for _, topup := range batch {
-				if seen[topup.TradeNo] || mirrored[topup.TradeNo] {
+				if !mirrored[topup.TradeNo] && topup.PaymentProvider == financeChainUSDTProvider {
+					walletIDs = append(walletIDs, topup.Id)
+				}
+			}
+			walletReceipts := map[int]financeChainReceipt{}
+			if len(walletIDs) > 0 && tx.Migrator().HasTable(&financeChainReceipt{}) {
+				var receipts []financeChainReceipt
+				if err := tx.Where("top_up_id IN ? AND disposition = ?", walletIDs, "credited").Find(&receipts).Error; err != nil {
+					return err
+				}
+				for _, receipt := range receipts {
+					walletReceipts[receipt.TopUpID] = receipt
+				}
+			}
+			for _, topup := range batch {
+				if mirrored[topup.TradeNo] {
 					continue
 				}
 				if _, ok := subByTrade[topup.TradeNo]; ok {
+					continue
+				}
+				if receipt, ok := walletReceipts[topup.Id]; ok {
+					n, err := syncFinanceWalletReceipt(tx, topup, receipt, actor)
+					if err != nil {
+						return err
+					}
+					added += n
+					continue
+				}
+				if seen[topup.TradeNo] {
 					continue
 				}
 				n, err := financeSnapshotPayment(tx, rules, topup.TradeNo, topup.UserId, topup.Money, topup.PaymentMethod, topup.PaymentProvider, "topup", topup.CompleteTime, actor)
@@ -285,7 +371,7 @@ func financeSnapshotPayment(tx *gorm.DB, rules []FinanceRule, trade string, user
 	if strings.TrimSpace(trade) == "" || math.IsNaN(money) || math.IsInf(money, 0) || money <= 0 {
 		return 0, financeInvalid("A successful payment has invalid financial data")
 	}
-	key := fmt.Sprintf("payment:%x", sha256.Sum256([]byte(trade)))
+	key := financePaymentKey(trade)
 	var count int64
 	if err := tx.Model(&FinanceEntry{}).Where("entry_key = ?", key).Count(&count).Error; err != nil {
 		return 0, err
@@ -316,6 +402,10 @@ func financeSnapshotPayment(tx *gorm.DB, rules []FinanceRule, trade string, user
 	return 1, nil
 }
 
+func financePaymentKey(trade string) string {
+	return fmt.Sprintf("payment:%x", sha256.Sum256([]byte(trade)))
+}
+
 func ReconcileFinanceEntry(id, actor, version int, amount, fee int64, date, reason string) error {
 	if strings.TrimSpace(reason) == "" || len([]rune(reason)) > 500 || amount <= 0 || amount > financeMaxCents || fee < 0 || fee > amount {
 		return financeInvalid("Invalid reconciliation amount or reason")
@@ -344,6 +434,9 @@ func ReconcileFinanceEntry(id, actor, version int, amount, fee int64, date, reas
 		}
 		if children > 0 {
 			return financeInvalid("An entry with refunds cannot be edited or voided")
+		}
+		if entry.Currency == "USDT" {
+			return financeInvalid("USDT receipts are recorded in their original currency")
 		}
 		if entry.Currency == "CNY" && amount != entry.AmountCents {
 			return financeInvalid("The platform payment amount cannot be changed")
@@ -401,7 +494,7 @@ func SetFinancePeriod(month string, locked bool, actor int, reason string) error
 	return financeWrite(func(tx *gorm.DB) error {
 		if locked {
 			var count int64
-			if err := tx.Model(&FinanceEntry{}).Where("month = ? AND voided = ? AND (currency <> ? OR (kind = ? AND (fee_cents IS NULL OR fee_confirmed = ?)))", month, false, "CNY", "income", false).Count(&count).Error; err != nil {
+			if err := tx.Model(&FinanceEntry{}).Where("month = ? AND voided = ? AND ((currency = ? AND kind = ? AND (fee_cents IS NULL OR fee_confirmed = ?)) OR (currency <> ? AND (currency <> ? OR wallet_amount IS NULL OR wallet_amount = ?)))", month, false, "CNY", "income", false, "CNY", "USDT", "").Count(&count).Error; err != nil {
 				return err
 			}
 			if count > 0 {

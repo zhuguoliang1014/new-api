@@ -46,7 +46,7 @@ func previewFinanceImport(db *gorm.DB, inputs []FinanceInput) (*FinanceImportPre
 	for i, in := range inputs {
 		row := FinanceImportRow{Input: in, Line: i + 2}
 		err := normalizeFinanceInput(&row.Input, true)
-		if err == nil && in.Kind != "expense" && in.Kind != "historical_income" {
+		if err == nil && (in.WalletAmount != "" || (in.Kind != "expense" && in.Kind != "historical_income")) {
 			err = financeInvalid("Historical imports accept expenses and net income only")
 		}
 		if err == nil && strings.TrimSpace(in.SourceRef) == "" {
