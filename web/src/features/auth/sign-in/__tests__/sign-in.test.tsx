@@ -25,7 +25,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -112,25 +112,43 @@ test('can reveal and hide the password without losing the field value', async ()
   expect(password).toHaveValue('fixture-password')
 })
 
-test('shows only configured providers when password login and registration are disabled', async () => {
+test('keeps configured providers clickable and requires consent before starting authorization', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: 'fixture-oauth-state' },
+  })
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
   renderSignIn({
     password_login_enabled: false,
     register_enabled: false,
     github_oauth: true,
+    github_client_id: 'fixture-client',
     user_agreement_enabled: true,
   })
   const user = userEvent.setup()
   const github = await screen.findByRole('button', { name: 'GitHub' })
-  expect(github).toBeDisabled()
+  expect(github).toBeEnabled()
   expect(
     screen.queryByRole('textbox', { name: 'Username or Email' })
   ).toBeNull()
   expect(screen.queryByRole('link', { name: 'Sign up' })).toBeNull()
   expect(screen.queryByText('Or', { exact: true })).toBeNull()
 
-  await user.click(screen.getByRole('checkbox'))
+  const consent = screen.getByRole('checkbox')
+  await user.click(github)
 
-  expect(github).toBeEnabled()
+  expect(consent).toHaveFocus()
+  expect(post).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+
+  await user.click(consent)
+  await user.click(github)
+
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.stringContaining('state=fixture-oauth-state'),
+      '_self'
+    )
+  )
 })
 
 test('shows both agreement links and requires consent before signing in', async () => {
@@ -152,24 +170,60 @@ test('shows both agreement links and requires consent before signing in', async 
 
   await user.type(username, 'test-user')
   await user.type(password, 'fixture-password')
-  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  const submit = screen.getByRole('button', { name: 'Sign in' })
+  expect(submit).toBeEnabled()
+  await user.click(submit)
 
+  expect(screen.getByRole('checkbox')).toHaveFocus()
   expect(post).not.toHaveBeenCalled()
 })
 
-test('validates empty fields and focuses the username without sending credentials', async () => {
+test('shakes the missing fields and consent on submit and focuses the first invalid field', async () => {
   const post = vi.spyOn(api, 'post')
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const media = matchMedia(query)
+    return query === '(prefers-reduced-motion: reduce)'
+      ? { ...media, matches: false }
+      : media
+  })
   renderSignIn()
   const user = userEvent.setup()
   const username = await screen.findByLabelText('Username or Email')
   const password = screen.getByLabelText('Password', { exact: true })
+  const consent = screen.getByRole('checkbox')
+  const targets = [
+    username.closest('[data-slot="form-item"]'),
+    password.closest('[data-slot="form-item"]'),
+    consent.parentElement,
+  ]
+  const animations = targets.map((target) => {
+    const animate = vi.fn()
+    Object.defineProperties(target, {
+      animate: { value: animate },
+      getAnimations: { value: () => [] },
+    })
+    return animate
+  })
 
-  await user.click(screen.getByRole('checkbox'))
-  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  const submit = screen.getByRole('button', { name: 'Sign in' })
+  expect(submit).toBeEnabled()
+  await user.click(submit)
 
   expect(username).toHaveAttribute('aria-invalid', 'true')
   expect(username).toHaveFocus()
   expect(password).toHaveAttribute('aria-invalid', 'true')
+  for (const animate of animations) expect(animate).toHaveBeenCalledTimes(1)
+
+  await user.type(username, 'test-user')
+  await user.click(consent)
+  await user.click(username)
+  await user.keyboard('{Enter}')
+
+  const [animateUsername, animatePassword, animateConsent] = animations
+  expect(animateUsername).toHaveBeenCalledTimes(1)
+  expect(animatePassword).toHaveBeenCalledTimes(2)
+  expect(animateConsent).toHaveBeenCalledTimes(1)
   expect(post).not.toHaveBeenCalled()
 })
 
