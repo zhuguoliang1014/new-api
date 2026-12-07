@@ -133,6 +133,10 @@ if [ -n "${DB_TUNNEL_SSH_HOST}" ]; then
     -L "127.0.0.1:${DB_TUNNEL_LOCAL_PORT}:${DB_TUNNEL_REMOTE}" "${DB_TUNNEL_SSH_HOST}" \
     || die "数据库 SSH 隧道建立失败，请检查 ssh ${DB_TUNNEL_SSH_HOST} 是否可用"
   DB_TUNNEL_SOCKET="${socket}"
+  if command -v pg_isready >/dev/null 2>&1; then
+    pg_isready -q -h 127.0.0.1 -p "${DB_TUNNEL_LOCAL_PORT}" -t 5 \
+      || die "SSH 隧道已监听，但 PostgreSQL 无响应，请检查 ${DB_TUNNEL_SSH_HOST} 上的转发目标 ${DB_TUNNEL_REMOTE}"
+  fi
   warn "当前连接远程数据库（从节点模式），所有写操作会直接作用于该库"
 fi
 
