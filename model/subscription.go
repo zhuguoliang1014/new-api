@@ -316,43 +316,51 @@ func (o *SubscriptionOrder) Insert() error {
 	if o.CreateTime == 0 {
 		o.CreateTime = common.GetTimestamp()
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		plan, err := lockSubscriptionSalePlanTx(tx, o.PlanId)
-		if err != nil {
+	return DB.Transaction(o.insertTx)
+}
+
+func (o *SubscriptionOrder) insertTx(tx *gorm.DB) error {
+	plan, err := lockSubscriptionSalePlanTx(tx, o.PlanId)
+	if err != nil {
+		return err
+	}
+	if err := plan.ValidatePromotion(); err != nil {
+		return err
+	}
+	quoteTime := common.GetTimestamp()
+	if o.QuotedPlan != nil {
+		if err := validateSubscriptionQuote(plan, o.QuotedPlan, quoteTime); err != nil {
 			return err
 		}
-		if err := plan.ValidatePromotion(); err != nil {
-			return err
-		}
-		quoteTime := common.GetTimestamp()
-		if o.QuotedPlan != nil {
-			if err := validateSubscriptionQuote(plan, o.QuotedPlan, quoteTime); err != nil {
-				return err
-			}
-		}
-		if !plan.Enabled {
-			return common.NewMessage("Subscription plan is not enabled")
-		}
-		if ok, _ := plan.CheckSaleWindow(); !ok {
-			return common.NewMessage("Subscription plan is outside its sale window")
-		}
-		if err := checkSubscriptionSaleCapacityTx(tx, plan); err != nil {
-			return err
-		}
-		quote := plan.PurchaseQuote(quoteTime)
-		if quote.DiscountFactor(quoteTime) < 1 && (o.PaymentProvider == PaymentProviderStripe || o.PaymentProvider == PaymentProviderCreem) {
-			return common.NewMessage("Scheduled discounts require a payment method with dynamic pricing")
-		}
+	}
+	if !plan.Enabled {
+		return common.NewMessage("Subscription plan is not enabled")
+	}
+	if ok, _ := plan.CheckSaleWindow(); !ok {
+		return common.NewMessage("Subscription plan is outside its sale window")
+	}
+	if err := checkSubscriptionSaleCapacityTx(tx, plan); err != nil {
+		return err
+	}
+	quote := plan.PurchaseQuote(quoteTime)
+	if quote.DiscountFactor(quoteTime) < 1 && (o.PaymentProvider == PaymentProviderStripe || o.PaymentProvider == PaymentProviderCreem) {
+		return common.NewMessage("Scheduled discounts require a payment method with dynamic pricing")
+	}
+	if o.PaymentProvider == PaymentProviderChainUSDT {
+		// Freeze the plan's CNY purchase value; a token quote and collision
+		// increment are payment routing amounts, not entitlement value.
+		quote.freezePurchaseUnitValue(PaymentProviderEpay, quote.PriceCNY)
+	} else {
 		quote.freezePurchaseUnitValue(o.PaymentProvider, o.Money)
-		if err := quote.validatePurchaseGroupPricing(); err != nil {
-			return err
-		}
-		o.PlanSnapshot, err = encodeSubscriptionPlan(&quote)
-		if err != nil {
-			return err
-		}
-		return tx.Create(o).Error
-	})
+	}
+	if err := quote.validatePurchaseGroupPricing(); err != nil {
+		return err
+	}
+	o.PlanSnapshot, err = encodeSubscriptionPlan(&quote)
+	if err != nil {
+		return err
+	}
+	return tx.Create(o).Error
 }
 
 func (o *SubscriptionOrder) Update() error {

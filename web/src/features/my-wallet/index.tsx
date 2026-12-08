@@ -16,16 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CreditCard, Gift, Layers, Wallet, ChevronRight } from 'lucide-react'
-import { useMemo } from 'react'
+import { CreditCard, Gift, Layers, ChevronRight } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { HupijiaoPaymentDialog } from '@/components/payment/hupijiao-payment-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ChainPaymentDialog } from '@/features/wallet/components/chain-payment-dialog'
 import { PaymentConfirmDialog } from '@/features/wallet/components/dialogs/payment-confirm-dialog'
-import { USDTRechargeCard } from '@/features/wallet/components/usdt-recharge-card'
 import { PAYMENT_TYPES } from '@/features/wallet/constants'
 
 import { RechargeTab } from './components/recharge-tab'
@@ -44,6 +44,7 @@ interface MyWalletProps {
 export function MyWallet(props: MyWalletProps) {
   const { t } = useTranslation()
   const wallet = useMyWallet(props.initialTab)
+  const [chainOpen, setChainOpen] = useState(false)
   const subscriptionSavings = useSubscriptionSavings()
   const savingsPercent = getSavingsPercent(subscriptionSavings.maxSavings)
 
@@ -73,7 +74,7 @@ export function MyWallet(props: MyWalletProps) {
             >
               <TabsList
                 aria-label={t('Wallet')}
-                className='bg-muted/40 grid h-auto! w-full grid-cols-2 items-stretch gap-1 rounded-lg border p-1 sm:grid-cols-4'
+                className='bg-muted/40 grid h-auto! w-full grid-cols-2 items-stretch gap-1 rounded-lg border p-1 sm:grid-cols-3'
               >
                 {[
                   {
@@ -87,12 +88,6 @@ export function MyWallet(props: MyWalletProps) {
                     title: t('Subscription'),
                     hint: t('Specified groups · plan quota'),
                     icon: Layers,
-                  },
-                  {
-                    value: 'usdt',
-                    title: t('Crypto recharge'),
-                    hint: 'BSC · Ethereum · Polygon PoS',
-                    icon: Wallet,
                   },
                   {
                     value: 'code',
@@ -142,6 +137,7 @@ export function MyWallet(props: MyWalletProps) {
               <TabsContent value='subscription' className='mt-0'>
                 <SubscriptionTab
                   topupInfo={wallet.topupInfo}
+                  previewChain={props.previewUSDT}
                   pricingContext={subscriptionSavings.pricingContext}
                   onPurchaseComplete={wallet.refreshUser}
                 />
@@ -163,19 +159,12 @@ export function MyWallet(props: MyWalletProps) {
                   balanceLoading={wallet.userLoading}
                   paymentLoading={wallet.paymentLoading}
                   onAlipayClick={wallet.handleAlipayClick}
+                  chainPaymentEnabled={
+                    !!wallet.topupInfo?.enable_usdt_topup || !!props.previewUSDT
+                  }
+                  onChainClick={() => setChainOpen(true)}
                   loading={wallet.topupLoading}
                 />
-              </TabsContent>
-
-              <TabsContent value='usdt' className='mt-0'>
-                {wallet.user && (
-                  <USDTRechargeCard
-                    key={wallet.user.id}
-                    userId={wallet.user.id}
-                    preview={props.previewUSDT}
-                    refreshBalance={wallet.refreshUser}
-                  />
-                )}
               </TabsContent>
 
               <TabsContent value='code' className='mt-0'>
@@ -192,6 +181,15 @@ export function MyWallet(props: MyWalletProps) {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
+      {(!!wallet.topupInfo?.enable_usdt_topup || !!props.previewUSDT) && (
+        <ChainPaymentDialog
+          open={chainOpen}
+          onOpenChange={setChainOpen}
+          creditAmount={wallet.topupAmount}
+          onPaid={wallet.refreshUser}
+          preview={props.previewUSDT}
+        />
+      )}
       <PaymentConfirmDialog
         open={wallet.confirmDialogOpen}
         onOpenChange={wallet.setConfirmDialogOpen}

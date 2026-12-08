@@ -27,7 +27,7 @@ import { api } from '@/lib/api'
 import { MyWallet } from '..'
 
 it.each([false, true])(
-  'shows four wallet actions with all USDT networks and switches directly to redemption (preview: %s)',
+  'shows three wallet actions with U payment integrated and switches directly to redemption (preview: %s)',
   async (previewUSDT) => {
     vi.spyOn(api, 'get').mockImplementation(async (url) => {
       let data: unknown = []
@@ -51,16 +51,15 @@ it.each([false, true])(
 
     const navigation = screen.getByRole('tablist')
     expect(navigation).toHaveAttribute('data-variant', 'default')
-    expect(navigation).toHaveClass('w-full', 'grid-cols-2', 'sm:grid-cols-4')
+    expect(navigation).toHaveClass('w-full', 'grid-cols-2', 'sm:grid-cols-3')
     const tabs = within(navigation).getAllByRole('tab')
+    expect(tabs).toHaveLength(3)
     expect(
-      within(tabs[2]).getByText('BSC · Ethereum · Polygon PoS')
-    ).toBeInTheDocument()
-    expect(tabs).toHaveLength(4)
+      screen.queryByRole('tab', { name: 'Crypto recharge' })
+    ).not.toBeInTheDocument()
     for (const [index, name] of [
       'Online recharge',
       'Subscription',
-      'Crypto recharge',
       'Redemption Code',
     ].entries()) {
       expect(tabs[index]).toHaveAccessibleName(name)
@@ -73,11 +72,11 @@ it.each([false, true])(
     expect(screen.queryByText('API Requests')).not.toBeInTheDocument()
     expect(screen.queryByText('Account balance')).not.toBeInTheDocument()
     expect(screen.queryByText('Gift balance')).not.toBeInTheDocument()
-    tabs[2].focus()
+    tabs[1].focus()
     await userEvent.keyboard('{ArrowRight}')
-    expect(tabs[3]).toHaveFocus()
+    expect(tabs[2]).toHaveFocus()
     await userEvent.keyboard('{Enter}')
-    expect(tabs[3]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs[2]).toHaveAttribute('aria-selected', 'true')
     expect(
       screen.getByRole('textbox', { name: 'Redemption Code' })
     ).toBeVisible()
@@ -129,4 +128,40 @@ it('shows the real offer in the Subscription tab instead of outside wallet navig
   expect(screen.getByRole('tab', { name: /Subscription/ })).toContainElement(
     offer
   )
+})
+
+it('offers U payment inside online recharge instead of a separate tab', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let data: unknown = []
+    if (url === '/api/user/self') {
+      data = { id: 7, username: 'wallet-user', quota: 0 }
+    }
+    if (url === '/api/user/topup/info') {
+      data = {
+        enable_online_topup: false,
+        enable_hupijiao_topup: false,
+        enable_usdt_topup: true,
+      }
+    }
+    return { data: { success: true, data } }
+  })
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <TooltipProvider>
+        <MyWallet initialTab='usdt' />
+      </TooltipProvider>
+    </QueryClientProvider>
+  )
+  expect(await screen.findByRole('radio', { name: /U payment/ })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Online recharge' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(
+    screen.queryByRole('tab', { name: 'Crypto recharge' })
+  ).not.toBeInTheDocument()
 })

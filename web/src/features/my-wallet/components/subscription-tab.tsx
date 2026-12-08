@@ -4,6 +4,7 @@ import { AvailablePlansCard } from './available-plans-card'
 
 interface SubscriptionTabProps {
   topupInfo: MyWalletTopupInfo | null
+  previewChain?: boolean
   pricingContext?: PlanPricingContext
   onPurchaseComplete?: () => void
 }
@@ -16,6 +17,7 @@ export function SubscriptionTab(props: SubscriptionTabProps) {
     >
       <AvailablePlansCard
         topupInfo={props.topupInfo}
+        previewChain={props.previewChain}
         pricingContext={props.pricingContext}
         onPurchaseComplete={props.onPurchaseComplete}
       />

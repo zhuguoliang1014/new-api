@@ -98,7 +98,9 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
   const quoteRequest = useRef(0)
   const amountInitialized = useRef(false)
   const checkoutLock = useRef(false)
-  const [activeTab, setActiveTab] = useState<WalletTab>(initialTab)
+  const [activeTab, setActiveTab] = useState<WalletTab>(
+    initialTab === 'usdt' ? 'recharge' : initialTab
+  )
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
   const [topupAmount, setTopupAmount] = useState(0)
@@ -209,7 +211,7 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
   }, [fetchUser])
 
   useEffect(() => {
-    setActiveTab(initialTab)
+    setActiveTab(initialTab === 'usdt' ? 'recharge' : initialTab)
   }, [initialTab])
 
   // Initialize default amount once topupInfo arrives

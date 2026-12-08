@@ -50,7 +50,7 @@ func TestChainUSDTSettlement(t *testing.T) {
 			previousDB, previousLogDB, previousType := DB, LOG_DB, common.MainDatabaseType()
 			DB, LOG_DB = db, db
 			common.SetMainDatabaseType(common.DatabaseType(dialect))
-			tables := []any{&User{}, &TopUp{}, &ChainUSDTOrder{}, &ChainUSDTReceipt{}, &WalletCreditEmail{}, &Log{}, &SubscriptionOrder{}}
+			tables := []any{&User{}, &TopUp{}, &ChainUSDTOrder{}, &ChainUSDTReceipt{}, &WalletCreditEmail{}, &Log{}, &SubscriptionOrder{}, &SubscriptionPlan{}, &UserSubscription{}, &ChainMerchantStream{}, &ChainPaymentSlot{}}
 			t.Cleanup(func() {
 				DB, LOG_DB = previousDB, previousLogDB
 				common.SetMainDatabaseType(previousType)
@@ -63,6 +63,7 @@ func TestChainUSDTSettlement(t *testing.T) {
 				require.NoError(t, db.AutoMigrate(tables...))
 				require.NoError(t, MigrateChainUSDTNetwork(db))
 			}
+			require.NoError(t, db.Exec("CREATE UNIQUE INDEX idx_chain_usdt_orders_address ON chain_usdt_orders (address)").Error)
 			require.NoError(t, db.Migrator().DropIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_network_event"))
 			require.NoError(t, db.Migrator().DropColumn(&ChainUSDTReceipt{}, "network"))
 			require.NoError(t, db.Migrator().DropColumn(&ChainUSDTReceipt{}, "asset"))
@@ -92,6 +93,7 @@ func TestChainUSDTSettlement(t *testing.T) {
 					require.NoError(t, db.Model(&ChainUSDTReceipt{}).Where("top_up_id = ?", 8000).Update("asset", "").Error)
 				}
 			}
+			require.False(t, db.Migrator().HasIndex(&ChainUSDTOrder{}, "idx_chain_usdt_orders_address"))
 			var version string
 			versionSQL := "SELECT VERSION()"
 			if dialect == "sqlite" {
@@ -248,6 +250,242 @@ func TestChainUSDTSettlement(t *testing.T) {
 			require.Equal(t, late.Hash, after.ReviewTx)
 			require.NoError(t, db.Take(&user, user.Id).Error)
 			require.Equal(t, 1626000, user.Quota)
+
+			t.Run("shared merchant address matches concurrent payments without changing quota", func(t *testing.T) {
+				const address = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+				users := []User{{Username: "merchant-one", AffCode: "merch1", Status: common.UserStatusEnabled, Quota: 100}, {Username: "merchant-two", AffCode: "merch2", Status: common.UserStatusEnabled, Quota: 200}}
+				for i := range users {
+					require.NoError(t, db.Create(&users[i]).Error)
+				}
+				type result struct {
+					top   *TopUp
+					order *ChainUSDTOrder
+					err   error
+				}
+				results := make(chan result, 2)
+				for _, u := range users {
+					go func() {
+						top, order, err := CreateChainMerchantOrder(ctx, u.Id, decimal.NewFromInt(25), 2500, 12500000, 1000, address, "bep20", "USDT", nil)
+						results <- result{top, order, err}
+					}()
+				}
+				created := []result{<-results, <-results}
+				for _, r := range created {
+					require.NoError(t, r.err)
+					require.Equal(t, address, r.order.Address)
+					require.Equal(t, "25", r.order.BasePayAmount)
+					require.Equal(t, 12500000, r.order.Quota)
+				}
+				// The scheduled reconciler must read only legacy orders here; shared
+				// merchant addresses are scanned once through their stream cursor.
+				dueLegacy, err := DueChainUSDTOrders(ctx, common.GetTimestamp(), 100)
+				require.NoError(t, err)
+				require.NotEmpty(t, dueLegacy)
+				for _, legacy := range dueLegacy {
+					require.Zero(t, legacy.MerchantStreamID)
+				}
+				dueStreams, err := DueChainMerchantStreams(ctx, common.GetTimestamp(), 100)
+				require.NoError(t, err)
+				require.Len(t, dueStreams, 1)
+				require.Equal(t, created[0].order.MerchantStreamID, created[1].order.MerchantStreamID)
+				amounts := map[string]bool{created[0].order.PayAmount: true, created[1].order.PayAmount: true}
+				require.True(t, amounts["25"])
+				require.True(t, amounts["25.01"])
+				retry, retryOrder, err := CreateChainMerchantOrder(ctx, created[0].top.UserId, decimal.NewFromInt(50), 5000, 25000000, 9000, address, "bep20", "USDT", nil)
+				require.NoError(t, err)
+				require.Equal(t, created[0].top.Id, retry.Id)
+				ownerOrder, _, ownerErr := PendingChainMerchantOrder(ctx, created[0].top.UserId, 0, "0x70997970C51812DC3a010C7d01B50e0D17dc79C8", "bep20", "USDT")
+				require.NoError(t, ownerErr)
+				require.Equal(t, retry.Id, ownerOrder.Id)
+				require.Equal(t, created[0].order.PayAmount, retryOrder.PayAmount)
+				_, _, err = CreateChainMerchantOrder(ctx, users[0].Id, decimal.NewFromInt(25), 2500, 12500000, 1000, address, "polygon", "USDT", nil)
+				require.ErrorIs(t, err, ErrChainPaymentPending)
+				_, _, err = CreateChainMerchantOrder(ctx, users[0].Id, decimal.NewFromInt(25), 2500, 12500000, 1000, address, "bep20", "USDC", nil)
+				require.ErrorIs(t, err, ErrChainPaymentPending)
+				var stream ChainMerchantStream
+				require.NoError(t, db.Take(&stream, created[0].order.MerchantStreamID).Error)
+				transfers := []chainpay.Transfer{}
+				for i, r := range created {
+					transfers = append(transfers, chainpay.Transfer{Hash: fmt.Sprintf("0x%064x", 70001+i), Index: int64(i), Block: 1000, Timestamp: r.top.CreateTime, Amount: r.order.PaymentAmount()})
+				}
+				scans := make(chan error, 2)
+				for range 2 {
+					go func() { scans <- ApplyChainMerchantScan(ctx, stream, 1000, 1000, transfers) }()
+				}
+				for range 2 {
+					require.NoError(t, <-scans)
+				}
+				for _, u := range users {
+					var after User
+					require.NoError(t, db.Take(&after, u.Id).Error)
+					require.Equal(t, u.Quota+12500000, after.Quota)
+				}
+				var receipts []ChainUSDTReceipt
+				require.NoError(t, db.Where("merchant_stream_id = ?", stream.ID).Find(&receipts).Error)
+				require.Len(t, receipts, 2)
+				for _, r := range receipts {
+					require.Equal(t, "credited", r.Disposition)
+					require.Positive(t, r.UserID)
+				}
+				// Re-quoting the same amount after completion cannot reuse a slot
+				// during the late-payment protection window.
+				_, nextOrder, err := CreateChainMerchantOrder(ctx, users[0].Id, decimal.NewFromInt(25), 2500, 12500000, 2000, address, "bep20", "USDT", nil)
+				require.NoError(t, err)
+				require.Equal(t, "25.02", nextOrder.PayAmount)
+				require.NoError(t, db.Take(&stream, stream.ID).Error)
+				require.EqualValues(t, 1001, stream.NextBlock)
+				require.NoError(t, db.Model(&stream).Update("next_block", 1000).Error)
+				stream.NextBlock = 1000
+				require.NoError(t, ApplyChainMerchantScan(ctx, stream, 1000, 1000, transfers))
+				for _, u := range users {
+					var after User
+					require.NoError(t, db.Take(&after, u.Id).Error)
+					require.Equal(t, u.Quota+12500000, after.Quota)
+				}
+				require.NoError(t, db.Take(&stream, stream.ID).Error)
+				wrong := chainpay.Transfer{Hash: fmt.Sprintf("0x%064x", 70020), Index: 0, Block: 1001, Timestamp: common.GetTimestamp(), Amount: decimal.NewFromInt(99)}
+				require.NoError(t, ApplyChainMerchantScan(ctx, stream, 1001, 1001, []chainpay.Transfer{wrong}))
+				var unmatched ChainUSDTReceipt
+				require.NoError(t, db.Where("tx_hash = ?", wrong.Hash).Take(&unmatched).Error)
+				require.Equal(t, "unmatched", unmatched.Disposition)
+				require.Zero(t, unmatched.TopUpID)
+				// A cancelled order's amount is protected and cannot create credit.
+				var pending TopUp
+				require.NoError(t, db.Take(&pending, nextOrder.TopUpID).Error)
+				require.NoError(t, db.Model(&pending).Update("status", common.TopUpStatusCanceled).Error)
+				require.NoError(t, db.Take(&stream, stream.ID).Error)
+				late := chainpay.Transfer{Hash: fmt.Sprintf("0x%064x", 70021), Index: 0, Block: 1002, Timestamp: pending.CreateTime, Amount: nextOrder.PaymentAmount()}
+				require.NoError(t, ApplyChainMerchantScan(ctx, stream, 1002, 1002, []chainpay.Transfer{late}))
+				var rejected ChainUSDTReceipt
+				require.NoError(t, db.Where("tx_hash = ?", late.Hash).Take(&rejected).Error)
+				require.Equal(t, "closed_order", rejected.Disposition)
+				// The upper limit must not be exceeded by conflict increments.
+				capUser := User{Username: "merchant-cap", AffCode: "merchcap", Status: common.UserStatusEnabled}
+				require.NoError(t, db.Create(&capUser).Error)
+				_, _, err = CreateChainMerchantOrder(ctx, capUser.Id, decimal.NewFromInt(1000), 0, 100, 5000, "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc", "bep20", "USDC", nil)
+				require.NoError(t, err)
+				_, _, err = CreateChainMerchantOrder(ctx, users[1].Id, decimal.NewFromInt(1000), 0, 100, 5000, "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc", "bep20", "USDC", nil)
+				require.ErrorIs(t, err, ErrChainPaymentSlotsFull)
+
+				// Subscription and recharge compete for the same amount slot,
+				// but subscription settlement grants only snapshotted rights.
+				plan := SubscriptionPlan{Title: "Merchant subscription", PriceAmount: 10, PriceCNY: 66, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 30, TotalAmount: 5000000, QuotaResetPeriod: SubscriptionResetNever, MaxPurchasePerUser: 2}
+				require.NoError(t, db.Create(&plan).Error)
+				subTop, subChain, err := CreateChainMerchantOrder(ctx, users[1].Id, decimal.NewFromInt(25), 0, 0, 1003, address, "bep20", "USDT", &plan)
+				require.NoError(t, err)
+				require.Equal(t, "25.03", subChain.PayAmount)
+				// Catalog edits after purchase cannot change granted rights.
+				require.NoError(t, db.Model(&plan).Update("title", "Edited later").Error)
+				require.NoError(t, db.Take(&stream, stream.ID).Error)
+				pay := chainpay.Transfer{Hash: fmt.Sprintf("0x%064x", 70010), Index: 0, Block: 1003, Timestamp: subTop.CreateTime, Amount: subChain.PaymentAmount()}
+				require.NoError(t, ApplyChainMerchantScan(ctx, stream, 1003, 1003, []chainpay.Transfer{pay}))
+				require.NoError(t, ApplyChainMerchantScan(ctx, stream, 1003, 1003, []chainpay.Transfer{pay}))
+				var sub SubscriptionOrder
+				require.NoError(t, db.Where("trade_no = ?", subTop.TradeNo).Take(&sub).Error)
+				require.Equal(t, common.TopUpStatusSuccess, sub.Status)
+				var granted []UserSubscription
+				require.NoError(t, db.Where("user_id = ? AND plan_id = ?", users[1].Id, plan.Id).Find(&granted).Error)
+				require.Len(t, granted, 1)
+				require.EqualValues(t, 5000000, granted[0].AmountTotal)
+				var after User
+				require.NoError(t, db.Take(&after, users[1].Id).Error)
+				require.Equal(t, users[1].Quota+12500000, after.Quota, "subscription must not add wallet quota")
+			})
+
+			t.Run("crypto order abuse limits span networks tokens and plans", func(t *testing.T) {
+				const address = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
+				buyer := User{Username: "merchant-abuse", AffCode: "abuse", Status: common.UserStatusEnabled}
+				require.NoError(t, db.Create(&buyer).Error)
+				plan := SubscriptionPlan{Title: "Abuse guard", PriceAmount: 5, PriceCNY: 33, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 30, QuotaResetPeriod: SubscriptionResetNever}
+				require.NoError(t, db.Create(&plan).Error)
+				type result struct {
+					top   *TopUp
+					order *ChainUSDTOrder
+					err   error
+				}
+				results := make(chan result, 2)
+				for _, network := range []string{"bep20", "erc20"} {
+					go func() {
+						var subscription *SubscriptionPlan
+						if network == "erc20" {
+							subscription = &plan
+						}
+						top, order, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 100, 6000, address, network, "USDT", subscription)
+						results <- result{top, order, err}
+					}()
+				}
+				var winner result
+				var rejected int
+				for range 2 {
+					r := <-results
+					if r.err != nil {
+						require.ErrorIs(t, r.err, ErrChainPaymentPending)
+						rejected++
+					} else {
+						winner = r
+					}
+				}
+				require.Equal(t, 1, rejected, "parallel cross-network requests may create only one order")
+				require.NotNil(t, winner.top)
+				var requestedPlan *SubscriptionPlan
+				if winner.order.PlanID > 0 {
+					requestedPlan = &plan
+				}
+				retry, _, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(90), 0, 100, 6000, address, winner.order.Network, "USDT", requestedPlan)
+				require.NoError(t, err)
+				require.Equal(t, winner.top.Id, retry.Id)
+				var count int64
+				require.NoError(t, db.Model(&TopUp{}).Where("user_id = ?", buyer.Id).Count(&count).Error)
+				require.EqualValues(t, 1, count)
+				require.NoError(t, db.Model(&SubscriptionOrder{}).Where("user_id = ?", buyer.Id).Count(&count).Error)
+				expectedSubscriptions := int64(0)
+				if requestedPlan != nil {
+					expectedSubscriptions = 1
+				}
+				require.Equal(t, expectedSubscriptions, count, "rejected checkouts must not leave stock reservations")
+				// At exactly 30 minutes, stale pending status cannot block the user.
+				require.NoError(t, db.Model(winner.top).Update("create_time", common.GetTimestamp()-SubscriptionPendingOrderTTLSeconds).Error)
+				second, secondOrder, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 100, 6000, address, winner.order.Network, "USDT", nil)
+				require.NoError(t, err)
+				require.Equal(t, "70.01", secondOrder.PayAmount, "expiry must not immediately reuse the old amount")
+				require.NoError(t, db.Model(second).Update("status", common.TopUpStatusCanceled).Error)
+				for i := 2; i < 5; i++ {
+					top, _, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 100, 6000, address, "polygon", "USDC", nil)
+					require.NoError(t, err)
+					require.NoError(t, db.Model(top).Update("status", common.TopUpStatusExpired).Error)
+				}
+				_, _, err = CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 0, 6000, address, "polygon", "USDT", &plan)
+				require.ErrorIs(t, err, ErrChainPaymentUnpaidLimit, "switching purpose/token/network cannot reset the 24-hour budget")
+				// A confirmed payment no longer consumes the unpaid budget.
+				require.NoError(t, db.Model(second).Update("status", common.TopUpStatusSuccess).Error)
+				top, _, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 100, 6000, address, "polygon", "USDC", nil)
+				require.NoError(t, err)
+				require.NoError(t, db.Model(top).Update("status", common.TopUpStatusCanceled).Error)
+				// The budget is rolling and remains effective across cancellations.
+				require.NoError(t, db.Model(winner.top).Update("create_time", common.GetTimestamp()-24*3600).Error)
+				_, _, err = CreateChainMerchantOrder(ctx, buyer.Id, decimal.NewFromInt(70), 0, 100, 6000, address, "bep20", "USDC", nil)
+				require.NoError(t, err)
+			})
+
+			t.Run("matching increments are capped despite multiple accounts", func(t *testing.T) {
+				const address = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+				for i := 0; i < 12; i++ {
+					buyer := User{Username: fmt.Sprintf("slot-cap-%d", i), AffCode: fmt.Sprintf("slot%d", i), Status: common.UserStatusEnabled}
+					require.NoError(t, db.Create(&buyer).Error)
+					top, order, err := CreateChainMerchantOrder(ctx, buyer.Id, decimal.RequireFromString("0.001"), 0, 100, 7000, address, "bep20", "USDT", nil)
+					if i == 11 {
+						require.ErrorIs(t, err, ErrChainPaymentSlotsFull)
+						var count int64
+						require.NoError(t, db.Model(&TopUp{}).Where("user_id = ?", buyer.Id).Count(&count).Error)
+						require.Zero(t, count)
+						continue
+					}
+					require.NoError(t, err)
+					require.Equal(t, decimal.New(int64(1+10*i), -3).String(), order.PayAmount)
+					require.Equal(t, 100, order.Quota)
+					require.NoError(t, db.Model(top).Update("status", common.TopUpStatusExpired).Error)
+				}
+			})
 
 			t.Run("independent_networks_and_mill_precision", func(t *testing.T) {
 				multi := User{Username: "multi-usdt-test", AffCode: "multi-usdt", Status: common.UserStatusEnabled, Quota: 100}

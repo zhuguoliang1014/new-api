@@ -20,6 +20,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { cn } from '@/lib/utils'
 
 export function USDTDepositAddress(props: {
   address: string
@@ -27,15 +28,34 @@ export function USDTDepositAddress(props: {
   amount?: string
   asset?: string
   preview: boolean
+  addressScope?: 'merchant' | 'order'
+  compact?: boolean
 }) {
   const { t } = useTranslation()
+  let addressNotice = t(
+    'This address belongs to this order. Check the network and pay the exact amount before expiry.'
+  )
+  if (props.preview) {
+    addressNotice = t(
+      'This is a simulated address for layout preview. Do not transfer funds.'
+    )
+  } else if (props.addressScope === 'merchant') {
+    addressNotice = t(
+      'This is the merchant receiving address. Pay the exact final amount for this order on the selected network.'
+    )
+  }
   return (
-    <div className='grid min-w-0 items-center gap-5 md:grid-cols-[auto_minmax(0,1fr)]'>
+    <div
+      className={cn(
+        'grid min-w-0 items-center gap-5 md:grid-cols-[auto_minmax(0,1fr)]',
+        props.compact && 'gap-4 sm:grid-cols-[auto_minmax(0,1fr)]'
+      )}
+    >
       <div className='mx-auto flex flex-col items-center gap-2'>
         <div className='rounded-md border bg-white p-3'>
           <QRCodeSVG
             value={props.address}
-            size={192}
+            size={props.compact ? 152 : 192}
             marginSize={4}
             title={t('{{asset}} deposit address', {
               asset: props.asset ?? 'USDT',
@@ -57,7 +77,7 @@ export function USDTDepositAddress(props: {
         <CopyButton
           value={props.address}
           size='default'
-          variant='default'
+          variant={props.compact ? 'outline' : 'default'}
           className='h-10 w-full gap-2'
           aria-label={t('Copy deposit address')}
           notify
@@ -65,13 +85,7 @@ export function USDTDepositAddress(props: {
           {t('Copy deposit address')}
         </CopyButton>
         <p className='text-muted-foreground text-xs leading-5'>
-          {props.preview
-            ? t(
-                'This is a simulated address for layout preview. Do not transfer funds.'
-              )
-            : t(
-                'This address belongs to this order. Check the network and pay the exact amount before expiry.'
-              )}
+          {addressNotice}
         </p>
         {props.amount && (
           <div className='flex flex-wrap items-baseline justify-between gap-2 border-t pt-3'>

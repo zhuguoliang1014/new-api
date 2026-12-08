@@ -87,3 +87,9 @@ func NewAssetScanner(endpoint, network, asset string) (Scanner, error) {
 	}
 	return &BSC{endpoint: endpoint, http: client, spec: spec}, nil
 }
+
+// ValidDepositAddress validates the merchant's public receiving address.
+func ValidDepositAddress(network, address string) bool {
+	n, err := normalizeNetwork(network)
+	return err == nil && validNetworkAddress(address, n)
+}

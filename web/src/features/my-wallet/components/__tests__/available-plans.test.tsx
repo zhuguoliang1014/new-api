@@ -222,8 +222,8 @@ it('opens the existing purchase dialog for the selected plan using the keyboard'
     name: 'Purchase Subscription',
   })
   expect(within(dialog).getByText('苍穹版')).toBeVisible()
-  expect(within(dialog).getByText('¥2,000')).toBeVisible()
-  expect(within(dialog).getByRole('button', { name: 'Alipay' })).toBeEnabled()
+  expect(within(dialog).getAllByText('¥2,000')[0]).toBeVisible()
+  expect(within(dialog).getByRole('radio', { name: /Alipay/ })).toBeEnabled()
 })
 
 it.each([
@@ -379,7 +379,9 @@ it('submits the native Epay subscription checkout when the original gateway is d
   const dialog = await screen.findByRole('dialog', {
     name: 'Purchase Subscription',
   })
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Alipay' }))
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: /Confirm Payment/ })
+  )
   expect(post).toHaveBeenCalledWith('/api/subscription/epay/pay', {
     plan_id: 1,
     expected_price_cny: 2000,

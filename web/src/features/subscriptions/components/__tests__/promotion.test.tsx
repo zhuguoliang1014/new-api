@@ -135,7 +135,7 @@ test('checkout restores the displayed regular price at the promotion end and sub
     ).length
   ).toBeGreaterThan(0)
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-  await user.click(screen.getByRole('button', { name: 'Alipay' }))
+  await user.click(screen.getByRole('button', { name: /Confirm Payment/ }))
   expect(post).toHaveBeenCalledWith(
     '/api/subscription/hupijiao/pay',
     { plan_id: 1, expected_price_cny: 99 },

@@ -149,6 +149,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 
 	// Local wallet and subscription extensions use the same read/write scopes
 	// as their upstream counterparts. Webhooks verify provider signatures.
+	"GET /api/user/topup/usdt/network-status":      accessTokenScopeRule("wallet:read"),
+	"POST /api/user/chain-payment/quote":           accessTokenScopeRule("wallet:read"),
+	"GET /api/user/chain-payment/:trade":           accessTokenScopeRule("wallet:read"),
+	"POST /api/user/chain-payment":                 accessTokenScopeRule("wallet:write"),
 	"GET /api/user/topup/usdt/quote":               accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/usdt":                     accessTokenScopeRule("wallet:read"),
 	"POST /api/user/topup/usdt":                    accessTokenScopeRule("wallet:write"),

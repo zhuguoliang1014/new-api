@@ -354,6 +354,8 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&ChainMerchantStream{},
+		&ChainPaymentSlot{},
 		&ChainUSDTOrder{},
 		&ChainUSDTReceipt{},
 		&QuotaData{},

@@ -5,13 +5,11 @@
 import { Crown, CalendarClock, Package } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { SiAlipay } from 'react-icons/si'
 import { toast } from 'sonner'
 
 import { GroupBadge } from '@/components/group-badge'
 import { HupijiaoPaymentDialog } from '@/components/payment/hupijiao-payment-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -23,16 +21,23 @@ import {
   paySubscriptionEpay,
   paySubscriptionHupijiao,
 } from '@/features/subscriptions/api'
+import { FreezeCardGift } from '@/features/subscriptions/components/freeze-card-gift'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
 import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
 import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
 import { getPromotionQuote } from '@/features/subscriptions/lib/promotion'
 import { getPlanSalesState } from '@/features/subscriptions/lib/sales'
 import type { PlanRecord } from '@/features/subscriptions/types'
+import { ChainPaymentDialog } from '@/features/wallet/components/chain-payment-dialog'
+import {
+  AlipayServiceFee,
+  CheckoutConfirmButton,
+  CheckoutPaymentMethods,
+  type CheckoutPaymentMethod,
+} from '@/features/wallet/components/payment-checkout-controls'
 import { submitPaymentForm } from '@/features/wallet/lib'
-import { toIntlLocale } from '@/i18n/languages'
 import { formatCnyCurrencyAmount } from '@/lib/currency'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 interface Props {
@@ -41,6 +46,9 @@ interface Props {
   plan: PlanRecord | null
   enableHupijiao?: boolean
   enableEpay?: boolean
+  enableChain?: boolean
+  previewChain?: boolean
+  onChainPaid?: () => void
   hupijiaoPaymentMethodName?: string
   purchaseLimit?: number
   purchaseCount?: number
@@ -52,13 +60,18 @@ export function LocalSubscriptionPurchaseDialog({
   plan: planRecord,
   enableHupijiao,
   enableEpay,
+  enableChain,
+  previewChain,
+  onChainPaid,
   hupijiaoPaymentMethodName,
   purchaseLimit,
   purchaseCount,
 }: Props) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation()
+  const [chainOpen, setChainOpen] = useState(false)
   const [paying, setPaying] = useState(false)
+  const [selectedPaymentMethod, setPaymentMethod] =
+    useState<CheckoutPaymentMethod | null>(null)
   const [hupijiaoPaymentOpen, setHupijiaoPaymentOpen] = useState(false)
   const [hupijiaoPayment, setHupijiaoPayment] = useState<{
     order_id?: string
@@ -77,6 +90,16 @@ export function LocalSubscriptionPurchaseDialog({
   const priceCNY = Number(plan.price_cny || 0)
   const totalAmount = Number(plan.total_amount || 0)
   const hasOnlinePayment = (!!enableEpay || !!enableHupijiao) && priceCNY > 0
+  const selectedAvailable =
+    (selectedPaymentMethod === 'alipay' && hasOnlinePayment) ||
+    (selectedPaymentMethod === 'chain' && enableChain)
+  const defaultPaymentMethod: CheckoutPaymentMethod = hasOnlinePayment
+    ? 'alipay'
+    : 'chain'
+  const paymentMethod: CheckoutPaymentMethod =
+    selectedAvailable && selectedPaymentMethod
+      ? selectedPaymentMethod
+      : defaultPaymentMethod
   const limitReached =
     (purchaseLimit || 0) > 0 && (purchaseCount || 0) >= (purchaseLimit || 0)
 
@@ -193,13 +216,7 @@ export function LocalSubscriptionPurchaseDialog({
               </div>
             </div>
 
-            {(plan.freeze_cards ?? 0) > 0 && (
-              <p className='text-muted-foreground text-sm'>
-                {t('Includes {{count}} freeze cards', {
-                  count: formatNumber(plan.freeze_cards ?? 0, locale),
-                })}
-              </p>
-            )}
+            <FreezeCardGift count={plan.freeze_cards} />
             <PlanSalesStatus record={planRecord} />
             {sales.unavailable && (
               <Alert>
@@ -217,17 +234,36 @@ export function LocalSubscriptionPurchaseDialog({
               </Alert>
             )}
 
-            {hasOnlinePayment ? (
-              <Button
-                variant='outline'
-                className='w-full gap-2'
-                onClick={handleOnlinePayment}
-                disabled={paying || limitReached || sales.unavailable}
-              >
-                <SiAlipay className='h-4 w-4' style={{ color: '#1677FF' }} />
-                {hupijiaoPaymentMethodName || t('Alipay')}
-              </Button>
-            ) : (
+            {(hasOnlinePayment || (enableChain && priceCNY > 0)) && (
+              <div className='space-y-4 border-t pt-4'>
+                <CheckoutPaymentMethods
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  alipayEnabled={hasOnlinePayment}
+                  chainEnabled={!!enableChain && priceCNY > 0}
+                  alipayLabel={hupijiaoPaymentMethodName}
+                  disabled={paying || limitReached || sales.unavailable}
+                />
+                {paymentMethod === 'alipay' && (
+                  <AlipayServiceFee amount={priceCNY} />
+                )}
+                <CheckoutConfirmButton
+                  onClick={() => {
+                    if (paymentMethod === 'chain') {
+                      setChainOpen(true)
+                    } else {
+                      void handleOnlinePayment()
+                    }
+                  }}
+                  loading={paying}
+                  disabled={limitReached || sales.unavailable}
+                  amountLabel={
+                    paymentMethod === 'alipay' ? displayPriceCNY : undefined
+                  }
+                />
+              </div>
+            )}
+            {!hasOnlinePayment && !enableChain && (
               <Alert>
                 <AlertDescription>
                   {t(
@@ -240,6 +276,20 @@ export function LocalSubscriptionPurchaseDialog({
         </DialogContent>
       </Dialog>
 
+      {enableChain && (
+        <ChainPaymentDialog
+          open={chainOpen}
+          preview={previewChain}
+          onOpenChange={setChainOpen}
+          planId={plan.id}
+          expectedPriceCNY={priceCNY}
+          onPaid={() => {
+            onChainPaid?.()
+            setChainOpen(false)
+            onOpenChange(false)
+          }}
+        />
+      )}
       <HupijiaoPaymentDialog
         open={hupijiaoPaymentOpen}
         onOpenChange={(o) => {

@@ -41,11 +41,21 @@ export interface CryptoAsset {
   max: number
 }
 
+export interface ChainNetworkHealth {
+  id: USDTNetworkId
+  configured: boolean
+  healthy: boolean
+  accepting_orders: boolean
+  checked_at: number
+  status: 'healthy' | 'paused' | 'not_configured' | 'rpc_unavailable'
+}
+
 export interface USDTNetwork {
   id: USDTNetworkId
   name: string
   label: string
   enabled: boolean
+  health?: ChainNetworkHealth
 }
 
 export interface USDTOrder {
@@ -54,7 +64,11 @@ export interface USDTOrder {
   network?: USDTNetworkId
   asset?: CryptoAssetId
   address: string
+  address_scope?: 'merchant' | 'order'
   amount: string
+  base_amount?: string
+  adjustment_amount?: string
+  plan_id?: number
   credit_usd: string
   status: 'pending' | 'success' | 'expired' | 'canceled'
   expires_at: number

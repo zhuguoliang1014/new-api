@@ -16,15 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowRight, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  AlipayServiceFee,
+  CheckoutConfirmButton,
+} from '@/features/wallet/components/payment-checkout-controls'
+import { useChainCheckoutQuote } from '@/features/wallet/hooks/use-chain-checkout-quote'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCnyCurrencyAmount } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 interface OnlineRechargePreviewProps {
   currentBalance?: number
@@ -35,9 +38,41 @@ interface OnlineRechargePreviewProps {
   processing: boolean
   disabled: boolean
   onConfirm: () => void
+  paymentMethodLabel?: string
+  chainPayment?: boolean
 }
 
 export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
+  if (props.chainPayment) return <ChainRechargePreview {...props} />
+  return <RechargePreviewContent {...props} />
+}
+
+function ChainRechargePreview(props: OnlineRechargePreviewProps) {
+  const quote = useChainCheckoutQuote(
+    { network: 'bep20', asset: 'USDT', creditAmount: props.topupAmount },
+    !props.disabled && props.topupAmount > 0
+  )
+  return (
+    <RechargePreviewContent
+      {...props}
+      chainAmount={quote.isError ? undefined : quote.data?.base_amount}
+      quoteError={
+        quote.isError ? getServerErrorMessage(quote.error) : undefined
+      }
+      calculating={quote.isFetching || (!props.disabled && quote.isPending)}
+      disabled={
+        props.disabled || !quote.data || quote.isError || quote.isFetching
+      }
+    />
+  )
+}
+
+function RechargePreviewContent(
+  props: OnlineRechargePreviewProps & {
+    chainAmount?: string
+    quoteError?: string
+  }
+) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const moneyOptions = {
@@ -48,13 +83,13 @@ export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
     locale,
   }
   const quoted = Number.isFinite(props.paymentAmount) && props.paymentAmount > 0
-  const amountLabel = quoted
+  let amountLabel = quoted
     ? formatCnyCurrencyAmount(props.paymentAmount, moneyOptions)
     : '—'
-  const standardFee = quoted
-    ? formatCnyCurrencyAmount(props.paymentAmount * 0.016, moneyOptions)
-    : '—'
-  const pending = props.calculating || props.processing
+  if (props.chainPayment) {
+    amountLabel = props.chainAmount ? `${props.chainAmount} USDT` : '—'
+  }
+  const pending = (!props.chainPayment && props.calculating) || props.processing
 
   return (
     <aside
@@ -81,7 +116,9 @@ export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
         </div>
       </div>
       <div className='bg-muted/25 border-b p-4'>
-        <p className='text-muted-foreground text-xs'>{t('Actual payment')}</p>
+        <p className='text-muted-foreground text-xs'>
+          {props.chainPayment ? t('Estimated payment') : t('Actual payment')}
+        </p>
         {props.calculating ? (
           <Skeleton
             aria-label={t('Calculating...')}
@@ -99,7 +136,9 @@ export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
       <div className='flex flex-col gap-4 p-4'>
         <dl className='grid grid-cols-[1fr_auto] gap-x-3 gap-y-3 text-xs'>
           <dt className='text-muted-foreground'>{t('Payment Method')}</dt>
-          <dd className='text-right font-medium'>{t('Alipay')}</dd>
+          <dd className='text-right font-medium'>
+            {props.paymentMethodLabel ?? t('Alipay')}
+          </dd>
           <dt className='text-muted-foreground'>{t('Balance credit')}</dt>
           <dd className='text-right font-medium tabular-nums'>
             {props.topupAmount > 0
@@ -110,42 +149,28 @@ export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
           <dd className='text-right tabular-nums'>
             {props.calculating ? '—' : amountLabel}
           </dd>
-          <dt className='text-muted-foreground'>{t('Service fee (1.6%)')}</dt>
-          <dd className='flex flex-wrap items-center justify-end gap-1.5 text-right tabular-nums'>
-            {quoted && !props.calculating && (
-              <del className='text-muted-foreground/70'>{standardFee}</del>
-            )}
-            <span className='font-medium'>
-              {formatCnyCurrencyAmount(0, moneyOptions)}
-            </span>
-            <Badge
-              variant='secondary'
-              className='h-4 rounded-sm px-1 text-[10px]'
-            >
-              {t('Temporarily waived')}
-            </Badge>
-          </dd>
         </dl>
-        <p className='text-muted-foreground text-[11px] leading-5'>
-          {t(
-            'The platform covers the 1.6% service fee. You pay no additional fee for now.'
-          )}
-        </p>
-        <Button
+        {props.quoteError && (
+          <p role='alert' className='text-destructive text-xs'>
+            {props.quoteError}
+          </p>
+        )}
+        {!props.chainPayment && (
+          <AlipayServiceFee
+            amount={props.paymentAmount}
+            calculating={props.calculating}
+          />
+        )}
+        <CheckoutConfirmButton
           onClick={props.onConfirm}
-          disabled={props.disabled || pending || !quoted}
-          className='h-10 w-full gap-2 text-sm'
-        >
-          {pending ? (
-            <Loader2 className='size-4 animate-spin' aria-hidden='true' />
-          ) : (
-            <ArrowRight className='size-4' aria-hidden='true' />
-          )}
-          {t('Confirm Payment')}
-          {!props.calculating && quoted && (
-            <span className='tabular-nums'>{amountLabel}</span>
-          )}
-        </Button>
+          loading={pending}
+          disabled={props.disabled || (!quoted && !props.chainPayment)}
+          amountLabel={
+            !props.calculating && (quoted || !!props.chainAmount)
+              ? amountLabel
+              : undefined
+          }
+        />
       </div>
     </aside>
   )

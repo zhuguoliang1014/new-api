@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -281,3 +281,136 @@ it.each([
     expect(onConfirm).not.toHaveBeenCalled()
   }
 )
+
+it('shows the estimated USDT payment in the recharge preview before creating an order', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        base_amount: '104.948',
+        credit_usd: '100',
+        market: { asset_cny: '6.67' },
+      },
+    },
+  })
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <RechargeTab
+        {...rechargeProps}
+        chainPaymentEnabled
+        onChainClick={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
+  const preview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect((await within(preview).findAllByText('104.948 USDT'))[0]).toBeVisible()
+  expect(
+    within(preview).queryByText('Quoted at checkout')
+  ).not.toBeInTheDocument()
+  expect(
+    within(preview).getByRole('button', {
+      name: /Confirm Payment.*104.948 USDT/,
+    })
+  ).toBeEnabled()
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/chain-payment/quote',
+    { network: 'bep20', asset: 'USDT', credit_amount: '100' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  )
+  expect(
+    post.mock.calls.some(([url]) => url === '/api/user/chain-payment')
+  ).toBe(false)
+})
+
+it('replaces the estimate when the recharge amount changes and blocks checkout while the new quote is pending', async () => {
+  let completeQuote: ((value: unknown) => void) | undefined
+  vi.spyOn(api, 'post').mockImplementation(async (_url, request) => {
+    if ((request as { credit_amount: string }).credit_amount === '100') {
+      return {
+        data: {
+          success: true,
+          data: { base_amount: '104.948', credit_usd: '100' },
+        },
+      }
+    }
+    return await new Promise((resolve) => {
+      completeQuote = resolve
+    })
+  })
+  const onConfirm = vi.fn()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = (amount: number) => (
+    <QueryClientProvider client={client}>
+      <RechargeTab
+        {...rechargeProps}
+        topupAmount={amount}
+        chainPaymentEnabled
+        onChainClick={onConfirm}
+      />
+    </QueryClientProvider>
+  )
+  const result = render(view(100))
+  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
+  const preview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect((await within(preview).findAllByText('104.948 USDT'))[0]).toBeVisible()
+  result.rerender(view(50))
+  await waitFor(() => expect(completeQuote).toBeTypeOf('function'))
+  expect(within(preview).queryByText('104.948 USDT')).not.toBeInTheDocument()
+  expect(
+    within(preview).getByRole('button', { name: /Confirm Payment/ })
+  ).toBeDisabled()
+  await act(async () => {
+    completeQuote?.({
+      data: {
+        success: true,
+        data: { base_amount: '52.474', credit_usd: '50' },
+      },
+    })
+  })
+  const confirm = await within(preview).findByRole('button', {
+    name: /Confirm Payment.*52.474 USDT/,
+  })
+  expect(confirm).toBeEnabled()
+  await userEvent.click(confirm)
+  expect(onConfirm).toHaveBeenCalledOnce()
+})
+
+it('shows quote failures and prevents checkout rather than displaying a stale numeric estimate', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: false, message: 'Could not load exchange rate' },
+  })
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <RechargeTab
+        {...rechargeProps}
+        chainPaymentEnabled
+        onChainClick={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
+  const preview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect(await within(preview).findByRole('alert')).toHaveTextContent(
+    'Could not load exchange rate'
+  )
+  expect(
+    within(preview).getByRole('button', { name: /Confirm Payment/ })
+  ).toBeDisabled()
+})

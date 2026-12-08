@@ -64,9 +64,11 @@ func loadChainUSDTSettings() chainUSDTSettings {
 		switch id {
 		case "bep20":
 			network.name, network.label, network.xpub = "BSC", "BEP20", evmBranch
+			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_BSC_RPC_URL"))
 		case "erc20":
 			network.name, network.label = "Ethereum", "ERC20"
+			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
 			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_ETH_XPUB"))
 			if network.xpub == "" {
 				network.xpub = evmBranch
@@ -74,6 +76,7 @@ func loadChainUSDTSettings() chainUSDTSettings {
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_ETH_RPC_URL"))
 		case "polygon":
 			network.name, network.label = "Polygon", "PoS"
+			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
 			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_POLYGON_XPUB"))
 			if network.xpub == "" {
 				network.xpub = evmBranch
@@ -81,6 +84,7 @@ func loadChainUSDTSettings() chainUSDTSettings {
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_POLYGON_RPC_URL"))
 		case "trc20":
 			network.name, network.label = "TRON", "TRC20"
+			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_ADDRESS"))
 			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_XPUB"))
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_RPC_URL"))
 		}
@@ -108,23 +112,20 @@ func loadChainUSDTSettings() chainUSDTSettings {
 			}
 		}
 		network.chain = network.assets["USDT"]
-		if network.chain != nil && enabled && (!useBEpusdt || config.bepusdt != nil) && network.xpub != "" {
-			if _, err := chainpay.DepositAddressForNetwork(network.xpub, 1, id); err == nil {
-				network.createEnabled = true
-			} else {
-				common.SysError(fmt.Sprintf("Crypto %s wallet configuration: %v", id, err))
-			}
+		if network.chain != nil && enabled && config.bepusdt != nil && chainpay.ValidDepositAddress(id, network.address) {
+			network.createEnabled = true
 		}
+
 		config.networks[id] = network
 	}
 	return config
 }
 
 type chainUSDTNetwork struct {
-	name, label, xpub string
-	chain             chainpay.Scanner
-	assets            map[string]chainpay.Scanner
-	createEnabled     bool
+	name, label, xpub, address string
+	chain                      chainpay.Scanner
+	assets                     map[string]chainpay.Scanner
+	createEnabled              bool
 }
 
 type chainUSDTSettings struct {
@@ -163,9 +164,17 @@ func chainUSDTOrderView(topUp *model.TopUp, order *model.ChainUSDTOrder) gin.H {
 	if status == common.TopUpStatusPending && expiresAt <= common.GetTimestamp() {
 		status = common.TopUpStatusExpired
 	}
+	scope := "order"
+	adjustment := "0"
+	if base, err := decimal.NewFromString(order.BasePayAmount); err == nil {
+		adjustment = order.PaymentAmount().Sub(base).StringFixed(3)
+	}
+	if order.MerchantStreamID > 0 {
+		scope = "merchant"
+	}
 	return gin.H{
-		"trade_no": topUp.TradeNo, "address": order.Address, "amount": order.PaymentAmount().String(), "asset": order.PaymentAsset(),
-		"network": order.PaymentNetwork(), "credit_usd": decimal.NewFromInt(int64(order.Quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String(), "status": status, "expires_at": expiresAt,
+		"plan_id": order.PlanID, "base_amount": order.BasePayAmount, "adjustment_amount": adjustment, "trade_no": topUp.TradeNo, "address": order.Address, "amount": order.PaymentAmount().String(), "asset": order.PaymentAsset(),
+		"network": order.PaymentNetwork(), "address_scope": scope, "credit_usd": decimal.NewFromInt(int64(order.Quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String(), "status": status, "expires_at": expiresAt,
 		"tx_hash": order.PaidTx, "review_required": order.ReviewRequired, "review_tx": order.ReviewTx,
 	}
 }
@@ -250,6 +259,7 @@ func GetChainUSDTOrder(c *gin.Context) {
 		assets = append(assets, gin.H{"id": symbol, "symbol": symbol, "enabled": operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled, "precision": precision, "min": minUSDTPayment, "max": maxUSDTPayment})
 	}
 	result["assets"], result["asset"], result["precision"] = assets, asset, 3
+
 	if operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled && selected.scanner(asset) != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
 		defer cancel()
@@ -266,120 +276,7 @@ func GetChainUSDTOrder(c *gin.Context) {
 	common.ApiSuccess(c, result)
 }
 
-func RequestChainUSDTOrder(c *gin.Context) {
-	if !chainUSDTPaymentEnabled() {
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	var req struct {
-		Amount  string `json:"amount"`
-		Network string `json:"network"`
-		Asset   string `json:"asset"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || !usdtAmountPattern.MatchString(req.Amount) {
-		common.ApiErrorT(c, "Invalid USDT amount")
-		return
-	}
-	amount, err := decimal.NewFromString(req.Amount)
-	if err != nil || !amount.IsPositive() || amount.GreaterThan(decimal.NewFromInt(maxUSDTPayment)) {
-		common.ApiErrorT(c, "Invalid USDT amount")
-		return
-	}
-	config := chainUSDTConfig()
-	if req.Network == "" {
-		req.Network = "bep20"
-	}
-	if req.Asset == "" {
-		req.Asset = "USDT"
-	}
-	network, valid := config.networks[req.Network]
-	scanner := network.scanner(req.Asset)
-	if !valid || !network.createEnabled || scanner == nil {
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	precision := int32(3)
-	if amount.Exponent() < -precision || amount.LessThan(decimal.NewFromFloat(minUSDTPayment)) {
-		common.ApiErrorT(c, "Invalid USDT amount")
-		return
-	}
-	// Existing pending orders retain their original quote, even when the market feed is unavailable.
-	existing, existingOrder, existingErr := model.LatestChainAssetOrder(c.Request.Context(), c.GetInt("id"), req.Network, req.Asset)
-	if existingErr != nil && !errors.Is(existingErr, gorm.ErrRecordNotFound) {
-		common.ApiErrorT(c, "Could not load USDT recharge")
-		return
-	}
-	if existingErr == nil && existing.Status == common.TopUpStatusPending && existing.CreateTime+model.SubscriptionPendingOrderTTLSeconds > common.GetTimestamp() && existingOrder.BEpusdtTradeID != model.ChainUSDTBEpusdtPending {
-		common.ApiSuccess(c, chainUSDTOrderView(existing, existingOrder))
-		return
-	}
-	quoteCtx, quoteCancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
-	quote, rate, quoteErr := chainAssetQuote(quoteCtx, c.GetInt("id"), req.Asset)
-	quoteCancel()
-	if quoteErr != nil {
-		common.ApiErrorT(c, "Could not load USDT exchange rate")
-		return
-	}
-	if amount.LessThan(decimal.NewFromFloat(quote["min"].(float64))) || amount.GreaterThan(decimal.NewFromFloat(quote["max"].(float64))) {
-		common.ApiErrorT(c, "Invalid USDT amount")
-		return
-	}
-	credit := amount.Mul(rate)
-	if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	quota, err := common.WalletQuotaFromDecimalStrict(credit.Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
-	if err != nil || quota <= 0 {
-		common.ApiErrorT(c, "Invalid USDT amount")
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 16*time.Second)
-	defer cancel()
-	probeAddress, err := chainpay.DepositAddressForNetwork(network.xpub, 1, req.Network)
-	if err != nil {
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	head, err := scanner.Finalized(ctx)
-	if err == nil {
-		// Probe the exact RPC capability before exposing a payable address.
-		_, err = scanner.Transfers(ctx, probeAddress, head, head)
-	}
-	if err != nil {
-		common.SysError(fmt.Sprintf("USDT order RPC unavailable: %v", err))
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	topUp, order, err := model.CreateChainAssetOrder(ctx, c.GetInt("id"), amount, credit.Round(2).Shift(2).IntPart(), quota, head+1, network.xpub, config.bepusdt != nil, req.Network, req.Asset)
-	if err != nil {
-		if errors.Is(err, model.ErrWalletQuotaLimitExceeded) {
-			common.ApiError(c, err)
-			return
-		}
-		common.SysError(fmt.Sprintf("USDT order creation failed: %v", err))
-		common.ApiErrorT(c, "USDT recharge is unavailable")
-		return
-	}
-	if order.BEpusdtTradeID == model.ChainUSDTBEpusdtPending {
-		if config.bepusdt == nil {
-			common.ApiErrorT(c, "USDT recharge is unavailable")
-			return
-		}
-		remaining := topUp.CreateTime + model.SubscriptionPendingOrderTTLSeconds - common.GetTimestamp()
-		tradeID, err := config.bepusdt.RegisterAssetOrder(ctx, topUp.TradeNo, order.Address, order.PaymentAmount(), remaining, order.PaymentNetwork(), order.PaymentAsset(), decimal.RequireFromString(quote["gateway_rate"].(string)))
-		if err == nil {
-			err = model.RegisterChainUSDTBEpusdtOrder(ctx, topUp.Id, tradeID)
-		}
-		if err != nil {
-			common.SysError(fmt.Sprintf("USDT order %s BEpusdt registration: %v", topUp.TradeNo, err))
-			common.ApiErrorT(c, "USDT recharge is unavailable")
-			return
-		}
-		order.BEpusdtTradeID = tradeID
-	}
-	common.ApiSuccess(c, chainUSDTOrderView(topUp, order))
-}
+func RequestChainUSDTOrder(c *gin.Context) { RequestChainCheckout(c) }
 
 func BEpusdtUSDTNotify(c *gin.Context) {
 	gateway := chainUSDTConfig().bepusdt
@@ -437,7 +334,11 @@ func reconcileChainUSDT(ctx context.Context, networks map[string]chainUSDTNetwor
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	orders, err := model.DueChainUSDTOrders(ctx, common.GetTimestamp(), 24)
-	if err != nil || len(orders) == 0 {
+	if err != nil {
+		return 0, err
+	}
+	streams, err := model.DueChainMerchantStreams(ctx, common.GetTimestamp(), 24)
+	if err != nil {
 		return 0, err
 	}
 	var failures error
@@ -478,6 +379,41 @@ func reconcileChainUSDT(ctx context.Context, networks map[string]chainUSDTNetwor
 			deferErr := model.DeferChainUSDTCheck(deferCtx, order, common.GetTimestamp()+30)
 			deferCancel()
 			failures = errors.Join(failures, fmt.Errorf("USDT %s order %d scan: %w", id, order.TopUpID, scanErr), deferErr)
+		}
+		checked++
+	}
+	for _, stream := range streams {
+		if err := ctx.Err(); err != nil {
+			return checked, errors.Join(failures, err)
+		}
+		network, ok := networks[stream.Network]
+		scanner := network.scanner(stream.Asset)
+		var scanErr error
+		head, knownHead := heads[stream.Network]
+		if !ok || scanner == nil {
+			scanErr = fmt.Errorf("crypto %s %s scanner is not configured", stream.Network, stream.Asset)
+		} else if !knownHead {
+			head, scanErr = scanner.Finalized(ctx)
+			if scanErr == nil {
+				heads[stream.Network] = head
+			}
+		}
+		through := min(head, stream.NextBlock+chainpay.MaxEVMScanBlocks-1)
+		if stream.Network == "trc20" {
+			through = min(head, stream.NextBlock+chainpay.MaxTRONScanBlocks-1)
+		}
+		var transfers []chainpay.Transfer
+		if scanErr == nil && through >= stream.NextBlock {
+			transfers, scanErr = scanner.Transfers(ctx, stream.Address, stream.NextBlock, through)
+		}
+		if scanErr == nil {
+			scanErr = model.ApplyChainMerchantScan(ctx, stream, through, head, transfers)
+		}
+		if scanErr != nil {
+			deferCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			deferErr := model.DeferChainMerchantCheck(deferCtx, stream, common.GetTimestamp()+30)
+			cancel()
+			failures = errors.Join(failures, fmt.Errorf("crypto deposit stream %d: %w", stream.ID, scanErr), deferErr)
 		}
 		checked++
 	}

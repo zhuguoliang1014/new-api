@@ -73,9 +73,9 @@ ssh aiproxy-main 'sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc'
 
 ## USDT 收款（2026-12-08）
 
-- BEpusdt 服务位于187 `/opt/bepusdt`，仅本机18085端口；New API通过主域名 `/_payments/bepusdt/api/v1/order/create-transaction` 的精确受限Nginx入口登记订单，后台不对外开放。
+- BEpusdt 服务位于187 `/opt/bepusdt`，容器仍仅绑定本机18085端口；公网入口 `https://bepusdt.aiproxycode.com` 由独立Nginx站点反代，HTTP自动转HTTPS，原后台安全入口及账号鉴权保留。Let’s Encrypt证书由现有certbot.timer及Nginx续期hook维护。New API原 `/_payments/bepusdt/api/v1/order/create-transaction` 精确受限入口保留。后台安全入口与账号存放于本机受限目录 `~/.codex/operations/bepusdt-access/登录信息.txt`；域名上线备份和限定回退脚本位于187 `/root/upgrade-recovery/bepusdt-public-20261208T113327Z/`。
 - New API使用 `/opt/bepusdt/credentials/new-api.env`（0600）注入配置。`CHAIN_USDT_ENABLED` 控制新订单；暂停时保留 `CHAIN_USDT_BSC_RPC_URL` 供旧订单继续对账。令牌、RPC凭据和扩展公钥均不进入Git。
-- 链上充值支持 BSC（USDT/USDC）、Ethereum（USDT/USDC）、Polygon PoS（USDT/USDC），保留 TRON USDT 接口。稳定币单笔0.001–1000、三位小数；订单30分钟；每单独立地址。实际开放以对应网络节点和核对过的分支公钥配置为准，TRON 必须独立提供195分支，未配置时禁用，生产不显示模拟收款地址。
+- 链上U支付支持 BSC、Ethereum、Polygon PoS 的USDT/USDC，余额充值及订阅中选择U支付。新订单使用 `CHAIN_USDT_EVM_ADDRESS` 固定商户地址，BEpusdt钱包管理按币种/网络登记同一地址；不再生成独立收款地址或依赖分支公钥。单笔0.001–1000、三位小数、30分钟；同额冲突按0.01增加、累计最高0.10，超出拒绝创建。账号同时最多一笔待付，24小时最多五笔未成功订单。TRON仍需独立固定地址，未配置则禁用；生产不显示模拟收款地址。
 - 入账额度按CoinGecko USDT/CNY行情除以本站实时人民币充值单价（含充值分组倍率）计算，生成订单后锁定。报价缓存一分钟，行情超过五分钟或获取失败时停止新单，不影响旧单结算。旧 `CHAIN_USDT_USD_PER_USDT` 固定汇率不再使用。
 - BEpusdt签名通知只提前扫链，实际入账由New API核验对应网络最终确认块、USDT合约、地址和金额后原子完成；重复回调不重复入账，错额/迟到/多付进入人工核对。地址自动追踪24小时，之后转账需人工核实。
-- 2026-12-08发布前回执及限定配置恢复材料见本机受限运维目录 `~/.codex/operations/usdt-release-20261208/`；没有执行真实资金转账，首次小额实付及子地址归集仍需单独验收。
+- 2026-12-08发布前回执及限定配置恢复材料见本机受限运维目录 `~/.codex/operations/usdt-release-20261208/`；没有执行真实资金转账；固定商户地址收款不需要子地址归集，首次小额实付仍需验收。

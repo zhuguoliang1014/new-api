@@ -80,7 +80,7 @@ test('display sales exhaust all limited places and disable payment without creat
       plan={offer}
     />
   )
-  expect(screen.getByRole('button', { name: 'Alipay' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /Confirm Payment/ })).toBeDisabled()
   expect(screen.getByText('Sold Out')).toBeVisible()
 })
 
@@ -117,12 +117,12 @@ test('a local payment dialog blocks reserved stock and re-enables checkout when 
   const view = render(
     <LocalSubscriptionPurchaseDialog {...props} plan={record(29, 1)} />
   )
-  expect(screen.getByRole('button', { name: 'Alipay' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /Confirm Payment/ })).toBeDisabled()
   expect(screen.getByText('Places reserved')).toBeVisible()
   view.rerender(
     <LocalSubscriptionPurchaseDialog {...props} plan={record(29)} />
   )
-  expect(screen.getByRole('button', { name: 'Alipay' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /Confirm Payment/ })).toBeEnabled()
 })
 
 test('the legacy wallet refreshes sold-out stock and keeps checkout disabled after refreshing', async () => {

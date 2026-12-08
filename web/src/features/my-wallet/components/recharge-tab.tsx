@@ -24,10 +24,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
-import { getDiscountLabel, getPaymentIcon } from '@/features/wallet/lib'
+import {
+  CheckoutPaymentMethods,
+  type CheckoutPaymentMethod,
+} from '@/features/wallet/components/payment-checkout-controls'
+import { getDiscountLabel } from '@/features/wallet/lib'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -50,16 +53,32 @@ interface RechargeTabProps {
   balanceLoading?: boolean
   paymentLoading: string | null
   onAlipayClick: () => void
+  onChainClick?: () => void
+  chainPaymentEnabled?: boolean
   loading?: boolean
 }
 
 export function RechargeTab(props: RechargeTabProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [selectedPaymentMethod, setPaymentMethod] =
+    useState<CheckoutPaymentMethod | null>(null)
+  const selectedAvailable =
+    (selectedPaymentMethod === 'alipay' && props.onlinePaymentEnabled) ||
+    (selectedPaymentMethod === 'chain' && props.chainPaymentEnabled)
+  const defaultPaymentMethod: CheckoutPaymentMethod = props.onlinePaymentEnabled
+    ? 'alipay'
+    : 'chain'
+  const paymentMethod: CheckoutPaymentMethod =
+    selectedAvailable && selectedPaymentMethod
+      ? selectedPaymentMethod
+      : defaultPaymentMethod
+  const onConfirm = () =>
+    paymentMethod === 'chain' ? props.onChainClick?.() : props.onAlipayClick()
   const [localAmount, setLocalAmount] = useState(
     props.topupAmount > 0 ? String(props.topupAmount) : ''
   )
-  const step = props.amountStep ?? 1
+  const step = paymentMethod === 'chain' ? 0.01 : (props.amountStep ?? 1)
   const belowMin = props.topupAmount > 0 && props.topupAmount < props.minTopup
   const invalidFraction = step === 1 && !Number.isInteger(props.topupAmount)
   const disabled =
@@ -80,7 +99,7 @@ export function RechargeTab(props: RechargeTabProps) {
       </div>
     )
   }
-  if (!props.onlinePaymentEnabled) {
+  if (!props.onlinePaymentEnabled && !props.chainPaymentEnabled) {
     return (
       <Alert>
         <AlertDescription>
@@ -96,14 +115,22 @@ export function RechargeTab(props: RechargeTabProps) {
     <div className='grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.44fr)]'>
       <TitledCard
         title={t('Topup Amount')}
-        description={t('Pay in CNY (¥), receive USD ($) credit')}
+        description={
+          paymentMethod === 'chain'
+            ? t('U payment')
+            : t('Pay in CNY (¥), receive USD ($) credit')
+        }
         disableHoverEffect
       >
         <form
           onSubmit={(event) => {
             event.preventDefault()
-            if (!disabled && !props.calculating && props.paymentAmount > 0) {
-              props.onAlipayClick()
+            if (
+              !disabled &&
+              (!props.calculating || paymentMethod === 'chain') &&
+              (props.paymentAmount > 0 || paymentMethod === 'chain')
+            ) {
+              onConfirm()
             }
           }}
           className='flex min-w-0 flex-col gap-5'
@@ -189,33 +216,14 @@ export function RechargeTab(props: RechargeTabProps) {
             </div>
           )}
 
-          <div className='flex flex-col gap-2.5 border-t pt-4'>
-            <span className='text-xs font-medium'>{t('Payment Method')}</span>
-            <RadioGroup
-              aria-label={t('Payment Method')}
-              value='alipay'
+          <div className='border-t pt-4'>
+            <CheckoutPaymentMethods
+              value={paymentMethod}
+              onChange={setPaymentMethod}
+              alipayEnabled={props.onlinePaymentEnabled}
+              chainEnabled={!!props.chainPaymentEnabled}
               disabled={!!props.paymentLoading}
-            >
-              <Label
-                className='border-primary/30 bg-primary/5 flex min-h-16 cursor-pointer items-center gap-3 rounded-md border px-3 py-2.5'
-                htmlFor='online-payment-alipay'
-              >
-                {getPaymentIcon('alipay', 'size-6')}
-                <span className='min-w-0 flex-1'>
-                  <span className='block text-sm font-medium'>
-                    {t('Alipay')}
-                  </span>
-                  <span className='text-muted-foreground mt-1 block text-[11px] font-normal'>
-                    {t('Service fee (1.6%)')} · {t('Temporarily waived')}
-                  </span>
-                </span>
-                <RadioGroupItem
-                  value='alipay'
-                  id='online-payment-alipay'
-                  aria-label={t('Alipay')}
-                />
-              </Label>
-            </RadioGroup>
+            />
           </div>
         </form>
       </TitledCard>
@@ -227,7 +235,11 @@ export function RechargeTab(props: RechargeTabProps) {
         calculating={props.calculating}
         processing={!!props.paymentLoading}
         disabled={disabled}
-        onConfirm={props.onAlipayClick}
+        onConfirm={onConfirm}
+        paymentMethodLabel={
+          paymentMethod === 'chain' ? t('U payment') : t('Alipay')
+        }
+        chainPayment={paymentMethod === 'chain'}
       />
     </div>
   )
