@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { NotificationPopover } from '@/components/notification-popover'
+import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { useSidebar } from '@/components/ui/sidebar'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
@@ -91,6 +93,8 @@ export function AppHeader({
   showNotifications = true,
   showWalletMenu = true,
 }: AppHeaderProps) {
+  const { isMobile } = useSidebar()
+
   // Prioritize dynamically generated links from backend
   const dynamicLinks = useTopNavLinks()
   const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
@@ -100,7 +104,7 @@ export function AppHeader({
 
   return (
     <Header>
-      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
+      <div className='@container/system-brand flex min-w-8 flex-1 items-center gap-1 md:min-w-0'>
         <SystemBrand variant='inline' />
         <SystemUpdateAction presentation='version' />
       </div>
@@ -110,7 +114,7 @@ export function AppHeader({
       ) : null}
 
       {rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-0.5 sm:gap-2'>
+        <div className='ms-auto flex min-w-0 items-center gap-0.5 sm:shrink-0 sm:gap-2'>
           {showTopNav && (
             <div className='me-1 hidden lg:block'>
               <TopNav links={links} />
@@ -122,6 +126,7 @@ export function AppHeader({
           )}
           <ThemeSwitch />
           {showWalletMenu && <WalletMenu />}
+          {isMobile && <ProfileDropdown triggerClassName='size-11' />}
         </div>
       )}
     </Header>

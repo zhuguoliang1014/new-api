@@ -46,12 +46,17 @@ import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { useUserDisplay } from '@/hooks/use-user-display'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { ROLE } from '@/lib/roles'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 const avatarFallbackClassName = 'font-semibold text-white'
 
 export function ProfileDropdown(
-  props: { placement?: 'header' | 'sidebar'; onNavigate?: () => void } = {}
+  props: {
+    placement?: 'header' | 'sidebar'
+    triggerClassName?: string
+    onNavigate?: () => void
+  } = {}
 ) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -80,11 +85,12 @@ export function ProfileDropdown(
               ref={triggerRef}
               variant='ghost'
               aria-label={t('Account menu')}
-              className={
+              className={cn(
                 sidebar
                   ? 'h-11 w-full min-w-0 justify-start gap-2 rounded-md px-2 text-left group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-0'
-                  : 'relative size-6 p-0'
-              }
+                  : 'relative size-6 p-0',
+                props.triggerClassName
+              )}
             />
           }
         >

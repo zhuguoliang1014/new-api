@@ -141,7 +141,7 @@ function WalletBalancePopover(props: { user: AuthUser }) {
               ref={triggerRef}
               variant='outline'
               aria-label={t('Balance details')}
-              className='h-8 max-w-40 gap-2 rounded-md px-2 text-xs font-medium tabular-nums sm:max-w-64 sm:px-3 sm:text-sm'
+              className='h-8 max-w-40 min-w-0 shrink gap-2 rounded-md px-2 text-xs font-medium tabular-nums sm:max-w-64 sm:shrink-0 sm:px-3 sm:text-sm'
             />
           }
         >
@@ -149,7 +149,9 @@ function WalletBalancePopover(props: { user: AuthUser }) {
             className='text-muted-foreground hidden size-4 shrink-0 sm:block'
             aria-hidden='true'
           />
-          <span className='shrink-0 font-semibold'>{totalLabel}</span>
+          <span className='min-w-0 truncate font-semibold sm:shrink-0'>
+            {totalLabel}
+          </span>
           <span aria-hidden='true' className='bg-border h-3.5 w-px shrink-0' />
           <span className='text-muted-foreground min-w-0 truncate'>
             {subscriptions.data && !subscriptions.isError

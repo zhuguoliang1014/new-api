@@ -17,16 +17,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ProfileDropdown } from '@/components/profile-dropdown'
+import { SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { UserSubscriptionRecord } from '@/features/subscriptions/types'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { AppHeader } from '../components/app-header'
 import { WalletMenu } from '../components/wallet-menu'
 
 const navigate = vi.hoisted(() => vi.fn())
@@ -46,10 +54,12 @@ beforeEach(() => {
 
 afterEach(() => {
   useAuthStore.getState().auth.reset()
+  vi.unstubAllGlobals()
 })
 
 function renderMenus(
   options: {
+    headerWidth?: number
     failBalance?: boolean
     hidden?: boolean
     subscriptions?: UserSubscriptionRecord[]
@@ -69,6 +79,7 @@ function renderMenus(
       return { data: { success: false, message: 'Balance unavailable' } }
     }
     let data: unknown = []
+    if (url === '/api/notice') data = ''
     if (url === '/api/user/self') {
       data = {
         id: 7,
@@ -93,6 +104,24 @@ function renderMenus(
     }
     return { data: { success: true, data } }
   })
+  if (options.headerWidth !== undefined) {
+    vi.stubGlobal('innerWidth', options.headerWidth)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routeTree: createRootRoute({
+        component: () => (
+          <SidebarProvider>
+            <AppHeader showTopNav={false} />
+          </SidebarProvider>
+        ),
+      }),
+    })
+    return render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+  }
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
@@ -314,4 +343,44 @@ it('keeps the sign-out confirmation available above the sidebar and restores foc
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   )
   await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it.each([false, true])(
+  'offers sign-out in the mobile header when the wallet is hidden: %s',
+  async (hidden) => {
+    renderMenus({ headerWidth: 390, hidden })
+    const user = userEvent.setup()
+    const header = await screen.findByRole('banner')
+    const trigger = await within(header).findByRole('button', {
+      name: 'Account menu',
+    })
+    const balance = within(header).queryByRole('button', {
+      name: 'Balance details',
+    })
+    if (hidden) {
+      expect(balance).not.toBeInTheDocument()
+    } else {
+      expect(balance).toBeVisible()
+    }
+    await user.click(trigger)
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    const confirmation = await screen.findByRole('alertdialog', {
+      name: 'Sign out',
+    })
+    await user.click(
+      within(confirmation).getByRole('button', { name: 'Cancel' })
+    )
+    await waitFor(() => expect(trigger).toHaveFocus())
+  }
+)
+
+it('keeps the desktop header focused on the balance menu', async () => {
+  renderMenus({ headerWidth: 1280 })
+  const header = await screen.findByRole('banner')
+  expect(
+    within(header).getByRole('button', { name: 'Balance details' })
+  ).toBeVisible()
+  expect(
+    within(header).queryByRole('button', { name: 'Account menu' })
+  ).not.toBeInTheDocument()
 })
