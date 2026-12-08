@@ -562,17 +562,28 @@ it('parses quoted historical rows and preserves net income without inventing fee
   expect(financeCents('1e5')).toBeNull()
 })
 
-it('shows each stablecoin balance separately and keeps USDC ledger amounts in the original currency', async () => {
+it('shows cash by currency in the overview and running balances in the wallet', async () => {
+  const summary = {
+    ...report.summary,
+    crypto_balances: { USDT: '12.345', USDC: '67.890123' },
+    crypto_cash: {
+      USDT: {
+        net_income: '5.012345678901234567',
+        expense: '2',
+        surplus: '3.012345678901234567',
+      },
+      USDC: { net_income: '0', expense: '6.75', surplus: '-6.75' },
+    },
+  }
+
   vi.mocked(api.get).mockImplementation(async (url) => ({
     data: {
       success: true,
       data: url.endsWith('/report')
         ? {
             ...report,
-            summary: {
-              ...report.summary,
-              crypto_balances: { USDT: '12.345', USDC: '67.890123' },
-            },
+            summary,
+            months: [summary],
           }
         : {
             items: [
@@ -594,6 +605,28 @@ it('shows each stablecoin balance separately and keeps USDC ledger amounts in th
     },
   }))
   renderFinance()
+  await screen.findByRole('heading', { name: 'Monthly cash report' })
+  expect(
+    screen.queryByText('CNY balance at period end')
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText('USDT balance at period end')
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText('USDC balance at period end')
+  ).not.toBeInTheDocument()
+  for (const [label, usdt, usdc] of [
+    ['Net cash income', '5.012345678901234567 USDT', '0 USDC'],
+    ['Operating expenses', '2 USDT', '6.75 USDC'],
+    ['Cash surplus', '3.012345678901234567 USDT', '-6.75 USDC'],
+  ]) {
+    const card = screen.getByText(label, { selector: 'p' }).closest('div')
+    expect(card).toHaveTextContent(usdt)
+    expect(card).toHaveTextContent(usdc)
+  }
+  const month = screen.getByRole('row', { name: /2026-11/ })
+  expect(within(month).getByText('3.012345678901234567 USDT')).toBeVisible()
+  expect(within(month).getByText('-6.75 USDC')).toBeVisible()
   await userEvent.click(
     await screen.findByRole('tab', { name: 'Crypto wallet' })
   )

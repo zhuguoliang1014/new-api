@@ -1297,7 +1297,7 @@
     "Capture a reusable bundle of models, tags, or endpoints.": "Đóng gói một bộ có thể tái sử dụng gồm các mô hình, thẻ hoặc điểm cuối.",
     "Card view": "Dạng thẻ",
     "Cascade disable channels": "Tắt kèm các kênh",
-    "Cash accounting in CNY and Beijing time. Upstream credit is an expense when paid. This is not an account balance or accrued profit.": "Theo thu chi thực tế bằng CNY, giờ Bắc Kinh. Nạp tiền nhà cung cấp được tính khi trả. Đây không phải số dư tài khoản hay lợi nhuận dồn tích.",
+    "Cash accounting by currency in Beijing time. Upstream credit is an expense when paid.": "Thu chi tiền mặt được thống kê theo từng loại tiền và theo giờ Bắc Kinh. Khoản nạp cho nhà cung cấp được ghi nhận là chi phí tại thời điểm thanh toán.",
     "Cash calculation": "Tính thu chi",
     "Cash surplus": "Chênh lệch thu chi",
     "Catalog visibility": "Hiển thị trong danh mục",

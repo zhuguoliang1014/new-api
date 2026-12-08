@@ -1297,7 +1297,7 @@
     "Capture a reusable bundle of models, tags, or endpoints.": "捕捉可重用的模型、標籤或端點捆綁包。",
     "Card view": "卡片檢視",
     "Cascade disable channels": "連動停用渠道",
-    "Cash accounting in CNY and Beijing time. Upstream credit is an expense when paid. This is not an account balance or accrued profit.": "按人民幣和北京時間統計實際收付款，上游儲值在付款時計支出。現金結餘不代表帳戶餘額或權責發生制利潤。",
+    "Cash accounting by currency in Beijing time. Upstream credit is an expense when paid.": "按幣別統計現金收支，使用北京時間。上游額度儲值於付款時列為支出。",
     "Cash calculation": "收支核算",
     "Cash surplus": "現金結餘",
     "Catalog visibility": "目錄顯示",

@@ -82,6 +82,12 @@ export interface FinanceSummary {
   cny_balance_cents?: number
   wallet?: FinanceWalletSummary
   crypto_balances?: Partial<Record<'USDT' | 'USDC', string>>
+  crypto_cash?: Partial<Record<'USDT' | 'USDC', FinanceCryptoCash>>
+}
+export interface FinanceCryptoCash {
+  net_income: string
+  expense: string
+  surplus: string
 }
 export interface FinanceWalletSummary {
   balance: string

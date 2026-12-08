@@ -15,23 +15,30 @@ import (
 )
 
 type FinanceSummary struct {
-	Month               string                     `json:"month"`
-	NetIncomeCents      int64                      `json:"net_income_cents"`
-	GrossIncomeCents    int64                      `json:"gross_income_cents"`
-	FeeCents            int64                      `json:"fee_cents"`
-	ExpenseCents        int64                      `json:"expense_cents"`
-	CustomerRefundCents int64                      `json:"customer_refund_cents"`
-	SupplierRefundCents int64                      `json:"supplier_refund_cents"`
-	FeeRefundCents      int64                      `json:"fee_refund_cents"`
-	BalanceCents        int64                      `json:"balance_cents"`
-	HistoricalNet       bool                       `json:"historical_net"`
-	EstimatedFees       int                        `json:"estimated_fees"`
-	Unresolved          int                        `json:"unresolved"`
-	Count               int                        `json:"count"`
-	Categories          map[string]int64           `json:"categories"`
-	CNYBalanceCents     int64                      `json:"cny_balance_cents"`
-	Wallet              FinanceWalletSummary       `json:"wallet"`
-	CryptoBalances      map[string]decimal.Decimal `json:"crypto_balances"`
+	Month               string                       `json:"month"`
+	NetIncomeCents      int64                        `json:"net_income_cents"`
+	GrossIncomeCents    int64                        `json:"gross_income_cents"`
+	FeeCents            int64                        `json:"fee_cents"`
+	ExpenseCents        int64                        `json:"expense_cents"`
+	CustomerRefundCents int64                        `json:"customer_refund_cents"`
+	SupplierRefundCents int64                        `json:"supplier_refund_cents"`
+	FeeRefundCents      int64                        `json:"fee_refund_cents"`
+	BalanceCents        int64                        `json:"balance_cents"`
+	HistoricalNet       bool                         `json:"historical_net"`
+	EstimatedFees       int                          `json:"estimated_fees"`
+	Unresolved          int                          `json:"unresolved"`
+	Count               int                          `json:"count"`
+	Categories          map[string]int64             `json:"categories"`
+	CNYBalanceCents     int64                        `json:"cny_balance_cents"`
+	Wallet              FinanceWalletSummary         `json:"wallet"`
+	CryptoBalances      map[string]decimal.Decimal   `json:"crypto_balances"`
+	CryptoCash          map[string]FinanceCryptoCash `json:"crypto_cash,omitempty"`
+}
+
+type FinanceCryptoCash struct {
+	NetIncome decimal.Decimal `json:"net_income"`
+	Expense   decimal.Decimal `json:"expense"`
+	Surplus   decimal.Decimal `json:"surplus"`
 }
 
 type FinanceReport struct {
@@ -108,44 +115,57 @@ func ExportFinanceEntries(filter FinanceFilter) ([]FinanceEntry, error) {
 	return rows, nil
 }
 
-func financeAccumulate(summary *FinanceSummary, row FinanceEntry) {
+func financeAccumulate(summary *FinanceSummary, row FinanceEntry, walletAmount decimal.Decimal) {
 	if row.Voided {
 		return
 	}
 	summary.Count++
 	if financeCryptoCurrency(row.Currency) && row.WalletAmount != "" {
 		if row.Currency == "USDT" {
-			summary.Wallet.accumulate(row)
+			summary.Wallet.accumulate(row, walletAmount)
 		}
-	} else if row.Currency != "CNY" || (row.Kind == "income" && row.FeeCents == nil) {
+		// Opening balances and currency exchanges affect wallet balances only.
+		if row.Kind == "income" || row.Kind == "expense" {
+			if summary.CryptoCash == nil {
+				summary.CryptoCash = make(map[string]FinanceCryptoCash)
+			}
+			cash := summary.CryptoCash[row.Currency]
+			if row.Kind == "income" {
+				cash.NetIncome = cash.NetIncome.Add(walletAmount)
+			} else {
+				cash.Expense = cash.Expense.Add(walletAmount)
+			}
+			cash.Surplus = cash.NetIncome.Sub(cash.Expense)
+			summary.CryptoCash[row.Currency] = cash
+		}
+		return
+	}
+	if row.Currency != "CNY" || (row.Kind == "income" && row.FeeCents == nil) {
 		summary.Unresolved++
 		return
-	} else {
-		switch row.Kind {
-		case "historical_income":
-			summary.NetIncomeCents += row.AmountCents
-			summary.HistoricalNet = true
-		case "income":
-			summary.GrossIncomeCents += row.AmountCents
-			summary.FeeCents += *row.FeeCents
-			summary.NetIncomeCents += row.AmountCents - *row.FeeCents
-			if !row.FeeConfirmed {
-				summary.EstimatedFees++
-			}
-		case "expense":
-			summary.ExpenseCents += row.AmountCents
-			summary.Categories[row.Category] += row.AmountCents
-		case "customer_refund":
-			summary.CustomerRefundCents += row.AmountCents
-		case "supplier_refund":
-			summary.SupplierRefundCents += row.AmountCents
-		case "fee_refund":
-			summary.FeeRefundCents += row.AmountCents
+	}
+	switch row.Kind {
+	case "historical_income":
+		summary.NetIncomeCents += row.AmountCents
+		summary.HistoricalNet = true
+	case "income":
+		summary.GrossIncomeCents += row.AmountCents
+		summary.FeeCents += *row.FeeCents
+		summary.NetIncomeCents += row.AmountCents - *row.FeeCents
+		if !row.FeeConfirmed {
+			summary.EstimatedFees++
 		}
+	case "expense":
+		summary.ExpenseCents += row.AmountCents
+		summary.Categories[row.Category] += row.AmountCents
+	case "customer_refund":
+		summary.CustomerRefundCents += row.AmountCents
+	case "supplier_refund":
+		summary.SupplierRefundCents += row.AmountCents
+	case "fee_refund":
+		summary.FeeRefundCents += row.AmountCents
 	}
-	if row.Currency == "CNY" {
-		summary.BalanceCents += financeCNYMovement(row)
-	}
+	summary.BalanceCents += financeCNYMovement(row)
 }
 
 func financeCNYMovement(row FinanceEntry) int64 {
@@ -188,12 +208,14 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 		if err := DB.ScanRows(rows, &row); err != nil {
 			return nil, err
 		}
+		var walletAmount decimal.Decimal
 		if row.WalletAmount != "" && financeCryptoCurrency(row.Currency) {
-			amount, err := decimal.NewFromString(row.WalletAmount)
+			var err error
+			walletAmount, err = decimal.NewFromString(row.WalletAmount)
 			if err != nil {
 				return nil, err
 			}
-			running.crypto[row.Currency] = financeWalletBalanceAfter(running.crypto[row.Currency], amount, row.Kind)
+			running.crypto[row.Currency] = financeWalletBalanceAfter(running.crypto[row.Currency], walletAmount, row.Kind)
 		}
 		switch {
 		case row.Kind == "opening_balance" && row.Currency == "CNY":
@@ -209,8 +231,8 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 		}
 		balances[key] = endingBalance{cnyCents: running.cnyCents, crypto: maps.Clone(running.crypto)}
 		if summary := monthly[row.Month]; summary != nil {
-			financeAccumulate(&result.Summary, row)
-			financeAccumulate(summary, row)
+			financeAccumulate(&result.Summary, row, walletAmount)
+			financeAccumulate(summary, row, walletAmount)
 		}
 	}
 	if err := rows.Err(); err != nil {

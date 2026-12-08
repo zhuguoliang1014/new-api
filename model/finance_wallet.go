@@ -218,11 +218,7 @@ type FinanceWalletSummary struct {
 	ExchangeCNYYield int64           `json:"exchange_cny_cents"`
 }
 
-func (s *FinanceWalletSummary) accumulate(entry FinanceEntry) {
-	amount, err := decimal.NewFromString(entry.WalletAmount)
-	if err != nil {
-		return
-	}
+func (s *FinanceWalletSummary) accumulate(entry FinanceEntry, amount decimal.Decimal) {
 	switch entry.Kind {
 	case "income":
 		s.Received = s.Received.Add(amount)

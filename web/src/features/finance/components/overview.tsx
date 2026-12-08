@@ -24,12 +24,43 @@ import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 
 import { financeCategories, financeMoney } from '../lib'
-import type { FinanceReport } from '../types'
-import { FinanceWalletSummary } from './wallet-summary'
+import type { FinanceCryptoCash, FinanceReport, FinanceSummary } from '../types'
+
+function CashAmounts({
+  cny,
+  crypto,
+  metric,
+  prefix = '',
+}: {
+  cny: string
+  crypto: FinanceSummary['crypto_cash']
+  metric: keyof FinanceCryptoCash
+  prefix?: string
+}): React.JSX.Element {
+  return (
+    <>
+      {prefix}
+      {cny}
+      {(['USDT', 'USDC'] as const).map((asset) => {
+        const amounts = crypto?.[asset]
+        if (asset === 'USDC' && !amounts) return null
+
+        return (
+          <span
+            key={asset}
+            className='text-muted-foreground block text-sm font-medium break-all tabular-nums'
+          >
+            {prefix}
+            {amounts?.[metric] ?? '0'} {asset}
+          </span>
+        )
+      })}
+    </>
+  )
+}
 
 export function FinanceOverview(props: {
   report: FinanceReport
-  onWallet: () => void
   onMonth: (month: string) => void
 }): React.JSX.Element {
   const { t, i18n } = useTranslation()
@@ -39,11 +70,6 @@ export function FinanceOverview(props: {
   const categories = financeCategories(t, props.report.categories)
   return (
     <div className='flex flex-col gap-5'>
-      <FinanceWalletSummary summary={s}>
-        <Button variant='outline' size='sm' onClick={props.onWallet}>
-          {t('Open wallet')}
-        </Button>
-      </FinanceWalletSummary>
       {s.unresolved > 0 && (
         <Alert variant='destructive'>
           <AlertDescription>
@@ -58,7 +84,13 @@ export function FinanceOverview(props: {
         {[
           {
             label: t('Net cash income'),
-            value: money(s.net_income_cents),
+            value: (
+              <CashAmounts
+                cny={money(s.net_income_cents)}
+                crypto={s.crypto_cash}
+                metric='net_income'
+              />
+            ),
             hint: t('After payment fees'),
           },
           {
@@ -73,12 +105,24 @@ export function FinanceOverview(props: {
           },
           {
             label: t('Operating expenses'),
-            value: money(s.expense_cents),
+            value: (
+              <CashAmounts
+                cny={money(s.expense_cents)}
+                crypto={s.crypto_cash}
+                metric='expense'
+              />
+            ),
             hint: t('Actual supplier payments'),
           },
           {
             label: t('Cash surplus'),
-            value: money(s.balance_cents),
+            value: (
+              <CashAmounts
+                cny={money(s.balance_cents)}
+                crypto={s.crypto_cash}
+                metric='surplus'
+              />
+            ),
             hint: t('After expenses and refunds'),
           },
         ].map((stat) => (
@@ -99,18 +143,46 @@ export function FinanceOverview(props: {
           <h3 className='mb-3 font-medium'>{t('Cash calculation')}</h3>
           <dl className='flex flex-col gap-3'>
             {[
-              [t('Net cash income'), money(s.net_income_cents)],
-              [t('Customer refund'), `− ${money(s.customer_refund_cents)}`],
-              [t('Operating expenses'), `− ${money(s.expense_cents)}`],
-              [t('Supplier refund'), `+ ${money(s.supplier_refund_cents)}`],
-              [t('Payment fee refund'), `+ ${money(s.fee_refund_cents)}`],
-            ].map(([label, value]) => (
+              {
+                label: t('Net cash income'),
+                value: (
+                  <CashAmounts
+                    cny={money(s.net_income_cents)}
+                    crypto={s.crypto_cash}
+                    metric='net_income'
+                  />
+                ),
+              },
+              {
+                label: t('Customer refund'),
+                value: `− ${money(s.customer_refund_cents)}`,
+              },
+              {
+                label: t('Operating expenses'),
+                value: (
+                  <CashAmounts
+                    cny={money(s.expense_cents)}
+                    crypto={s.crypto_cash}
+                    metric='expense'
+                    prefix='− '
+                  />
+                ),
+              },
+              {
+                label: t('Supplier refund'),
+                value: `+ ${money(s.supplier_refund_cents)}`,
+              },
+              {
+                label: t('Payment fee refund'),
+                value: `+ ${money(s.fee_refund_cents)}`,
+              },
+            ].map(({ label, value }) => (
               <div
                 key={label}
                 className='flex flex-wrap justify-between gap-2 text-sm'
               >
                 <dt>{label}</dt>
-                <dd className='tabular-nums'>{value}</dd>
+                <dd className='min-w-0 text-right tabular-nums'>{value}</dd>
               </div>
             ))}
           </dl>
@@ -160,7 +232,13 @@ export function FinanceOverview(props: {
             {
               id: 'income',
               header: t('Net cash income'),
-              cell: (row) => money(row.net_income_cents),
+              cell: (row) => (
+                <CashAmounts
+                  cny={money(row.net_income_cents)}
+                  crypto={row.crypto_cash}
+                  metric='net_income'
+                />
+              ),
             },
             {
               id: 'fees',
@@ -173,19 +251,31 @@ export function FinanceOverview(props: {
             {
               id: 'expenses',
               header: t('Operating expenses'),
-              cell: (row) => money(row.expense_cents),
+              cell: (row) => (
+                <CashAmounts
+                  cny={money(row.expense_cents)}
+                  crypto={row.crypto_cash}
+                  metric='expense'
+                />
+              ),
             },
             {
               id: 'surplus',
               header: t('Cash surplus'),
-              cell: (row) => money(row.balance_cents),
+              cell: (row) => (
+                <CashAmounts
+                  cny={money(row.balance_cents)}
+                  crypto={row.crypto_cash}
+                  metric='surplus'
+                />
+              ),
             },
           ]}
         />
       </section>
       <p className='text-muted-foreground text-xs'>
         {t(
-          'Cash accounting in CNY and Beijing time. Upstream credit is an expense when paid. This is not an account balance or accrued profit.'
+          'Cash accounting by currency in Beijing time. Upstream credit is an expense when paid.'
         )}
       </p>
     </div>

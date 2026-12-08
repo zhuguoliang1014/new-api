@@ -236,7 +236,6 @@ export function Finance(): React.JSX.Element {
               <TabsContent value='overview'>
                 <FinanceOverview
                   report={report.data}
-                  onWallet={() => setTab('wallet')}
                   onMonth={(month) => {
                     setFrom(month)
                     setTo(month)

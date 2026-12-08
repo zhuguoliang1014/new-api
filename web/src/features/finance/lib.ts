@@ -20,7 +20,7 @@ import type { TFunction } from 'i18next'
 
 import type { FinanceCategory, FinanceInput, FinanceKind } from './types'
 
-// Cash amounts always use CNY, independently of the site's quota display mode.
+// Format CNY ledger amounts independently of the site's quota display mode.
 export function financeMoney(cents: number, locale?: string): string {
   return new Intl.NumberFormat(locale, {
     style: 'currency',

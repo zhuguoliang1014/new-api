@@ -59,6 +59,8 @@ func testFinanceWallet(t *testing.T) {
 	assert.EqualValues(t, 0, report.Summary.BalanceCents)
 	assert.EqualValues(t, 90800, report.Summary.CNYBalanceCents)
 	assert.EqualValues(t, 40800, report.Summary.Wallet.ExchangeCNYYield)
+	assert.Empty(t, report.Summary.CryptoCash)
+	assert.Empty(t, report.Months[0].CryptoCash)
 	require.ErrorContains(t, VoidFinanceEntry(income.ID, 1, income.Version, "void receipt"), "Insufficient USDT")
 	walletRows, total, err := ListFinanceEntries(FinanceFilter{From: november, To: december, Kind: "wallet"})
 	require.NoError(t, err)
@@ -157,15 +159,23 @@ func testFinanceWallet(t *testing.T) {
 	assert.Equal(t, "2.468", carry.Months[0].CryptoBalances["USDC"].String())
 	assert.Equal(t, "2.468", carry.Months[1].CryptoBalances["USDC"].String())
 	assert.True(t, carry.Months[2].CryptoBalances["USDC"].IsZero())
+	assert.Empty(t, carry.Months[0].CryptoCash)
+	assert.Equal(t, "60.000000000000000001", carry.Months[2].CryptoCash["USDT"].Surplus.String())
+	assert.Equal(t, "83.502000000000000001", carry.Summary.CryptoCash["USDT"].Surplus.String())
 	body, err := common.Marshal(report)
 	require.NoError(t, err)
 	var response struct {
 		Summary struct {
-			CryptoBalances map[string]string `json:"crypto_balances"`
+			CryptoBalances map[string]string            `json:"crypto_balances"`
+			CryptoCash     map[string]map[string]string `json:"crypto_cash"`
 		} `json:"summary"`
 	}
 	require.NoError(t, common.Unmarshal(body, &response))
 	assert.Equal(t, map[string]string{"USDT": "53.502", "USDC": "2.468"}, response.Summary.CryptoBalances)
+	assert.Equal(t, map[string]map[string]string{
+		"USDT": {"net_income": "23.502", "expense": "0", "surplus": "23.502"},
+		"USDC": {"net_income": "2.468", "expense": "0", "surplus": "2.468"},
+	}, response.Summary.CryptoCash)
 	// Explicit USDC input must preserve its asset on manual income, spending,
 	// opening balances and CNY conversion. USDT funds cannot cover USDC spending.
 	var manualInput FinanceInput
@@ -199,6 +209,19 @@ func testFinanceWallet(t *testing.T) {
 	assert.Equal(t, "53.502", report.Summary.Wallet.Balance.String())
 	assert.Equal(t, "60.000000000000000001", report.Summary.Wallet.Exchanged.String())
 	assert.EqualValues(t, 91450, report.Summary.CNYBalanceCents)
+	assert.Equal(t, "3.468000000000000001", report.Summary.CryptoCash["USDC"].NetIncome.String())
+	assert.Equal(t, "2", report.Summary.CryptoCash["USDC"].Expense.String())
+	assert.Equal(t, "1.468000000000000001", report.Summary.CryptoCash["USDC"].Surplus.String())
+	_, err = SaveFinanceEntry(0, 1, FinanceInput{
+		Kind: "expense", Currency: "USDC", Month: "2027-01", Date: "2027-01-01",
+		WalletAmount: "1", Category: "upstream_credit", RequestID: "spend-usdc-january",
+	})
+	require.NoError(t, err)
+	january, err := GetFinanceReport("2027-01", "2027-01")
+	require.NoError(t, err)
+	assert.Equal(t, "-1", january.Summary.CryptoCash["USDC"].Surplus.String())
+	assert.Equal(t, "9.468", january.Summary.CryptoBalances["USDC"].String())
+	assert.Zero(t, january.Summary.BalanceCents)
 	assert.Zero(t, report.Summary.GrossIncomeCents)
 	assert.Zero(t, report.Summary.NetIncomeCents)
 	for _, invalidCurrency := range []string{"USD", "DOGE", "CNY"} {

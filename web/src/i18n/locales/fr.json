@@ -1297,7 +1297,7 @@
     "Capture a reusable bundle of models, tags, or endpoints.": "Capturez un ensemble réutilisable de modèles, d'étiquettes ou de points de terminaison.",
     "Card view": "Vue cartes",
     "Cascade disable channels": "Désactiver aussi les canaux",
-    "Cash accounting in CNY and Beijing time. Upstream credit is an expense when paid. This is not an account balance or accrued profit.": "Comptabilité de trésorerie en CNY, heure de Pékin. Les crédits amont sont comptés au paiement. Le solde n’est ni un solde bancaire ni un bénéfice comptable.",
+    "Cash accounting by currency in Beijing time. Upstream credit is an expense when paid.": "Comptabilité de trésorerie par devise, à l’heure de Pékin. Les crédits fournisseurs sont comptabilisés en dépenses au moment du paiement.",
     "Cash calculation": "Calcul de trésorerie",
     "Cash surplus": "Solde de trésorerie",
     "Catalog visibility": "Visibilité dans le catalogue",

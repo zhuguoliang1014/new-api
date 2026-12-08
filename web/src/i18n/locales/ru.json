@@ -1297,7 +1297,7 @@
     "Capture a reusable bundle of models, tags, or endpoints.": "Создайте повторно используемый набор моделей, тегов или конечных точек.",
     "Card view": "Карточки",
     "Cascade disable channels": "Отключить также каналы",
-    "Cash accounting in CNY and Beijing time. Upstream credit is an expense when paid. This is not an account balance or accrued profit.": "Учёт денежных поступлений и выплат в CNY по пекинскому времени. Пополнение поставщика учитывается при оплате. Это не баланс счёта и не начисленная прибыль.",
+    "Cash accounting by currency in Beijing time. Upstream credit is an expense when paid.": "Денежные поступления и расходы учитываются по валютам и пекинскому времени. Пополнение баланса у поставщика учитывается как расход в момент оплаты.",
     "Cash calculation": "Расчёт денежных потоков",
     "Cash surplus": "Денежный остаток периода",
     "Catalog visibility": "Видимость в каталоге",
