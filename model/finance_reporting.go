@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -14,22 +15,23 @@ import (
 )
 
 type FinanceSummary struct {
-	Month               string               `json:"month"`
-	NetIncomeCents      int64                `json:"net_income_cents"`
-	GrossIncomeCents    int64                `json:"gross_income_cents"`
-	FeeCents            int64                `json:"fee_cents"`
-	ExpenseCents        int64                `json:"expense_cents"`
-	CustomerRefundCents int64                `json:"customer_refund_cents"`
-	SupplierRefundCents int64                `json:"supplier_refund_cents"`
-	FeeRefundCents      int64                `json:"fee_refund_cents"`
-	BalanceCents        int64                `json:"balance_cents"`
-	HistoricalNet       bool                 `json:"historical_net"`
-	EstimatedFees       int                  `json:"estimated_fees"`
-	Unresolved          int                  `json:"unresolved"`
-	Count               int                  `json:"count"`
-	Categories          map[string]int64     `json:"categories"`
-	CNYBalanceCents     int64                `json:"cny_balance_cents"`
-	Wallet              FinanceWalletSummary `json:"wallet"`
+	Month               string                     `json:"month"`
+	NetIncomeCents      int64                      `json:"net_income_cents"`
+	GrossIncomeCents    int64                      `json:"gross_income_cents"`
+	FeeCents            int64                      `json:"fee_cents"`
+	ExpenseCents        int64                      `json:"expense_cents"`
+	CustomerRefundCents int64                      `json:"customer_refund_cents"`
+	SupplierRefundCents int64                      `json:"supplier_refund_cents"`
+	FeeRefundCents      int64                      `json:"fee_refund_cents"`
+	BalanceCents        int64                      `json:"balance_cents"`
+	HistoricalNet       bool                       `json:"historical_net"`
+	EstimatedFees       int                        `json:"estimated_fees"`
+	Unresolved          int                        `json:"unresolved"`
+	Count               int                        `json:"count"`
+	Categories          map[string]int64           `json:"categories"`
+	CNYBalanceCents     int64                      `json:"cny_balance_cents"`
+	Wallet              FinanceWalletSummary       `json:"wallet"`
+	CryptoBalances      map[string]decimal.Decimal `json:"crypto_balances"`
 }
 
 type FinanceReport struct {
@@ -53,7 +55,7 @@ func financeQuery(db *gorm.DB, filter FinanceFilter) *gorm.DB {
 		q = q.Where("voided = ?", false)
 	}
 	if filter.Kind == "wallet" {
-		q = q.Where("(currency = ? AND wallet_amount <> ?) OR kind = ?", "USDT", "", "opening_balance")
+		q = q.Where("(currency IN ? AND wallet_amount <> ?) OR kind = ?", []string{"USDT", "USDC"}, "", "opening_balance")
 	} else if filter.Kind == "income" {
 		q = q.Where("kind IN ?", []string{"income", "historical_income"})
 	} else if filter.Kind == "refunds" {
@@ -111,8 +113,10 @@ func financeAccumulate(summary *FinanceSummary, row FinanceEntry) {
 		return
 	}
 	summary.Count++
-	if row.Currency == "USDT" && row.WalletAmount != "" {
-		summary.Wallet.accumulate(row)
+	if financeCryptoCurrency(row.Currency) && row.WalletAmount != "" {
+		if row.Currency == "USDT" {
+			summary.Wallet.accumulate(row)
+		}
 	} else if row.Currency != "CNY" || (row.Kind == "income" && row.FeeCents == nil) {
 		summary.Unresolved++
 		return
@@ -175,21 +179,21 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 	defer rows.Close()
 	type endingBalance struct {
 		cnyCents int64
-		usdt     decimal.Decimal
+		crypto   map[string]decimal.Decimal
 	}
-	var running endingBalance
-	balances := map[string]endingBalance{}
+	running := endingBalance{crypto: map[string]decimal.Decimal{"USDT": decimal.Zero, "USDC": decimal.Zero}}
+	balances := map[string]endingBalance{"": {crypto: maps.Clone(running.crypto)}}
 	for rows.Next() {
 		var row FinanceEntry
 		if err := DB.ScanRows(rows, &row); err != nil {
 			return nil, err
 		}
-		if row.WalletAmount != "" && row.Currency == "USDT" {
+		if row.WalletAmount != "" && financeCryptoCurrency(row.Currency) {
 			amount, err := decimal.NewFromString(row.WalletAmount)
 			if err != nil {
 				return nil, err
 			}
-			running.usdt = financeWalletBalanceAfter(running.usdt, amount, row.Kind)
+			running.crypto[row.Currency] = financeWalletBalanceAfter(running.crypto[row.Currency], amount, row.Kind)
 		}
 		switch {
 		case row.Kind == "opening_balance" && row.Currency == "CNY":
@@ -203,7 +207,7 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 		if key < from {
 			key = ""
 		}
-		balances[key] = running
+		balances[key] = endingBalance{cnyCents: running.cnyCents, crypto: maps.Clone(running.crypto)}
 		if summary := monthly[row.Month]; summary != nil {
 			financeAccumulate(&result.Summary, row)
 			financeAccumulate(summary, row)
@@ -221,9 +225,11 @@ func GetFinanceReport(from, to string) (*FinanceReport, error) {
 		if current, ok := balances[key]; ok {
 			balance = current
 		}
-		monthly[key].Wallet.Balance, monthly[key].CNYBalanceCents = balance.usdt, balance.cnyCents
+		monthly[key].Wallet.Balance, monthly[key].CNYBalanceCents = balance.crypto["USDT"], balance.cnyCents
+		monthly[key].CryptoBalances = balance.crypto
 	}
-	result.Summary.Wallet.Balance, result.Summary.CNYBalanceCents = balance.usdt, balance.cnyCents
+	result.Summary.Wallet.Balance, result.Summary.CNYBalanceCents = balance.crypto["USDT"], balance.cnyCents
+	result.Summary.CryptoBalances = balance.crypto
 	for month := end; !month.Before(start); month = month.AddDate(0, -1, 0) {
 		result.Months = append(result.Months, *monthly[month.Format("2006-01")])
 	}
@@ -379,20 +385,29 @@ func financeSnapshotPayment(tx *gorm.DB, rules []FinanceRule, trade string, user
 	if count > 0 {
 		return 0, nil
 	}
-	cents, err := FinanceCents(decimal.NewFromFloat(money).String())
-	if err != nil {
-		return 0, err
-	}
 	date := time.Unix(paidAt, 0).In(financeZone)
-	entry := FinanceEntry{EntryKey: key, Kind: "income", Month: date.Format("2006-01"), Date: date.Format("2006-01-02"), AmountCents: cents,
+	entry := FinanceEntry{EntryKey: key, Kind: "income", Month: date.Format("2006-01"), Date: date.Format("2006-01-02"),
 		Currency: inferPaymentCurrency(method, provider), Method: method, Provider: provider, Business: business, Source: "payment", SourceRef: trade,
 		UserID: user, Version: 1, CreatedBy: actor, UpdatedBy: actor, CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix()}
+	amount := decimal.NewFromFloat(money).String()
+	if financeCryptoCurrency(entry.Currency) {
+		if !financeWalletAmount.MatchString(amount) {
+			return 0, financeInvalid("A successful payment has invalid financial data")
+		}
+		entry.WalletAmount = amount
+	} else {
+		cents, err := FinanceCents(amount)
+		if err != nil {
+			return 0, err
+		}
+		entry.AmountCents = cents
+	}
 	if err := financeOpen(tx, entry.Month); err != nil {
 		return 0, financeInvalid("A closed month contains an unrecorded payment; reopen it and synchronize again")
 	}
 	if entry.Currency == "CNY" {
 		if rate, ok := financeRate(rules, method, entry.Date); ok {
-			fee := (cents*int64(rate) + 5000) / 10000
+			fee := (entry.AmountCents*int64(rate) + 5000) / 10000
 			entry.FeeCents, entry.RateBPS = &fee, rate
 		}
 	}
@@ -435,8 +450,8 @@ func ReconcileFinanceEntry(id, actor, version int, amount, fee int64, date, reas
 		if children > 0 {
 			return financeInvalid("An entry with refunds cannot be edited or voided")
 		}
-		if entry.Currency == "USDT" {
-			return financeInvalid("USDT receipts are recorded in their original currency")
+		if financeCryptoCurrency(entry.Currency) {
+			return financeInvalid("Receipts are recorded in their original currency")
 		}
 		if entry.Currency == "CNY" && amount != entry.AmountCents {
 			return financeInvalid("The platform payment amount cannot be changed")
@@ -494,7 +509,7 @@ func SetFinancePeriod(month string, locked bool, actor int, reason string) error
 	return financeWrite(func(tx *gorm.DB) error {
 		if locked {
 			var count int64
-			if err := tx.Model(&FinanceEntry{}).Where("month = ? AND voided = ? AND ((currency = ? AND kind = ? AND (fee_cents IS NULL OR fee_confirmed = ?)) OR (currency <> ? AND (currency <> ? OR wallet_amount IS NULL OR wallet_amount = ?)))", month, false, "CNY", "income", false, "CNY", "USDT", "").Count(&count).Error; err != nil {
+			if err := tx.Model(&FinanceEntry{}).Where("month = ? AND voided = ? AND ((currency = ? AND kind = ? AND (fee_cents IS NULL OR fee_confirmed = ?)) OR (currency <> ? AND (currency NOT IN ? OR wallet_amount IS NULL OR wallet_amount = ?)))", month, false, "CNY", "income", false, "CNY", []string{"USDT", "USDC"}, "").Count(&count).Error; err != nil {
 				return err
 			}
 			if count > 0 {

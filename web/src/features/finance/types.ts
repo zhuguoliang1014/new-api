@@ -26,6 +26,7 @@ export type FinanceKind =
   | 'wallet_exchange'
   | 'opening_balance'
 export interface FinanceInput {
+  currency?: string
   kind: FinanceKind
   month: string
   date: string
@@ -80,6 +81,7 @@ export interface FinanceSummary {
   categories: Record<string, number>
   cny_balance_cents?: number
   wallet?: FinanceWalletSummary
+  crypto_balances?: Partial<Record<'USDT' | 'USDC', string>>
 }
 export interface FinanceWalletSummary {
   balance: string

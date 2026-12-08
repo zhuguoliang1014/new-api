@@ -25,10 +25,14 @@ const (
 // address is never reassigned, including after expiration or cancellation.
 type ChainUSDTOrder struct {
 	TopUpID        int    `gorm:"primaryKey;autoIncrement:false"`
+	Network        string `gorm:"size:8;not null;default:'bep20'"`
+	Asset          string `gorm:"size:8;not null;default:'USDT'"`
 	Address        string `gorm:"size:42;not null;uniqueIndex"`
 	WalletBranchID string `gorm:"size:64;not null"`
 	BEpusdtTradeID string `gorm:"column:bepusdt_trade_id;size:64;not null;default:''"`
 	PayCents       int64  `gorm:"not null"`
+	PayMillis      int64  `gorm:"not null;default:0"`
+	PayAmount      string `gorm:"size:80;not null;default:''"`
 	Quota          int    `gorm:"type:bigint;not null"`
 	NextBlock      int64  `gorm:"not null"`
 	NextCheck      int64  `gorm:"not null;index"`
@@ -37,46 +41,181 @@ type ChainUSDTOrder struct {
 	ReviewTx       string `gorm:"size:66;not null;default:''"`
 }
 
+// PaymentAmount preserves quotes created before exact asset amounts were stored.
+func (o ChainUSDTOrder) PaymentAmount() decimal.Decimal {
+	if o.PayAmount != "" {
+		amount, err := decimal.NewFromString(o.PayAmount)
+		if err != nil {
+			return decimal.Zero
+		}
+		return amount
+	}
+	if o.PayMillis > 0 {
+		return decimal.New(o.PayMillis, -3)
+	}
+	return decimal.New(o.PayCents, -2)
+}
+
+func (o ChainUSDTOrder) PaymentAsset() string {
+	if o.Asset == "" {
+		return "USDT"
+	}
+	return strings.ToUpper(o.Asset)
+}
+
+// PaymentNetwork maps orders written before network selection to BEP20.
+func (o ChainUSDTOrder) PaymentNetwork() string {
+	if o.Network == "" {
+		return "bep20"
+	}
+	return o.Network
+}
+
 // ChainUSDTReceipt is the audit record for every observed transfer, including
-// uncredited ones. BSC's log index identifies an event within the block.
+// uncredited ones. Event identity is scoped to the network.
 type ChainUSDTReceipt struct {
 	ID          int64
 	TopUpID     int    `gorm:"not null;index"`
-	TxHash      string `gorm:"size:66;not null;uniqueIndex:idx_chain_usdt_event,priority:1"`
-	LogIndex    int64  `gorm:"not null;uniqueIndex:idx_chain_usdt_event,priority:2"`
+	Network     string `gorm:"size:8;not null;default:'bep20';uniqueIndex:idx_chain_usdt_network_event,priority:1"`
+	Asset       string `gorm:"size:8;not null;default:'USDT'"`
+	TxHash      string `gorm:"size:66;not null;uniqueIndex:idx_chain_usdt_network_event,priority:2"`
+	LogIndex    int64  `gorm:"not null;uniqueIndex:idx_chain_usdt_network_event,priority:3"`
 	BlockNumber int64  `gorm:"not null"`
 	Amount      string `gorm:"size:80;not null"`
 	Disposition string `gorm:"size:24;not null"`
 }
 
-func LatestChainUSDTOrder(ctx context.Context, userID int) (*TopUp, *ChainUSDTOrder, error) {
-	return latestChainUSDTOrder(DB.WithContext(ctx), userID)
+// MigrateChainUSDTNetwork runs after AutoMigrate has added network, asset, and
+// exact-amount columns. Install the new uniqueness guarantee before removing the
+// legacy one, so interrupted migrations never allow duplicate chain events.
+func MigrateChainUSDTNetwork(db *gorm.DB) error {
+	for _, table := range []any{&ChainUSDTOrder{}, &ChainUSDTReceipt{}} {
+		if err := db.Model(table).Where("network = ? OR network IS NULL", "").Update("network", "bep20").Error; err != nil {
+			return err
+		}
+		if err := db.Model(table).Where("asset = ? OR asset IS NULL", "").Update("asset", "USDT").Error; err != nil {
+			return err
+		}
+	}
+	if !db.Migrator().HasIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_network_event") {
+		if err := db.Migrator().CreateIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_network_event"); err != nil {
+			return err
+		}
+	}
+	if db.Migrator().HasIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_event") {
+		return db.Migrator().DropIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_event")
+	}
+	return nil
 }
 
-func latestChainUSDTOrder(db *gorm.DB, userID int) (*TopUp, *ChainUSDTOrder, error) {
+func chainUSDTNetwork(network string) (string, error) {
+	if network == "" {
+		return "bep20", nil
+	}
+	switch network {
+	case "bep20", "erc20", "trc20", "polygon":
+		return network, nil
+	default:
+		return "", ErrPaymentMethodMismatch
+	}
+}
+
+func chainPaymentAsset(network, asset string) (string, error) {
+	asset = strings.ToUpper(asset)
+	if asset == "" {
+		asset = "USDT"
+	}
+	switch {
+	case asset == "USDT":
+		return asset, nil
+	case asset == "USDC" && network != "trc20":
+		return asset, nil
+	default:
+		return "", ErrPaymentMethodMismatch
+	}
+}
+
+func LatestChainUSDTOrder(ctx context.Context, userID int) (*TopUp, *ChainUSDTOrder, error) {
+	return LatestChainUSDTOrderForNetwork(ctx, userID, "bep20")
+}
+
+func LatestChainUSDTOrderForNetwork(ctx context.Context, userID int, network string) (*TopUp, *ChainUSDTOrder, error) {
+	return LatestChainAssetOrder(ctx, userID, network, "USDT")
+}
+
+func LatestChainAssetOrder(ctx context.Context, userID int, network, asset string) (*TopUp, *ChainUSDTOrder, error) {
+	network, err := chainUSDTNetwork(network)
+	if err != nil {
+		return nil, nil, err
+	}
+	asset, err = chainPaymentAsset(network, asset)
+	if err != nil {
+		return nil, nil, err
+	}
+	return latestChainAssetOrder(DB.WithContext(ctx), userID, network, asset)
+}
+
+func latestChainAssetOrder(db *gorm.DB, userID int, network, asset string) (*TopUp, *ChainUSDTOrder, error) {
+	query := db.Model(&TopUp{}).Select("top_ups.*").
+		Joins("JOIN chain_usdt_orders ON chain_usdt_orders.top_up_id = top_ups.id").
+		Where("top_ups.user_id = ? AND top_ups.payment_provider = ?", userID, PaymentProviderChainUSDT)
+	if network == "bep20" {
+		query = query.Where("chain_usdt_orders.network IN ?", []string{"bep20", ""})
+	} else {
+		query = query.Where("chain_usdt_orders.network = ?", network)
+	}
+	if asset == "USDT" {
+		query = query.Where("chain_usdt_orders.asset IN ?", []string{"USDT", ""})
+	} else {
+		query = query.Where("chain_usdt_orders.asset = ?", asset)
+	}
 	var topUp TopUp
-	if err := db.Where("user_id = ? AND payment_provider = ?", userID, PaymentProviderChainUSDT).Order("id DESC").Take(&topUp).Error; err != nil {
+	if err := query.Order("top_ups.id DESC").Take(&topUp).Error; err != nil {
 		return nil, nil, err
 	}
 	var order ChainUSDTOrder
 	if err := db.Take(&order, topUp.Id).Error; err != nil {
 		return nil, nil, err
 	}
+	order.Network = network
+	order.Asset = asset
 	return &topUp, &order, nil
 }
 
 func CreateChainUSDTOrder(ctx context.Context, userID int, payCents, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool) (*TopUp, *ChainUSDTOrder, error) {
+	if payCents < 1 || payCents > 100000 {
+		return nil, nil, ErrInvalidTopUpQuota
+	}
+	return CreateChainUSDTOrderForNetwork(ctx, userID, payCents*10, creditCents, quota, firstBlock, xpub, useBEpusdt, "bep20")
+}
+
+func CreateChainUSDTOrderForNetwork(ctx context.Context, userID int, payMillis, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool, network string) (*TopUp, *ChainUSDTOrder, error) {
+	return CreateChainAssetOrder(ctx, userID, decimal.New(payMillis, -3), creditCents, quota, firstBlock, xpub, useBEpusdt, network, "USDT")
+}
+
+func CreateChainAssetOrder(ctx context.Context, userID int, payAmount decimal.Decimal, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool, network, asset string) (*TopUp, *ChainUSDTOrder, error) {
+	network, err := chainUSDTNetwork(network)
+	if err != nil {
+		return nil, nil, err
+	}
+	asset, err = chainPaymentAsset(network, asset)
+	if err != nil {
+		return nil, nil, err
+	}
+	if payAmount.LessThan(decimal.New(1, -3)) || payAmount.GreaterThan(decimal.NewFromInt(1000)) || !payAmount.Equal(payAmount.Truncate(3)) || creditCents < 0 {
+		return nil, nil, ErrInvalidTopUpQuota
+	}
 	now := common.GetTimestamp()
 	topUp := &TopUp{
-		UserId: userID, Amount: creditCents, Money: decimal.New(payCents, -2).InexactFloat64(),
-		TradeNo: "USDT" + common.GetUUID(), PaymentMethod: PaymentMethodUSDT, PaymentProvider: PaymentProviderChainUSDT,
+		UserId: userID, Amount: creditCents, Money: payAmount.InexactFloat64(),
+		TradeNo: asset + common.GetUUID(), PaymentMethod: strings.ToLower(asset), PaymentProvider: PaymentProviderChainUSDT,
 		CreateTime: now, Status: common.TopUpStatusPending,
 	}
-	order := &ChainUSDTOrder{PayCents: payCents, Quota: quota, NextBlock: firstBlock, NextCheck: now, WalletBranchID: fmt.Sprintf("%x", sha256.Sum256([]byte(xpub)))}
+	order := &ChainUSDTOrder{Network: network, Asset: asset, PayAmount: payAmount.String(), PayCents: payAmount.Shift(2).IntPart(), PayMillis: payAmount.Shift(3).IntPart(), Quota: quota, NextBlock: firstBlock, NextCheck: now, WalletBranchID: fmt.Sprintf("%x", sha256.Sum256([]byte(xpub)))}
 	if useBEpusdt {
 		order.BEpusdtTradeID = ChainUSDTBEpusdtPending
 	}
-	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).Select("id", "quota", "status").Take(&user, userID).Error; err != nil {
 			return err
@@ -84,7 +223,7 @@ func CreateChainUSDTOrder(ctx context.Context, userID int, payCents, creditCents
 		if user.Status != common.UserStatusEnabled {
 			return ErrTopUpStatusInvalid
 		}
-		previous, previousOrder, err := latestChainUSDTOrder(tx, userID)
+		previous, previousOrder, err := latestChainAssetOrder(tx, userID, network, asset)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -105,7 +244,7 @@ func CreateChainUSDTOrder(ctx context.Context, userID int, payCents, creditCents
 		if topUp.Id <= 0 || topUp.Id >= 1<<31 {
 			return errors.New("USDT address index exhausted")
 		}
-		address, err := chainpay.DepositAddress(xpub, uint32(topUp.Id))
+		address, err := chainpay.DepositAddressForNetwork(xpub, uint32(topUp.Id), network)
 		if err != nil {
 			return err
 		}
@@ -132,12 +271,36 @@ func RegisterChainUSDTBEpusdtOrder(ctx context.Context, topUpID int, tradeID str
 func QueueChainUSDTBEpusdtScan(ctx context.Context, event chainpay.BEpusdtNotification) error {
 	db := DB.WithContext(ctx)
 	var topUp TopUp
-	if err := db.Select("id").Where("trade_no = ? AND payment_provider = ?", event.OrderID, PaymentProviderChainUSDT).Take(&topUp).Error; err != nil {
+	if err := db.Select("id", "trade_no").Where("trade_no = ? AND payment_provider = ?", event.OrderID, PaymentProviderChainUSDT).Take(&topUp).Error; err != nil {
 		return err
 	}
+	if topUp.TradeNo != event.OrderID {
+		return gorm.ErrRecordNotFound
+	}
 	var order ChainUSDTOrder
-	if err := db.Where("top_up_id = ? AND bepusdt_trade_id = ? AND address = ?", topUp.Id, event.TradeID, strings.ToLower(event.Address)).Take(&order).Error; err != nil {
+	if err := db.Where("top_up_id = ? AND bepusdt_trade_id = ?", topUp.Id, event.TradeID).Take(&order).Error; err != nil {
 		return err
+	}
+	orderNetwork, err := chainUSDTNetwork(order.Network)
+	if err != nil || event.TradeID != order.BEpusdtTradeID || order.BEpusdtTradeID == "" || order.BEpusdtTradeID == ChainUSDTBEpusdtPending {
+		return gorm.ErrRecordNotFound
+	}
+	asset, err := chainPaymentAsset(orderNetwork, order.PaymentAsset())
+	if err != nil {
+		return gorm.ErrRecordNotFound
+	}
+	// The pinned gateway omits trade_type. Bind notifications to the stored
+	// order's network and asset; a supplied type can only confirm that binding.
+	tradeType := strings.ToLower(asset) + "." + orderNetwork
+	if event.TradeType != "" && event.TradeType != tradeType {
+		return gorm.ErrRecordNotFound
+	}
+	addressMatches := event.Address == order.Address
+	if orderNetwork != "trc20" {
+		addressMatches = strings.EqualFold(event.Address, order.Address)
+	}
+	if !addressMatches {
+		return gorm.ErrRecordNotFound
 	}
 	now := common.GetTimestamp()
 	return db.Model(&ChainUSDTOrder{}).Where("top_up_id = ? AND next_check > ?", topUp.Id, now).Update("next_check", now).Error
@@ -162,34 +325,70 @@ func ApplyChainUSDTScan(ctx context.Context, scanned ChainUSDTOrder, through, he
 	now := common.GetTimestamp()
 	var topUp TopUp
 	var credited int
+	var creditedAsset, creditedAmount string
 	var reviews []ChainUSDTReceipt
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var order ChainUSDTOrder
 		if err := lockForUpdate(tx).Take(&order, scanned.TopUpID).Error; err != nil {
 			return err
 		}
+		network, err := chainUSDTNetwork(order.Network)
+		if err != nil {
+			return err
+		}
+		asset, err := chainPaymentAsset(network, order.PaymentAsset())
+		if err != nil {
+			return err
+		}
+		scannedNetwork, err := chainUSDTNetwork(scanned.Network)
+		if err != nil || scannedNetwork != network || scanned.PaymentAsset() != asset || scanned.Address != order.Address || scanned.WalletBranchID != order.WalletBranchID {
+			return ErrPaymentMethodMismatch
+		}
+		order.Network = network
+		order.Asset = asset
 		if order.NextBlock != scanned.NextBlock || order.NextCheck != scanned.NextCheck || order.NextCheck == 0 {
 			return nil
 		}
 		if err := lockForUpdate(tx).Take(&topUp, scanned.TopUpID).Error; err != nil {
 			return err
 		}
-		if topUp.PaymentProvider != PaymentProviderChainUSDT {
+		if topUp.PaymentProvider != PaymentProviderChainUSDT || strings.ToUpper(topUp.PaymentMethod) != asset {
 			return ErrPaymentMethodMismatch
 		}
-		quoted := decimal.New(order.PayCents, -2)
+		quoted := order.PaymentAmount()
+		if !quoted.IsPositive() {
+			return ErrInvalidTopUpQuota
+		}
+		expiryObserved := false
 		for _, transfer := range transfers {
-			receipt := ChainUSDTReceipt{TopUpID: topUp.Id, TxHash: transfer.Hash, LogIndex: transfer.Index, BlockNumber: transfer.Block, Amount: transfer.Amount.String(), Disposition: "amount_mismatch"}
+			receipt := ChainUSDTReceipt{TopUpID: topUp.Id, Network: network, Asset: asset, TxHash: transfer.Hash, LogIndex: transfer.Index, BlockNumber: transfer.Block, Amount: transfer.Amount.String(), Disposition: "amount_mismatch"}
 			if topUp.Status == common.TopUpStatusSuccess {
 				receipt.Disposition = "extra_payment"
 			} else {
-				closed, err := rejectClosedTopUpPaymentTx(tx, &topUp)
-				if err != nil {
-					return err
+				closed := false
+				if topUp.Status == common.TopUpStatusPending && transfer.Timestamp > 0 {
+					// Finality may arrive after the checkout deadline. A still-pending
+					// order is judged by its validated block time, never by scan time.
+					closed = transfer.Timestamp < topUp.CreateTime || transfer.Timestamp >= topUp.CreateTime+SubscriptionPendingOrderTTLSeconds
+					if transfer.Timestamp >= topUp.CreateTime+SubscriptionPendingOrderTTLSeconds {
+						expiryObserved = true
+						if topUp.PaymentReceivedAfterClose == 0 {
+							topUp.PaymentReceivedAfterClose = now
+							if err := tx.Model(&topUp).Update("payment_received_after_close", now).Error; err != nil {
+								return err
+							}
+						}
+					}
+				} else {
+					var err error
+					closed, err = rejectClosedTopUpPaymentTx(tx, &topUp)
+					if err != nil {
+						return err
+					}
 				}
 				if closed {
 					receipt.Disposition = "closed_order"
-					if topUp.Status == common.TopUpStatusPending {
+					if topUp.Status == common.TopUpStatusPending && transfer.Timestamp == 0 {
 						topUp.Status = common.TopUpStatusExpired
 					}
 				} else if transfer.Amount.Equal(quoted) {
@@ -215,6 +414,8 @@ func ApplyChainUSDTScan(ctx context.Context, scanned ChainUSDTOrder, through, he
 						return err
 					}
 					credited = order.Quota
+					creditedAsset = asset
+					creditedAmount = quoted.StringFixed(3)
 					order.PaidTx = transfer.Hash
 				}
 			}
@@ -222,6 +423,12 @@ func ApplyChainUSDTScan(ctx context.Context, scanned ChainUSDTOrder, through, he
 				order.ReviewRequired = true
 				order.ReviewTx = transfer.Hash
 				reviews = append(reviews, receipt)
+			}
+		}
+		if topUp.Status == common.TopUpStatusPending && (expiryObserved || now >= topUp.CreateTime+chainUSDTWatchSeconds && through >= head) {
+			topUp.Status = common.TopUpStatusExpired
+			if err := tx.Model(&topUp).Updates(map[string]any{"status": topUp.Status, "complete_time": now}).Error; err != nil {
+				return err
 			}
 		}
 		if through >= order.NextBlock {
@@ -243,14 +450,14 @@ func ApplyChainUSDTScan(ctx context.Context, scanned ChainUSDTOrder, through, he
 		return err
 	}
 	if credited > 0 {
-		syncCreditUserQuotaCache(topUp.UserId, credited, "USDT topup")
+		syncCreditUserQuotaCache(topUp.UserId, credited, "chain topup")
 		RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{
-			"quota": logger.FormatQuota(credited), "amount": fmt.Sprintf("%.2f USDT", topUp.Money),
+			"quota": logger.FormatQuota(credited), "amount": creditedAmount + " " + creditedAsset,
 		}), "", topUp.PaymentMethod, topUp.PaymentProvider)
 		UpgradeUserGroupOnTopup(topUp.UserId)
 	}
 	for _, review := range reviews {
-		common.SysError(fmt.Sprintf("PAYMENT_REVIEW_REQUIRED: USDT order=%s tx=%s log=%d disposition=%s", topUp.TradeNo, review.TxHash, review.LogIndex, review.Disposition))
+		common.SysError(fmt.Sprintf("PAYMENT_REVIEW_REQUIRED: network=%s asset=%s order=%s tx=%s log=%d disposition=%s", review.Network, review.Asset, topUp.TradeNo, review.TxHash, review.LogIndex, review.Disposition))
 	}
 	return nil
 }

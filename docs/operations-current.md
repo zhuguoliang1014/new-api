@@ -75,7 +75,7 @@ ssh aiproxy-main 'sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc'
 
 - BEpusdt 服务位于187 `/opt/bepusdt`，仅本机18085端口；New API通过主域名 `/_payments/bepusdt/api/v1/order/create-transaction` 的精确受限Nginx入口登记订单，后台不对外开放。
 - New API使用 `/opt/bepusdt/credentials/new-api.env`（0600）注入配置。`CHAIN_USDT_ENABLED` 控制新订单；暂停时保留 `CHAIN_USDT_BSC_RPC_URL` 供旧订单继续对账。令牌、RPC凭据和扩展公钥均不进入Git。
-- 当前真实收款仅BSC主网 USDT（BEP20），单笔1–100 USDT、订单30分钟；每单独立地址。TRC20/ERC20目前仅本地演示，生产不显示模拟收款地址。
+- 链上充值支持 BSC（USDT/USDC）、Ethereum（USDT/USDC）、Polygon PoS（USDT/USDC），保留 TRON USDT 接口。稳定币单笔0.001–1000、三位小数；订单30分钟；每单独立地址。实际开放以对应网络节点和核对过的分支公钥配置为准，TRON 必须独立提供195分支，未配置时禁用，生产不显示模拟收款地址。
 - 入账额度按CoinGecko USDT/CNY行情除以本站实时人民币充值单价（含充值分组倍率）计算，生成订单后锁定。报价缓存一分钟，行情超过五分钟或获取失败时停止新单，不影响旧单结算。旧 `CHAIN_USDT_USD_PER_USDT` 固定汇率不再使用。
-- BEpusdt签名通知只提前扫链，实际入账由New API核验BSC最终确认块、USDT合约、地址和金额后原子完成；重复回调不重复入账，错额/迟到/多付进入人工核对。地址自动追踪24小时，之后转账需人工核实。
+- BEpusdt签名通知只提前扫链，实际入账由New API核验对应网络最终确认块、USDT合约、地址和金额后原子完成；重复回调不重复入账，错额/迟到/多付进入人工核对。地址自动追踪24小时，之后转账需人工核实。
 - 2026-12-08发布前回执及限定配置恢复材料见本机受限运维目录 `~/.codex/operations/usdt-release-20261208/`；没有执行真实资金转账，首次小额实付及子地址归集仍需单独验收。

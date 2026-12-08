@@ -29,6 +29,58 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
+export type USDTNetworkId = 'bep20' | 'erc20' | 'polygon' | 'trc20'
+export type CryptoAssetId = 'USDT' | 'USDC'
+
+export interface CryptoAsset {
+  id: CryptoAssetId
+  symbol: string
+  enabled: boolean
+  precision: number
+  min: number
+  max: number
+}
+
+export interface USDTNetwork {
+  id: USDTNetworkId
+  name: string
+  label: string
+  enabled: boolean
+}
+
+export interface USDTOrder {
+  trade_no: string
+  // Older orders without a network belong to BEP20.
+  network?: USDTNetworkId
+  asset?: CryptoAssetId
+  address: string
+  amount: string
+  credit_usd: string
+  status: 'pending' | 'success' | 'expired' | 'canceled'
+  expires_at: number
+  tx_hash: string
+  review_required: boolean
+  review_tx: string
+}
+
+export interface USDTRechargeInfo {
+  enabled: boolean
+  rate: string
+  min: number
+  max: number
+  networks?: USDTNetwork[]
+  assets?: CryptoAsset[]
+  asset?: CryptoAssetId
+  precision?: number
+  asset_cny?: string
+  order: USDTOrder | null
+  usdt_cny?: string
+  cny_per_credit?: string
+  quote_source?: string
+  quote_updated_at?: number
+  rate_error?: boolean
+}
+
 /**
  * Standard API response types
  */
@@ -262,6 +314,8 @@ export interface TopupRecord {
   payment_exception?: boolean
   chain_review_required?: boolean
   chain_tx_hash?: string
+  chain_network?: USDTNetworkId
+  chain_asset?: CryptoAssetId
   /** Record ID */
   id: number
   /** User ID */

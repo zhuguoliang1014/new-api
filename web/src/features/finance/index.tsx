@@ -221,7 +221,7 @@ export function Finance(): React.JSX.Element {
                   {t('Expense management')}
                 </TabsTrigger>
                 <TabsTrigger className='h-8 flex-none' value='wallet'>
-                  {t('USDT wallet')}
+                  {t('Crypto wallet')}
                 </TabsTrigger>
                 <TabsTrigger className='h-8 flex-none' value='refunds'>
                   {t('Refund records')}
@@ -303,7 +303,7 @@ export function Finance(): React.JSX.Element {
                         onClick={() => newEntry('income', true)}
                       >
                         <ArrowDownLeft aria-hidden />
-                        {t('Receive USDT')}
+                        {t('Receive crypto')}
                       </Button>
                       <Button
                         variant='outline'
@@ -311,7 +311,7 @@ export function Finance(): React.JSX.Element {
                         onClick={() => newEntry('expense', true)}
                       >
                         <ArrowUpRight aria-hidden />
-                        {t('Spend USDT')}
+                        {t('Spend crypto')}
                       </Button>
                       <Button
                         variant='outline'

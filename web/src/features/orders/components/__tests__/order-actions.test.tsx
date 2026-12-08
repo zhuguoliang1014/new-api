@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -59,6 +60,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  cleanup()
   vi.useRealTimers()
   if (originalExecCommand) {
     Object.defineProperty(document, 'execCommand', originalExecCommand)
@@ -286,4 +288,101 @@ it('personal expired orders have no pay-again action', async () => {
   expect(
     screen.queryByRole('button', { name: '立即支付' })
   ).not.toBeInTheDocument()
+})
+
+it.each([
+  [undefined, 'https://bscscan.com/tx/chain-payment'],
+  ['bep20', 'https://bscscan.com/tx/chain-payment'],
+  ['erc20', 'https://etherscan.io/tx/chain-payment'],
+  ['trc20', 'https://tronscan.org/#/transaction/chain-payment'],
+  ['polygon', 'https://polygonscan.com/tx/chain-payment'],
+])(
+  'opens the correct explorer for a history record with network %s',
+  async (network, expectedURL) => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          items: [
+            {
+              ...order,
+              status: 'success',
+              chain_network: network,
+              chain_tx_hash: 'chain-payment',
+              payment_provider: 'chain_usdt',
+              payment_method: 'usdt',
+            },
+          ],
+          total: 1,
+        },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <BillingHistoryList userOnly />
+      </QueryClientProvider>
+    )
+    const link = await screen.findByRole('link', { name: '查看交易' })
+    expect(link).toHaveAttribute('href', expectedURL)
+  }
+)
+
+it('preserves three payment decimals and six credit decimals in USDT history', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            ...order,
+            status: 'success',
+            payment_provider: 'chain_usdt',
+            payment_method: 'usdt',
+            payment_currency: 'USDT',
+            money: 0.001,
+            amount: 0.006658,
+          },
+        ],
+        total: 1,
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <BillingHistoryList userOnly />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('0.001 USDT')).toBeVisible()
+  expect(screen.getByText('$0.006658')).toBeVisible()
+})
+
+it('shows USDC history payments with their actual currency and sub-cent wallet credit', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            ...order,
+            status: 'success',
+            payment_provider: 'chain_usdt',
+            payment_method: 'usdt',
+            chain_asset: 'USDC',
+            payment_currency: 'USDC',
+            money: 0.001,
+            amount: 0.006658,
+          },
+        ],
+        total: 1,
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <BillingHistoryList userOnly />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('0.001 USDC')).toBeVisible()
+  expect(screen.getByText('USDC')).toBeVisible()
+  expect(screen.getByText('$0.006658')).toBeVisible()
 })

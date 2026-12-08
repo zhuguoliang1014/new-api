@@ -394,6 +394,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := MigrateChainUSDTNetwork(DB); err != nil {
+		return fmt.Errorf("migrate USDT networks: %w", err)
+	}
 	if err := InitializeUserAuthVersions(); err != nil {
 		return err
 	}

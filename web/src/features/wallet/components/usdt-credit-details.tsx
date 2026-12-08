@@ -21,9 +21,10 @@ import { useTranslation } from 'react-i18next'
 
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
 
 export function USDTCreditDetails(props: {
+  asset?: string
+  precision?: number
   rate: number | null
   min?: number
   max?: number
@@ -54,7 +55,7 @@ export function USDTCreditDetails(props: {
           <dt className='text-muted-foreground text-xs'>{t('Credit rate')}</dt>
           <dd className='mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 tabular-nums'>
             <span className='text-xl font-semibold'>
-              1 <span className='text-sm'>USDT</span>
+              1 <span className='text-sm'>{props.asset ?? 'USDT'}</span>
             </span>
             <span className='text-muted-foreground text-xs'>=</span>
             <span className='text-xl font-semibold'>
@@ -70,7 +71,7 @@ export function USDTCreditDetails(props: {
           </dd>
           {props.cnyRate && !props.locked && (
             <p className='text-muted-foreground mt-2 text-[11px] leading-5'>
-              USDT/CNY · {props.cnyRate}
+              {props.asset ?? 'USDT'}/CNY · {props.cnyRate}
             </p>
           )}
           {props.cnyPerCredit && !props.locked && (
@@ -91,8 +92,12 @@ export function USDTCreditDetails(props: {
             {t('Minimum deposit')}
           </dt>
           <dd className='mt-2 text-xl font-semibold tabular-nums'>
-            {props.min === undefined ? '—' : formatNumber(props.min, locale)}{' '}
-            <span className='text-xs font-normal'>USDT</span>
+            {props.min === undefined
+              ? '—'
+              : props.min.toLocaleString(locale, {
+                  maximumFractionDigits: props.precision ?? 3,
+                })}{' '}
+            <span className='text-xs font-normal'>{props.asset ?? 'USDT'}</span>
           </dd>
         </div>
         <div className='py-4'>
@@ -100,8 +105,12 @@ export function USDTCreditDetails(props: {
             {t('Maximum per order')}
           </dt>
           <dd className='mt-2 text-xl font-semibold tabular-nums'>
-            {props.max === undefined ? '—' : formatNumber(props.max, locale)}{' '}
-            <span className='text-xs font-normal'>USDT</span>
+            {props.max === undefined
+              ? '—'
+              : props.max.toLocaleString(locale, {
+                  maximumFractionDigits: props.precision ?? 3,
+                })}{' '}
+            <span className='text-xs font-normal'>{props.asset ?? 'USDT'}</span>
           </dd>
         </div>
         <div className='py-4'>
@@ -113,7 +122,12 @@ export function USDTCreditDetails(props: {
             className='mt-2 text-xl font-semibold tabular-nums'
           >
             {props.estimate !== null
-              ? formatCurrencyFromUSD(props.estimate)
+              ? formatCurrencyFromUSD(props.estimate, {
+                  digitsLarge: 6,
+                  digitsSmall: 6,
+                  minimumNonZero: 0.000001,
+                  locale,
+                })
               : '—'}
           </dd>
         </div>
@@ -121,14 +135,14 @@ export function USDTCreditDetails(props: {
       <div className='flex flex-col gap-3 px-4 pb-4 sm:px-5 sm:pb-5'>
         {props.quoteError && (
           <p role='status' className='text-destructive text-xs'>
-            {t('Could not load USDT exchange rate')}
+            {t('Could not load exchange rate')}
           </p>
         )}
         <p className='text-muted-foreground flex items-start gap-1.5 text-[11px] leading-5'>
           <Clock3 className='mt-0.5 size-3.5 shrink-0' aria-hidden='true' />
           <span>
             {props.locked
-              ? t('Quote')
+              ? t('Credit rate')
               : props.source ||
                 (props.preview ? t('Simulated quote') : t('Server quote'))}
             {!props.locked &&

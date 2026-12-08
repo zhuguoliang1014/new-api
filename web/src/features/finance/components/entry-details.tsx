@@ -87,7 +87,8 @@ export function FinanceEntryDetails(props: {
   const canReconcile =
     props.canWrite &&
     data?.entry.source === 'payment' &&
-    data.entry.currency !== 'USDT'
+    !data.entry.wallet_amount &&
+    !['USDT', 'USDC'].includes(data.entry.currency)
   return (
     <Dialog
       open
@@ -112,7 +113,7 @@ export function FinanceEntryDetails(props: {
               [
                 t('Amount'),
                 data.entry.wallet_amount
-                  ? `${data.entry.wallet_amount} USDT`
+                  ? `${data.entry.wallet_amount} ${data.entry.currency || 'USDT'}`
                   : `${data.entry.currency} ${(data.entry.amount_cents / 100).toFixed(2)}`,
               ],
               ...(data.entry.kind === 'wallet_exchange'

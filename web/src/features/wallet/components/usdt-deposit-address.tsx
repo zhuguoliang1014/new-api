@@ -25,6 +25,7 @@ export function USDTDepositAddress(props: {
   address: string
   network: string
   amount?: string
+  asset?: string
   preview: boolean
 }) {
   const { t } = useTranslation()
@@ -36,7 +37,9 @@ export function USDTDepositAddress(props: {
             value={props.address}
             size={192}
             marginSize={4}
-            title={t('USDT deposit address')}
+            title={t('{{asset}} deposit address', {
+              asset: props.asset ?? 'USDT',
+            })}
           />
         </div>
         <p className='text-muted-foreground text-[11px]'>
@@ -45,7 +48,8 @@ export function USDTDepositAddress(props: {
       </div>
       <div className='flex min-w-0 flex-col gap-3'>
         <p className='text-muted-foreground text-xs'>
-          {t('USDT deposit address')} · {props.network}
+          {t('{{asset}} deposit address', { asset: props.asset ?? 'USDT' })} ·{' '}
+          {props.network}
         </p>
         <p className='bg-muted/30 rounded-md border px-3 py-3 font-mono text-xs leading-6 break-all select-all sm:text-sm'>
           {props.address}
@@ -75,7 +79,10 @@ export function USDTDepositAddress(props: {
               {t('Amount Due')}
             </span>
             <span className='text-xl font-semibold tabular-nums'>
-              {props.amount} <span className='text-xs font-medium'>USDT</span>
+              {props.amount}{' '}
+              <span className='text-xs font-medium'>
+                {props.asset ?? 'USDT'}
+              </span>
             </span>
           </div>
         )}

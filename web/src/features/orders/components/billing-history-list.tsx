@@ -48,7 +48,9 @@ import {
   getPaymentMethodName,
   getStatusConfig,
 } from '@/features/wallet/lib/billing'
+import { getUSDTTransactionURL } from '@/features/wallet/lib/usdt'
 import type { TopupRecord } from '@/features/wallet/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { getSelf } from '@/lib/api'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
@@ -67,7 +69,8 @@ export function BillingHistoryList({
   scrollAreaClassName = 'h-[500px] pr-4',
   userOnly = false,
 }: BillingHistoryListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const {
     records,
     total,
@@ -235,6 +238,7 @@ export function BillingHistoryList({
               {records.map((record) => {
                 const status = getStatusConfig(record.status)
                 const isSubscription = record.order_type === 'subscription'
+                const isCrypto = record.payment_provider === 'chain_usdt'
                 const orderTitle =
                   record.order_title?.trim() ||
                   (isSubscription ? t('Subscription') : t('Quota Top-up'))
@@ -288,17 +292,20 @@ export function BillingHistoryList({
                         {record.chain_tx_hash && (
                           <a
                             className='text-primary text-xs underline'
-                            href={`https://bscscan.com/tx/${record.chain_tx_hash}`}
+                            href={getUSDTTransactionURL(
+                              record.chain_network ?? 'bep20',
+                              record.chain_tx_hash
+                            )}
                             target='_blank'
                             rel='noreferrer'
                           >
-                            {t('View transaction on BscScan')}
+                            {t('View transaction')}
                           </a>
                         )}
                         {record.chain_review_required && (
                           <p role='alert' className='text-destructive text-xs'>
                             {t(
-                              'A USDT transfer needs review. Contact support with the order number and transaction hash.'
+                              'A crypto transfer needs review. Contact support with the order number and transaction hash.'
                             )}
                           </p>
                         )}
@@ -339,7 +346,11 @@ export function BillingHistoryList({
                           {t('Payment Method')}
                         </Label>
                         <div className='text-sm font-medium'>
-                          {getPaymentMethodName(record.payment_method, t)}
+                          {isCrypto
+                            ? (record.chain_asset ??
+                              record.payment_currency ??
+                              'USDT')
+                            : getPaymentMethodName(record.payment_method, t)}
                         </div>
                       </div>
                       <div className='space-y-1'>
@@ -348,9 +359,11 @@ export function BillingHistoryList({
                         </Label>
                         <div className='text-sm font-semibold'>
                           {formatCurrencyFromUSD(record.amount, {
-                            digitsLarge: 2,
-                            digitsSmall: 2,
+                            digitsLarge: isCrypto ? 6 : 2,
+                            digitsSmall: isCrypto ? 6 : 2,
+                            minimumNonZero: isCrypto ? 0.000001 : undefined,
                             abbreviate: false,
+                            locale,
                           })}
                         </div>
                       </div>
@@ -359,7 +372,11 @@ export function BillingHistoryList({
                           {t('Payment')}
                         </Label>
                         <div className='text-sm font-semibold'>
-                          {formatNumber(record.money)}
+                          {isCrypto
+                            ? record.money.toLocaleString(locale, {
+                                maximumFractionDigits: 3,
+                              })
+                            : formatNumber(record.money)}
                           {record.payment_currency
                             ? ` ${record.payment_currency}`
                             : ''}

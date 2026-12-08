@@ -16,46 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export const USDT_PREVIEW_NETWORKS = [
-  {
-    id: 'bep20',
-    name: 'BNB Smart Chain',
-    label: 'BEP20',
-    address: '0x0000000000000000000000000000000000000000',
-  },
-  {
-    id: 'trc20',
-    name: 'TRON',
-    label: 'TRC20',
-    address: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',
-  },
-  {
-    id: 'erc20',
-    name: 'Ethereum',
-    label: 'ERC20',
-    address: '0x0000000000000000000000000000000000000000',
-  },
-] as const
+import type { CryptoAsset, USDTNetworkId, USDTOrder } from '../types'
 
-export const USDT_PREVIEW_INFO = {
-  enabled: true,
-  rate: '0',
-  min: 1,
-  max: 100,
-  order: null,
+export function getCryptoPreviewAddress(network: USDTNetworkId): string {
+  return network === 'trc20'
+    ? 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'
+    : '0x0000000000000000000000000000000000000000'
 }
 
 export function createUSDTPreviewOrder(
   amount: string,
-  network: (typeof USDT_PREVIEW_NETWORKS)[number],
+  network: USDTNetworkId,
+  asset: CryptoAsset,
   rate: string
-) {
+): USDTOrder {
   return {
-    trade_no: `LOCAL-PREVIEW-${network.label}-${Date.now()}`,
-    address: network.address,
-    amount: Number(amount).toFixed(2),
-    credit_usd: (Number(amount) * Number(rate)).toFixed(2),
-    status: 'pending' as const,
+    trade_no: `LOCAL-PREVIEW-${network}-${asset.id}-${Date.now()}`,
+    network,
+    asset: asset.id,
+    address: getCryptoPreviewAddress(network),
+    amount: Number(amount).toFixed(asset.precision),
+    credit_usd: (Number(amount) * Number(rate)).toFixed(6),
+    status: 'pending',
     expires_at: Math.floor(Date.now() / 1000) + 1800,
     tx_hash: '',
     review_required: false,

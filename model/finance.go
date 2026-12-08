@@ -106,6 +106,7 @@ type FinanceAttachment struct {
 
 type FinanceInput struct {
 	Kind         string `json:"kind"`
+	Currency     string `json:"currency,omitempty"`
 	Month        string `json:"month"`
 	Date         string `json:"date"`
 	AmountCents  int64  `json:"amount_cents"`
@@ -183,6 +184,16 @@ func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 	in.Note, in.Reason = strings.TrimSpace(in.Note), strings.TrimSpace(in.Reason)
 	in.SourceRef = strings.TrimSpace(in.SourceRef)
 	wallet := in.WalletAmount != "" || in.Kind == "wallet_exchange"
+	in.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
+	if in.Currency == "" {
+		in.Currency = "CNY"
+		if wallet {
+			in.Currency = "USDT"
+		}
+	}
+	if (wallet && !financeCryptoCurrency(in.Currency)) || (!wallet && in.Currency != "CNY") {
+		return financeInvalid("Invalid financial currency")
+	}
 	if !FinanceMonthValid(in.Month) || in.AmountCents < 0 || (!wallet && in.Kind != "opening_balance" && in.AmountCents == 0) || in.AmountCents > financeMaxCents {
 		return financeInvalid("Invalid financial month or amount")
 	}
@@ -239,13 +250,9 @@ func normalizeFinanceInput(in *FinanceInput, historical bool) error {
 }
 
 func financeEntryFromInput(in FinanceInput) FinanceEntry {
-	currency := "CNY"
-	if in.WalletAmount != "" {
-		currency = "USDT"
-	}
 	return FinanceEntry{Kind: in.Kind, Month: in.Month, Date: in.Date, AmountCents: in.AmountCents, FeeCents: in.FeeCents,
 		WalletAmount: in.WalletAmount, WalletRef: in.WalletRef,
-		FeeConfirmed: true, Currency: currency, Method: in.Method, Category: strings.TrimSpace(in.Category),
+		FeeConfirmed: true, Currency: in.Currency, Method: in.Method, Category: strings.TrimSpace(in.Category),
 		Counterparty: strings.TrimSpace(in.Counterparty), Payer: strings.TrimSpace(in.Payer), Note: in.Note,
 		RelatedID: in.RelatedID, SourceRef: in.SourceRef, Source: "manual"}
 }
@@ -388,7 +395,7 @@ func SaveFinanceEntry(id, actor int, in FinanceInput) (*FinanceEntry, error) {
 			return err
 		}
 		if entry.WalletAmount != "" {
-			if err := validateFinanceWalletBalance(tx); err != nil {
+			if err := validateFinanceWalletBalance(tx, entry.Currency); err != nil {
 				return err
 			}
 		}
@@ -431,7 +438,7 @@ func VoidFinanceEntry(id, actor, version int, reason string) error {
 			return err
 		}
 		if entry.WalletAmount != "" {
-			if err := validateFinanceWalletBalance(tx); err != nil {
+			if err := validateFinanceWalletBalance(tx, entry.Currency); err != nil {
 				return err
 			}
 		}

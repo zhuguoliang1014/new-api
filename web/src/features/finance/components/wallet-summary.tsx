@@ -39,7 +39,7 @@ export function FinanceWalletSummary({
       aria-label={t('Period-end balances')}
       className='bg-card flex flex-wrap items-center justify-between gap-4 rounded-xl border px-4 py-4 sm:px-5'
     >
-      <dl className='grid min-w-0 flex-1 grid-cols-2 gap-3 sm:max-w-md sm:gap-8'>
+      <dl className='grid min-w-0 flex-1 grid-cols-2 gap-3 sm:gap-8 lg:grid-cols-4'>
         <div className='min-w-0'>
           <dt className='text-muted-foreground text-sm font-medium'>
             {t('CNY balance at period end')}
@@ -48,17 +48,23 @@ export function FinanceWalletSummary({
             {financeMoney(summary.cny_balance_cents ?? 0, locale)}
           </dd>
         </div>
-        <div className='min-w-0 border-l pl-3 sm:pl-8'>
-          <dt className='text-muted-foreground text-sm font-medium'>
-            {t('USDT balance at period end')}
-          </dt>
-          <dd className='mt-1 text-2xl font-semibold break-all tabular-nums'>
-            {summary.wallet?.balance ?? '0'}{' '}
-            <span className='text-muted-foreground text-sm font-medium'>
-              USDT
-            </span>
-          </dd>
-        </div>
+        {(['USDT', 'USDC'] as const).map((asset) => (
+          <div key={asset} className='min-w-0 border-l pl-3 sm:pl-8'>
+            <dt className='text-muted-foreground text-sm font-medium'>
+              {asset === 'USDT'
+                ? t('USDT balance at period end')
+                : t('{{asset}} balance at period end', { asset })}
+            </dt>
+            <dd className='mt-1 text-2xl font-semibold break-all tabular-nums'>
+              {summary.crypto_balances?.[asset] ??
+                (asset === 'USDT' ? summary.wallet?.balance : undefined) ??
+                '0'}{' '}
+              <span className='text-muted-foreground text-sm font-medium'>
+                {asset}
+              </span>
+            </dd>
+          </div>
+        ))}
       </dl>
       {children}
     </section>

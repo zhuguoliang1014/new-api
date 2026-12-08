@@ -125,13 +125,14 @@ func rejectClosedTopUpPaymentTx(tx *gorm.DB, order *TopUp) (bool, error) {
 }
 
 // Expire pending wallet orders too; subscription billing rows are closed
-// atomically by the subscription pass before this pass runs.
+// atomically by the subscription pass before this pass runs. Chain orders keep
+// their pending state until the scanner can judge finalized inclusion times.
 func ExpirePendingTopUpOrders(cutoff int64, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	var orders []TopUp
-	if err := DB.Where("status = ? AND create_time <= ? AND NOT EXISTS (SELECT 1 FROM subscription_orders WHERE subscription_orders.trade_no = top_ups.trade_no)", common.TopUpStatusPending, cutoff).Order("id asc").Limit(limit).Find(&orders).Error; err != nil {
+	if err := DB.Where("status = ? AND create_time <= ? AND (payment_provider IS NULL OR payment_provider <> ?) AND NOT EXISTS (SELECT 1 FROM subscription_orders WHERE subscription_orders.trade_no = top_ups.trade_no)", common.TopUpStatusPending, cutoff, PaymentProviderChainUSDT).Order("id asc").Limit(limit).Find(&orders).Error; err != nil {
 		return 0, err
 	}
 	changed := 0
@@ -142,7 +143,7 @@ func ExpirePendingTopUpOrders(cutoff int64, limit int) (int, error) {
 			if err := lockForUpdate(tx).Where("trade_no = ?", o.TradeNo).First(&locked).Error; err != nil {
 				return err
 			}
-			if locked.Status != common.TopUpStatusPending || locked.CreateTime > cutoff {
+			if locked.Status != common.TopUpStatusPending || locked.CreateTime > cutoff || locked.PaymentProvider == PaymentProviderChainUSDT {
 				return nil
 			}
 			if err := tx.Model(&locked).Updates(map[string]any{"status": common.TopUpStatusExpired, "complete_time": common.GetTimestamp()}).Error; err != nil {

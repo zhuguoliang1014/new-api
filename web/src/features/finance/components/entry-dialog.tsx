@@ -50,7 +50,7 @@ const schema = z.object({
   date: z.string(),
   month: z.string().regex(/^\d{4}-\d{2}$/, 'Invalid financial month or amount'),
   amount: z.string(),
-  currency: z.enum(['CNY', 'USDT']),
+  currency: z.enum(['CNY', 'USDT', 'USDC']),
   wallet_amount: z.string(),
   wallet_ref: z.string().max(120),
   fee: z
@@ -82,16 +82,21 @@ export function FinanceEntryDialog(props: {
   const exchange = props.kind === 'wallet_exchange'
   const chooseCurrency =
     !entry &&
-    (opening ||
+    (props.wallet ||
+      opening ||
       (!props.wallet && (props.kind === 'income' || props.kind === 'expense')))
   const initialWallet = props.wallet || !!entry?.wallet_amount
+  let initialCurrency: Form['currency'] = initialWallet ? 'USDT' : 'CNY'
+  if (entry && ['CNY', 'USDT', 'USDC'].includes(entry.currency)) {
+    initialCurrency = entry.currency as Form['currency']
+  }
   const form = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: {
       date: entry?.date ?? financeToday(),
       month: entry?.month ?? financeToday().slice(0, 7),
       amount: entry ? (entry.amount_cents / 100).toFixed(2) : '',
-      currency: initialWallet ? 'USDT' : 'CNY',
+      currency: initialCurrency,
       wallet_amount: entry?.wallet_amount ?? '',
       wallet_ref: entry?.wallet_ref ?? '',
       fee: ((entry?.fee_cents ?? 0) / 100).toFixed(2),
@@ -107,17 +112,23 @@ export function FinanceEntryDialog(props: {
     },
   })
   const currency = useWatch({ control: form.control, name: 'currency' })
-  const wallet = currency === 'USDT'
+  const wallet = currency !== 'CNY'
   const walletSpend = wallet && props.kind === 'expense'
   const walletReceipt = wallet && props.kind === 'income'
   const needsCNY = !wallet || exchange
   let title = financeKindLabel(t, props.kind)
   if (entry) title = t('Edit financial entry')
-  else if (walletReceipt) title = t('Record USDT receipt')
-  else if (walletSpend) title = t('Record USDT expense')
+  else if (walletReceipt) {
+    title = t('Record {{asset}} receipt', { asset: currency })
+  } else if (walletSpend) {
+    title = t('Record {{asset}} expense', { asset: currency })
+  }
   let description: string | undefined
   if (exchange) {
-    description = t('Enter the USDT debited and the CNY received after fees.')
+    description = t(
+      'Enter the {{asset}} debited and the CNY received after fees.',
+      { asset: currency }
+    )
   } else if (opening) {
     description = t(
       'Enter the actual balance at the start of the selected day.'
@@ -144,7 +155,11 @@ export function FinanceEntryDialog(props: {
       (!/^\d{1,10}(\.\d{1,18})?$/.test(values.wallet_amount.trim()) ||
         (!opening && !/[1-9]/.test(values.wallet_amount)))
     ) {
-      setError(t('Enter a positive USDT amount with up to 18 decimal places'))
+      setError(
+        t('Enter a positive {{asset}} amount with up to 18 decimal places', {
+          asset: currency,
+        })
+      )
       return
     }
     if (
@@ -240,17 +255,22 @@ export function FinanceEntryDialog(props: {
               className='w-full'
               {...form.register('currency')}
             >
-              <NativeSelectOption value='CNY'>CNY</NativeSelectOption>
+              {!exchange && (
+                <NativeSelectOption value='CNY'>CNY</NativeSelectOption>
+              )}
               <NativeSelectOption value='USDT'>USDT</NativeSelectOption>
+              <NativeSelectOption value='USDC'>USDC</NativeSelectOption>
             </NativeSelect>
           </div>
         )}
         {wallet && (
           <div className='grid gap-2'>
             <Label htmlFor='finance-usdt'>
-              {opening && 'USDT'}
+              {opening && currency}
               {!opening &&
-                (walletReceipt ? t('USDT received') : t('USDT debited'))}
+                (walletReceipt
+                  ? t('{{asset}} received', { asset: currency })
+                  : t('{{asset}} debited', { asset: currency }))}
             </Label>
             <Input
               id='finance-usdt'

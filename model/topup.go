@@ -55,6 +55,8 @@ type TopUpRecord struct {
 
 	ChainReviewRequired bool   `json:"chain_review_required,omitempty"`
 	ChainTxHash         string `json:"chain_tx_hash,omitempty"`
+	ChainNetwork        string `json:"chain_network,omitempty"`
+	ChainAsset          string `json:"chain_asset,omitempty"`
 }
 
 const (
@@ -147,7 +149,7 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 
 	if len(chainIDs) > 0 {
 		var chainOrders []ChainUSDTOrder
-		if err := DB.Select("top_up_id", "review_required", "paid_tx", "review_tx").Where("top_up_id IN ?", chainIDs).Find(&chainOrders).Error; err != nil {
+		if err := DB.Select("top_up_id", "network", "asset", "quota", "pay_amount", "pay_cents", "pay_millis", "review_required", "paid_tx", "review_tx").Where("top_up_id IN ?", chainIDs).Find(&chainOrders).Error; err != nil {
 			common.SysError("failed to load USDT top-up details: " + err.Error())
 		} else {
 			byID := make(map[int]ChainUSDTOrder, len(chainOrders))
@@ -155,7 +157,15 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 				byID[order.TopUpID] = order
 			}
 			for i := range records {
-				order := byID[records[i].Id]
+				order, ok := byID[records[i].Id]
+				if !ok {
+					continue
+				}
+				records[i].ChainNetwork = order.PaymentNetwork()
+				records[i].ChainAsset = order.PaymentAsset()
+				records[i].PaymentCurrency = order.PaymentAsset()
+				records[i].Amount = decimal.NewFromInt(int64(order.Quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).InexactFloat64()
+				records[i].Money = order.PaymentAmount().InexactFloat64()
 				records[i].ChainReviewRequired = order.ReviewRequired
 				records[i].ChainTxHash = order.PaidTx
 				if order.ReviewTx != "" {
@@ -260,7 +270,10 @@ func inferPaymentCurrency(paymentMethod string, paymentProvider string) string {
 	}
 	switch {
 	case provider == PaymentProviderChainUSDT:
-		return "USDT"
+		if method == "" {
+			return "USDT"
+		}
+		return strings.ToUpper(method)
 	case provider == PaymentProviderEpay || method == PaymentMethodAlipay || method == "wxpay":
 		return "CNY"
 	case provider == PaymentProviderStripe || method == PaymentMethodStripe:

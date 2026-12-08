@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -97,6 +104,7 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => {
+  cleanup()
   clients.forEach((client) => client.clear())
   clients.length = 0
   useAuthStore.getState().auth.setUser(null)
@@ -149,10 +157,10 @@ it('records a USDT receipt without requiring a CNY value or conversion', async (
     .spyOn(api, 'request')
     .mockResolvedValue({ data: { success: true, data: { id: 5 } } })
   renderFinance()
-  await user.click(await screen.findByRole('tab', { name: 'USDT wallet' }))
+  await user.click(await screen.findByRole('tab', { name: 'Crypto wallet' }))
   expect(screen.getByText('USDT balance at period end')).toBeVisible()
   expect(screen.getByText('CNY balance at period end')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Receive USDT' }))
+  await user.click(screen.getByRole('button', { name: 'Receive crypto' }))
   const dialog = await screen.findByRole('dialog', {
     name: 'Record USDT receipt',
   })
@@ -552,4 +560,123 @@ it('parses quoted historical rows and preserves net income without inventing fee
   expect(() => parseFinanceCSV(`${financeCSVHeader}\n"unclosed`)).toThrow()
   expect(financeCents('10.06')).toBe(1006)
   expect(financeCents('1e5')).toBeNull()
+})
+
+it('shows each stablecoin balance separately and keeps USDC ledger amounts in the original currency', async () => {
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/report')
+        ? {
+            ...report,
+            summary: {
+              ...report.summary,
+              crypto_balances: { USDT: '12.345', USDC: '67.890123' },
+            },
+          }
+        : {
+            items: [
+              {
+                id: 88,
+                kind: 'income',
+                currency: 'USDC',
+                wallet_amount: '0.006658',
+                amount_cents: 0,
+                date: '2026-12-08',
+                month: '2026-12',
+                source: 'payment',
+                fee_cents: null,
+                source_ref: 'USDC-LEDGER',
+              },
+            ],
+            total: 1,
+          },
+    },
+  }))
+  renderFinance()
+  await userEvent.click(
+    await screen.findByRole('tab', { name: 'Crypto wallet' })
+  )
+  expect(screen.getByText('12.345')).toBeVisible()
+  expect(screen.getByText('67.890123')).toBeVisible()
+  expect(await screen.findByText('+0.006658 USDC')).toBeVisible()
+})
+
+it.each([
+  ['Receive crypto', 'Record USDC receipt', 'USDC received', 'income'],
+  ['Spend crypto', 'Record USDC expense', 'USDC debited', 'expense'],
+  ['Convert to CNY', 'Convert to CNY', 'USDC debited', 'wallet_exchange'],
+])(
+  'submits explicit USDC currency when using %s',
+  async (button, title, amountLabel, kind) => {
+    const request = vi
+      .spyOn(api, 'request')
+      .mockResolvedValue({ data: { success: true, data: { id: 89 } } })
+    renderFinance()
+    await userEvent.click(
+      await screen.findByRole('tab', { name: 'Crypto wallet' })
+    )
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.selectOptions(
+      within(dialog).getByLabelText('Currency'),
+      'USDC'
+    )
+    expect(screen.getByRole('dialog', { name: title })).toBeVisible()
+    await userEvent.type(within(dialog).getByLabelText(amountLabel), '0.006658')
+    if (kind === 'wallet_exchange') {
+      await userEvent.type(
+        within(dialog).getByLabelText('CNY actually received'),
+        '0.04'
+      )
+    }
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            currency: 'USDC',
+            kind,
+            wallet_amount: '0.006658',
+            amount_cents: kind === 'wallet_exchange' ? 4 : 0,
+          }),
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+  }
+)
+
+it('shows USDC in entry details and does not offer CNY reconciliation for crypto receipts', async () => {
+  const entry = {
+    id: 90,
+    kind: 'income',
+    currency: 'USDC',
+    wallet_amount: '0.006658',
+    amount_cents: 0,
+    date: '2026-12-08',
+    month: '2026-12',
+    source: 'payment',
+    fee_cents: null,
+  }
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    let data: unknown = { items: [entry], total: 1 }
+    if (url.endsWith('/report')) data = report
+    else if (url.endsWith('/90')) data = { entry, attachments: [], audits: [] }
+    return { data: { success: true, data } }
+  })
+  renderFinance()
+  await userEvent.click(
+    await screen.findByRole('tab', { name: 'Crypto wallet' })
+  )
+  await userEvent.click(await screen.findByRole('button', { name: 'Details' }))
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Financial entry details',
+  })
+  expect(await within(dialog).findByText('0.006658 USDC')).toBeVisible()
+  expect(
+    within(dialog).queryByText('Reconcile payment')
+  ).not.toBeInTheDocument()
 })

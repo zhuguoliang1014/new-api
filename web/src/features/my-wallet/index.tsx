@@ -90,11 +90,8 @@ export function MyWallet(props: MyWalletProps) {
                   },
                   {
                     value: 'usdt',
-                    title: t('USDT recharge'),
-                    hint:
-                      props.previewUSDT && import.meta.env.DEV
-                        ? 'TRC20 · ERC20 · BEP20'
-                        : 'BNB Smart Chain · BEP20',
+                    title: t('Crypto recharge'),
+                    hint: 'BSC · Ethereum · Polygon PoS',
                     icon: Wallet,
                   },
                   {

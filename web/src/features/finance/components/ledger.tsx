@@ -258,7 +258,7 @@ export function FinanceLedger(props: {
                     return (
                       <span className='tabular-nums'>
                         {row.kind === 'opening_balance' ? '' : sign}
-                        {row.wallet_amount} USDT
+                        {row.wallet_amount} {row.currency || 'USDT'}
                       </span>
                     )
                   }

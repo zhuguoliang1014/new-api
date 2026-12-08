@@ -1,4 +1,4 @@
-// Package chainpay reads finalized USDT transfers without holding signing keys.
+// Package chainpay reads finalized asset transfers without holding signing keys.
 package chainpay
 
 import (
@@ -11,46 +11,75 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/btcsuite/btcd/btcutil/base58"
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
 	"github.com/shopspring/decimal"
 	"golang.org/x/crypto/sha3"
 )
 
 const (
-	USDTContract  = "0x55d398326f99059ff775485246999027b3197955"
-	transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+	USDTContract = "0x55d398326f99059ff775485246999027b3197955"
+	// EthereumUSDTContract is the mainnet contract published by Tether:
+	// https://tether.to/en/supported-protocols/
+	EthereumUSDTContract = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+	transferTopic        = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 )
 
 type BSC struct {
 	endpoint string
 	http     *http.Client
+	spec     assetSpec
 }
 
 func NewBSC(endpoint string) (*BSC, error) {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return nil, errors.New("USDT RPC requires an HTTPS URL")
+	client, err := newRPCClient(endpoint)
+	if err != nil {
+		return nil, err
 	}
-	return &BSC{endpoint: endpoint, http: &http.Client{
-		Timeout:       8 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	spec, _ := assetDefinition(NetworkBSC, AssetUSDT)
+	return &BSC{endpoint: endpoint, http: client, spec: spec}, nil
+}
+
+// Ethereum shares the EVM RPC implementation with BSC, with mainnet chain ID 1,
+// Tether's ERC20 contract, six decimals and a 30-minute finality freshness limit.
+type Ethereum struct{ BSC }
+
+func NewEthereum(endpoint string) (*Ethereum, error) {
+	b, err := NewBSC(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	b.spec, _ = assetDefinition(NetworkEthereum, AssetUSDT)
+	return &Ethereum{BSC: *b}, nil
 }
 
 // DepositAddress derives a child of the dedicated external EVM wallet branch.
 func DepositAddress(publicBranch string, index uint32) (string, error) {
+	return DepositAddressForNetwork(publicBranch, index, NetworkBSC)
+}
+
+// DepositAddressForNetwork derives a child of exactly the supplied public
+// external branch. TRON encodes that same child key as Base58Check(0x41 ||
+// keccak20). An EVM branch therefore remains on its nonstandard-for-TRON path;
+// no automatic switch to coin type 195 takes place. A native TRON branch may
+// instead be supplied explicitly. Ancestor coin types cannot be proven from an
+// xpub. Callers must configure CHAIN_USDT_TRON_XPUB without an EVM fallback.
+func DepositAddressForNetwork(publicBranch string, index uint32, network string) (string, error) {
+	network, err := normalizeNetwork(network)
+	if err != nil {
+		return "", err
+	}
 	if !strings.HasPrefix(publicBranch, "xpub") || index == 0 || index >= hdkeychain.HardenedKeyStart {
 		return "", errors.New("invalid USDT wallet branch or address index")
 	}
 	key, err := hdkeychain.NewKeyFromString(publicBranch)
 	if err != nil || key.IsPrivate() || key.Depth() != 4 || key.ChildIndex() != 0 {
-		return "", errors.New("USDT wallet requires a public external branch at m/44'/60'/account'/0")
+		return "", errors.New("USDT wallet requires a public external branch at m/44'/coin'/account'/0")
 	}
 	child, err := key.Derive(index)
 	if err != nil {
@@ -62,7 +91,11 @@ func DepositAddress(publicBranch string, index uint32) (string, error) {
 	}
 	hash := sha3.NewLegacyKeccak256()
 	hash.Write(publicKey.SerializeUncompressed()[1:])
-	return "0x" + hex.EncodeToString(hash.Sum(nil)[12:]), nil
+	payload := hash.Sum(nil)[12:]
+	if network == NetworkTRON {
+		return base58.CheckEncode(payload, 0x41), nil
+	}
+	return "0x" + hex.EncodeToString(payload), nil
 }
 
 func (b *BSC) call(ctx context.Context, method string, params []any, result any) error {
@@ -84,15 +117,16 @@ func (b *BSC) call(ctx context.Context, method string, params []any, result any)
 		return fmt.Errorf("%s RPC HTTP %d", method, response.StatusCode)
 	}
 	var envelope struct {
-		ID     int             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      int             `json:"id"`
+		Result  json.RawMessage `json:"result"`
+		Error   *struct {
 			Code int `json:"code"`
 		} `json:"error"`
 	}
 	const maxResponse = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse || common.Unmarshal(body, &envelope) != nil || envelope.ID != 1 {
+	if err != nil || len(body) > maxResponse || common.Unmarshal(body, &envelope) != nil || envelope.ID != 1 || envelope.JSONRPC != "2.0" {
 		return fmt.Errorf("invalid %s RPC response", method)
 	}
 	if envelope.Error != nil {
@@ -105,12 +139,15 @@ func (b *BSC) call(ctx context.Context, method string, params []any, result any)
 }
 
 func (b *BSC) Finalized(ctx context.Context) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	chainID, maxAge := b.spec.chainID, b.spec.maxFinalizedAge
 	var chain string
 	if err := b.call(ctx, "eth_chainId", []any{}, &chain); err != nil {
 		return 0, err
 	}
-	if chain != "0x38" {
-		return 0, errors.New("USDT RPC is not BNB Smart Chain mainnet")
+	if chain != chainID {
+		return 0, errors.New("USDT RPC is not the configured EVM mainnet")
 	}
 	var block struct {
 		Number    string `json:"number"`
@@ -122,63 +159,106 @@ func (b *BSC) Finalized(ctx context.Context) (int64, error) {
 	number, numberErr := quantity(block.Number)
 	timestamp, timestampErr := quantity(block.Timestamp)
 	age := time.Now().Unix() - timestamp
-	if numberErr != nil || timestampErr != nil || number <= 0 || age > 120 || age < -15 {
-		return 0, errors.New("invalid or stale finalized BSC block")
+	if numberErr != nil || timestampErr != nil || number <= 0 || age > maxAge || age < -15 {
+		return 0, errors.New("invalid or stale finalized EVM block")
 	}
 	return number, nil
 }
 
-// Transfer is a validated event from the configured USDT contract.
+// Transfer is a validated event from the configured stablecoin contract.
 type Transfer struct {
 	Hash   string
 	Index  int64
 	Block  int64
 	Amount decimal.Decimal
+	// Timestamp is the containing block's Unix time in seconds, verified against
+	// the event's block identity. Payment expiry must use this, not scan time.
+	Timestamp int64
 }
 
 func (b *BSC) Transfers(ctx context.Context, address string, from, to int64) ([]Transfer, error) {
-	if !fixedHex(address, 20) || from <= 0 || to < from {
-		return nil, errors.New("invalid BSC transfer scan")
+	if !fixedHex(address, 20) || from <= 0 || to < from || to-from >= MaxEVMScanBlocks {
+		return nil, errors.New("invalid EVM transfer scan")
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	head, err := b.Finalized(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if to > head {
+		return nil, errors.New("EVM transfer scan exceeds finalized height")
+	}
+	contract, decimals := b.spec.contract, b.spec.decimals
 	recipient := "0x" + strings.Repeat("0", 24) + strings.ToLower(address[2:])
 	var logs []struct {
-		Address string   `json:"address"`
-		Topics  []string `json:"topics"`
-		Data    string   `json:"data"`
-		TxHash  string   `json:"transactionHash"`
-		Block   string   `json:"blockNumber"`
-		Index   string   `json:"logIndex"`
-		Removed bool     `json:"removed"`
+		Address   string   `json:"address"`
+		Topics    []string `json:"topics"`
+		Data      string   `json:"data"`
+		TxHash    string   `json:"transactionHash"`
+		Block     string   `json:"blockNumber"`
+		BlockHash string   `json:"blockHash"`
+		Index     string   `json:"logIndex"`
+		Removed   bool     `json:"removed"`
 	}
 	if err := b.call(ctx, "eth_getLogs", []any{map[string]any{
-		"fromBlock": fmt.Sprintf("0x%x", from), "toBlock": fmt.Sprintf("0x%x", to), "address": USDTContract,
+		"fromBlock": fmt.Sprintf("0x%x", from), "toBlock": fmt.Sprintf("0x%x", to), "address": contract,
 		"topics": []any{transferTopic, nil, recipient},
 	}}, &logs); err != nil {
 		return nil, err
 	}
 	transfers := make([]Transfer, 0, len(logs))
+	seen := make(map[string]bool, len(logs))
+	type eventBlock struct {
+		Number string `json:"number"`
+		Hash   string `json:"hash"`
+		Time   string `json:"timestamp"`
+	}
+	blocks := make(map[int64]eventBlock)
 	for _, item := range logs {
 		block, blockErr := quantity(item.Block)
 		index, indexErr := quantity(item.Index)
-		if item.Removed || !strings.EqualFold(item.Address, USDTContract) || len(item.Topics) != 3 ||
+		if item.Removed || !strings.EqualFold(item.Address, contract) || len(item.Topics) != 3 ||
 			!strings.EqualFold(item.Topics[0], transferTopic) || !strings.EqualFold(item.Topics[2], recipient) ||
-			!fixedHex(item.TxHash, 32) || !fixedHex(item.Data, 32) || blockErr != nil || indexErr != nil || block < from || block > to {
-			return nil, errors.New("unexpected BSC USDT transfer log")
+			!fixedHex(item.Topics[1], 32) || !strings.HasPrefix(item.Topics[1][2:], strings.Repeat("0", 24)) ||
+			!fixedHex(item.TxHash, 32) || !fixedHex(item.BlockHash, 32) || !fixedHex(item.Data, 32) || blockErr != nil || indexErr != nil || block < from || block > to {
+			return nil, errors.New("unexpected EVM USDT transfer log")
+		}
+		identity := strings.ToLower(item.TxHash) + ":" + item.Index
+		if seen[identity] {
+			return nil, errors.New("duplicate EVM USDT transfer log")
+		}
+		seen[identity] = true
+		header, present := blocks[block]
+		if !present {
+			if err := b.call(ctx, "eth_getBlockByNumber", []any{item.Block, false}, &header); err != nil {
+				return nil, err
+			}
+			blocks[block] = header
+		}
+		headerNumber, numberErr := quantity(header.Number)
+		timestamp, timeErr := quantity(header.Time)
+		if numberErr != nil || headerNumber != block || !fixedHex(header.Hash, 32) || !strings.EqualFold(header.Hash, item.BlockHash) ||
+			timeErr != nil || timestamp <= 0 || timestamp > time.Now().Unix()+15 {
+			return nil, errors.New("invalid EVM transfer block identity or timestamp")
 		}
 		units, _ := new(big.Int).SetString(item.Data[2:], 16)
 		if units.Sign() == 0 {
 			continue
 		}
-		transfers = append(transfers, Transfer{Hash: strings.ToLower(item.TxHash), Index: index, Block: block, Amount: decimal.NewFromBigInt(units, -18)})
+		transfers = append(transfers, Transfer{Hash: strings.ToLower(item.TxHash), Index: index, Block: block, Amount: decimal.NewFromBigInt(units, -decimals), Timestamp: timestamp})
 	}
 	return transfers, nil
 }
 
 func quantity(value string) (int64, error) {
-	if !strings.HasPrefix(value, "0x") {
+	if !strings.HasPrefix(value, "0x") || len(value) < 3 || (len(value) > 3 && value[2] == '0') {
 		return 0, errors.New("invalid RPC quantity")
 	}
 	number, err := strconv.ParseUint(value[2:], 16, 63)
+	if err == nil && value != fmt.Sprintf("0x%x", number) {
+		return 0, errors.New("invalid RPC quantity")
+	}
 	return int64(number), err
 }
 
