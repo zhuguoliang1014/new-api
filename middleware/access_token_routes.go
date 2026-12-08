@@ -42,22 +42,23 @@ func accessTokenScopeRule(scope string) accessTokenRouteRule {
 // DeclareAccessTokenPermissionRoute when they are registered.
 var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: top level
-	"GET /api/models":                     accessTokenScopeRule("profile:read"),
-	"GET /api/status/test":                accessTokenScopeRule("log:read"),
-	"GET /api/pricing":                    accessTokenAnyRule,
-	"GET /api/perf-metrics/summary":       accessTokenAnyRule,
-	"GET /api/perf-metrics":               accessTokenAnyRule,
-	"GET /api/rankings":                   accessTokenAnyRule,
-	"GET /api/rankings/users":             accessTokenAnyRule,
-	"POST /api/oauth/state":               accessTokenSessionRule,
-	"POST /api/oauth/email/bind/start":    accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/email/bind/resend":   accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/email/bind":          accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/wechat/bind":         accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/telegram/bind/start": accessTokenSessionRule,
-	"GET /api/oauth/:provider":            accessTokenSessionRule,
-	"GET /api/verify/methods":             accessTokenAnyRule,
-	"POST /api/verify":                    accessTokenAnyRule,
+	"GET /api/models":                      accessTokenScopeRule("profile:read"),
+	"GET /api/status/test":                 accessTokenScopeRule("log:read"),
+	"GET /api/pricing":                     accessTokenAnyRule,
+	"GET /api/perf-metrics/summary":        accessTokenAnyRule,
+	"GET /api/perf-metrics":                accessTokenAnyRule,
+	"GET /api/rankings":                    accessTokenAnyRule,
+	"GET /api/rankings/users":              accessTokenAnyRule,
+	"POST /api/oauth/state":                accessTokenSessionRule,
+	"POST /api/oauth/email/required/start": accessTokenSessionRule,
+	"POST /api/oauth/email/bind/start":     accessTokenScopeRule("account_security:write"),
+	"POST /api/oauth/email/bind/resend":    accessTokenScopeRule("account_security:write"),
+	"POST /api/oauth/email/bind":           accessTokenScopeRule("account_security:write"),
+	"POST /api/oauth/wechat/bind":          accessTokenScopeRule("account_security:write"),
+	"POST /api/oauth/telegram/bind/start":  accessTokenSessionRule,
+	"GET /api/oauth/:provider":             accessTokenSessionRule,
+	"GET /api/verify/methods":              accessTokenAnyRule,
+	"POST /api/verify":                     accessTokenAnyRule,
 
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,
@@ -148,6 +149,9 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 
 	// Local wallet and subscription extensions use the same read/write scopes
 	// as their upstream counterparts. Webhooks verify provider signatures.
+	"GET /api/user/topup/usdt/quote":               accessTokenScopeRule("wallet:read"),
+	"GET /api/user/topup/usdt":                     accessTokenScopeRule("wallet:read"),
+	"POST /api/user/topup/usdt":                    accessTokenScopeRule("wallet:write"),
 	"GET /api/user/topup/:trade_no/status":         accessTokenScopeRule("wallet:read"),
 	"POST /api/user/topup/:trade_no/repay":         accessTokenScopeRule("wallet:write"),
 	"DELETE /api/user/topup/:trade_no":             accessTokenScopeRule("wallet:write"),

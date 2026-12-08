@@ -1,10 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DEFAULT_DISCOUNT_RATE } from '@/features/wallet/constants'
 import {
-  useAffiliate,
   useRedemption,
   usePayment,
   useTopupInfo,
@@ -25,7 +43,7 @@ import type {
 } from '../types'
 import { useHupijiaoPayment } from './use-hupijiao-payment'
 
-export type WalletTab = 'recharge' | 'subscription' | 'affiliate'
+export type WalletTab = 'recharge' | 'usdt' | 'subscription' | 'code'
 
 function parseNumberArray(value: unknown): number[] {
   const data = typeof value === 'string' ? safeJson(value) : value
@@ -76,6 +94,10 @@ function getHupijiaoPresets(
 
 export function useMyWallet(initialTab: WalletTab = 'recharge') {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const quoteRequest = useRef(0)
+  const amountInitialized = useRef(false)
+  const checkoutLock = useRef(false)
   const [activeTab, setActiveTab] = useState<WalletTab>(initialTab)
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
@@ -85,7 +107,6 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
-  const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [hupijiaoDialogOpen, setHupijiaoDialogOpen] = useState(false)
   const [hupijiaoPayment, setHupijiaoPayment] =
@@ -97,7 +118,6 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
     loading: topupLoading,
   } = useTopupInfo()
   const topupInfo = rawTopupInfo as MyWalletTopupInfo | null
-  const affiliate = useAffiliate()
   const redemption = useRedemption()
   const hupijiao = useHupijiaoPayment()
   const nativePayment = usePayment()
@@ -129,29 +149,37 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
 
   const calculatePaymentAmount = useCallback(
     async (amount: number) => {
-      if (!onlinePaymentEnabled || amount <= 0) {
+      const request = ++quoteRequest.current
+      if (
+        !onlinePaymentEnabled ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        (nativeEnabled && !Number.isInteger(amount))
+      ) {
         setPaymentAmount(0)
+        setCalculating(false)
         return 0
       }
       try {
         setCalculating(true)
+        let value = 0
         if (nativeEnabled) {
-          const value = await calculateNativeAmount(amount, 'alipay')
-          setPaymentAmount(value)
-          return value
+          value = await calculateNativeAmount(amount, 'alipay')
+        } else {
+          const response = await calculateHupijiaoAmount({ amount })
+          value =
+            isApiSuccess(response) && response.data
+              ? Number.parseFloat(response.data)
+              : 0
         }
-        const response = await calculateHupijiaoAmount({ amount })
-        const value =
-          isApiSuccess(response) && response.data
-            ? Number.parseFloat(response.data)
-            : 0
-        setPaymentAmount(value)
-        return value
+        const quotedAmount = Number.isFinite(value) && value > 0 ? value : 0
+        if (request === quoteRequest.current) setPaymentAmount(quotedAmount)
+        return quotedAmount
       } catch {
-        setPaymentAmount(0)
+        if (request === quoteRequest.current) setPaymentAmount(0)
         return 0
       } finally {
-        setCalculating(false)
+        if (request === quoteRequest.current) setCalculating(false)
       }
     },
     [onlinePaymentEnabled, nativeEnabled, calculateNativeAmount]
@@ -163,11 +191,18 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
       const response = await getSelf()
       if (response.success && response.data) {
         setUser(response.data as UserWalletData)
+        queryClient.setQueryData(
+          ['wallet', 'summary', response.data.id],
+          response.data
+        )
+        void queryClient.invalidateQueries({
+          queryKey: ['wallet', 'subscriptions', response.data.id],
+        })
       }
     } finally {
       setUserLoading(false)
     }
-  }, [])
+  }, [queryClient])
 
   useEffect(() => {
     fetchUser()
@@ -179,7 +214,8 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
 
   // Initialize default amount once topupInfo arrives
   useEffect(() => {
-    if (!topupInfo || !onlinePaymentEnabled || topupAmount !== 0) return
+    if (!topupInfo || !onlinePaymentEnabled || amountInitialized.current) return
+    amountInitialized.current = true
     const initial = presetAmounts[0]?.value ?? minTopup
     setTopupAmount(initial)
     setSelectedPreset(presetAmounts[0]?.value ?? null)
@@ -244,13 +280,21 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
   }
 
   const handleAlipayClick = async () => {
-    if (!onlinePaymentEnabled) return
-    if (topupAmount < minTopup) return
+    if (
+      !onlinePaymentEnabled ||
+      checkoutLock.current ||
+      !Number.isFinite(topupAmount) ||
+      topupAmount < minTopup
+    ) {
+      return
+    }
+    checkoutLock.current = true
     setPaymentLoading('alipay')
     try {
-      await calculatePaymentAmount(topupAmount)
-      setConfirmDialogOpen(true)
+      const quotedAmount = await calculatePaymentAmount(topupAmount)
+      if (quotedAmount > 0) setConfirmDialogOpen(true)
     } finally {
+      checkoutLock.current = false
       setPaymentLoading(null)
     }
   }
@@ -289,12 +333,6 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
     }
   }
 
-  const handleTransfer = async (quota: number) => {
-    const success = await affiliate.transferQuota(quota)
-    if (success) await fetchUser()
-    return success
-  }
-
   return {
     activeTab,
     setActiveTab,
@@ -304,6 +342,7 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
     topupLoading,
     onlinePaymentEnabled,
     minTopup,
+    amountStep: nativeEnabled ? 1 : 0.01,
     topupAmount,
     selectedPreset,
     presetAmounts,
@@ -311,15 +350,10 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
     paymentAmount,
     calculating,
     paymentLoading,
-    affiliateLink: affiliate.affiliateLink,
-    affiliateLoading: affiliate.loading,
-    transferring: affiliate.transferring,
     redemptionCode,
     redeeming: redemption.redeeming,
     confirmDialogOpen,
     setConfirmDialogOpen,
-    transferDialogOpen,
-    setTransferDialogOpen,
     hupijiaoDialogOpen,
     setHupijiaoDialogOpen,
     hupijiaoPayment,
@@ -328,7 +362,6 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
       ? nativePayment.processing
       : hupijiao.processing,
     discountRate: discountMap[topupAmount] || DEFAULT_DISCOUNT_RATE,
-    complianceConfirmed: topupInfo?.payment_compliance_confirmed !== false,
     redemptionEnabled: topupInfo?.enable_redemption !== false,
     handleSelectPreset,
     handleTopupAmountChange,
@@ -336,7 +369,6 @@ export function useMyWallet(initialTab: WalletTab = 'recharge') {
     handlePaymentConfirm,
     setRedemptionCode,
     handleRedeem,
-    handleTransfer,
     refreshUser: fetchUser,
   }
 }

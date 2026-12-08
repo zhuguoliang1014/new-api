@@ -122,6 +122,7 @@ export interface WaffoPayMethod {
 export interface TopupInfo {
   /** Whether online topup is enabled */
   enable_online_topup: boolean
+  enable_usdt_topup?: boolean
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */
@@ -154,6 +155,8 @@ export interface TopupInfo {
   enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */
   payment_compliance_confirmed?: boolean
+  /** Referral reward percentage returned by the topup information API. */
+  referral_reward_percent?: number
   /** Current compliance terms version */
   payment_compliance_terms_version?: string
 }
@@ -257,6 +260,8 @@ export type TopupStatus = 'success' | 'pending' | 'expired' | 'canceled'
  */
 export interface TopupRecord {
   payment_exception?: boolean
+  chain_review_required?: boolean
+  chain_tx_hash?: string
   /** Record ID */
   id: number
   /** User ID */

@@ -115,7 +115,6 @@ export type SidebarViewParent = {
  * Counts shown next to sidebar entries, already formatted for display
  */
 export type SidebarBadges = {
-  walletSavings?: string
   /** Task models whose price needs attention, on the entries leading to model pricing */
   modelPricing?: string
 }

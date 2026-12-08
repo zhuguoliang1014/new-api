@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -7,8 +25,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import type { UserSubscriptionRecord } from '@/features/subscriptions/types'
 import { api } from '@/lib/api'
 
-import { AffiliateTab } from '../affiliate-tab'
+import { MySubscriptionsSheet } from '../my-subscriptions-sheet'
 import { RechargeTab } from '../recharge-tab'
+import { RedemptionTab } from '../redemption-tab'
 import { SubscriptionTab } from '../subscription-tab'
 
 const rechargeProps = {
@@ -62,6 +81,7 @@ async function renderSubscriptions(records: UserSubscriptionRecord[]) {
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
         <SubscriptionTab topupInfo={null} />
+        <MySubscriptionsSheet activeCount={records.length} onClose={vi.fn()} />
       </TooltipProvider>
     </QueryClientProvider>
   )
@@ -69,21 +89,18 @@ async function renderSubscriptions(records: UserSubscriptionRecord[]) {
   return result
 }
 
-it('places the labeled redemption form before topup amounts and redeems with Enter', async () => {
+it('submits a labeled redemption form with Enter', async () => {
   const onRedeem = vi.fn()
   render(
-    <RechargeTab
-      {...rechargeProps}
-      redemptionCode='valid-code'
+    <RedemptionTab
+      code='valid-code'
+      onCodeChange={vi.fn()}
       onRedeem={onRedeem}
+      redeeming={false}
+      enabled
     />
   )
-  const input = screen.getByRole('textbox', { name: 'Redemption Code' })
-  const amount = screen.getByRole('spinbutton', { name: 'Custom Amount (USD)' })
-  expect(
-    input.compareDocumentPosition(amount) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy()
-  input.focus()
+  screen.getByRole('textbox', { name: 'Redemption Code' }).focus()
   await userEvent.keyboard('{Enter}')
   expect(onRedeem).toHaveBeenCalledOnce()
 })
@@ -92,15 +109,16 @@ it.each([
   { code: '   ', redeeming: false },
   { code: 'valid-code', redeeming: true },
 ])(
-  'prevents redemption of blank codes and duplicate submissions: %j',
+  'prevents blank codes and duplicate redemption submissions: %j',
   async ({ code, redeeming }) => {
     const onRedeem = vi.fn()
     render(
-      <RechargeTab
-        {...rechargeProps}
-        redemptionCode={code}
-        redeeming={redeeming}
+      <RedemptionTab
+        code={code}
+        onCodeChange={vi.fn()}
         onRedeem={onRedeem}
+        redeeming={redeeming}
+        enabled
       />
     )
     expect(screen.getByRole('button', { name: 'Redeem' })).toBeDisabled()
@@ -118,13 +136,21 @@ it('exposes the selected recharge preset to assistive technology', () => {
   )
 })
 
-it('keeps redemption available when online topup is disabled', () => {
-  render(<RechargeTab {...rechargeProps} onlinePaymentEnabled={false} />)
+it('keeps redemption independent of online topup availability', () => {
+  render(
+    <RedemptionTab
+      code=''
+      onCodeChange={vi.fn()}
+      onRedeem={vi.fn()}
+      redeeming={false}
+      enabled
+    />
+  )
   expect(screen.getByRole('textbox', { name: 'Redemption Code' })).toBeVisible()
   expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
 })
 
-it('opens active subscriptions from the catalog and restores keyboard focus on close', async () => {
+it('opens active subscriptions in the shared sheet and restores keyboard focus on close', async () => {
   await renderSubscriptions([subscription(1)])
   expect(
     screen.queryByRole('region', { name: 'My Subscriptions' })
@@ -208,43 +234,50 @@ it('keeps the remaining subscription visible and removes ordering controls after
   ).not.toBeInTheDocument()
 })
 
-it('explains that payment referral rewards need manual transfer and opens the transfer action', async () => {
-  const onTransfer = vi.fn()
+it('previews the waived 1.6% service fee without adding it to the actual payment', async () => {
+  const onConfirm = vi.fn()
   render(
-    <TooltipProvider>
-      <AffiliateTab
-        user={{
-          id: 1,
-          username: 'inviter',
-          quota: 0,
-          used_quota: 0,
-          request_count: 0,
-          group: 'default',
-          aff_quota: 2500000,
-          aff_history_quota: 2500000,
-          aff_count: 1,
-        }}
-        affiliateLink='https://example.com/sign-up?aff=demo'
-        rewardPercent={5}
-        complianceConfirmed
-        onTransfer={onTransfer}
-      />
-    </TooltipProvider>
+    <RechargeTab
+      {...rechargeProps}
+      topupAmount={10}
+      paymentAmount={10}
+      currentBalance={10_000_000}
+      onAlipayClick={onConfirm}
+    />
   )
-  expect(screen.getByText('Rewards to transfer')).toBeVisible()
-  expect(
-    screen.getByText(
-      'Rewards arrive here first. Transfer them to your wallet balance before using them. Minimum transfer: USD 0.01.'
-    )
-  ).toBeVisible()
-  expect(
-    screen.getAllByText(
-      /CNY payments for wallet recharges and subscriptions/
-    )[0]
-  ).toBeVisible()
-  expect(screen.queryByText('Pending')).not.toBeInTheDocument()
+  const preview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect(within(preview).getByText('¥0.00')).toBeVisible()
+  expect(within(preview).getByText('¥0.16').tagName).toBe('DEL')
+  expect(within(preview).getByText('Temporarily waived')).toBeVisible()
+  expect(within(preview).queryByText('¥10.16')).not.toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /Alipay/ })).toBeChecked()
   await userEvent.click(
-    screen.getByRole('button', { name: 'Transfer to Balance' })
+    within(preview).getByRole('button', { name: /Confirm Payment.*10\.00/ })
   )
-  expect(onTransfer).toHaveBeenCalledOnce()
+  expect(onConfirm).toHaveBeenCalledOnce()
 })
+
+it.each([
+  { calculating: true, paymentAmount: 10, paymentLoading: null },
+  { calculating: false, paymentAmount: 0, paymentLoading: null },
+  { calculating: false, paymentAmount: 10, paymentLoading: 'alipay' },
+])(
+  'blocks checkout for pending, invalid or submitted quotes: %j',
+  async (state) => {
+    const onConfirm = vi.fn()
+    render(
+      <RechargeTab {...rechargeProps} {...state} onAlipayClick={onConfirm} />
+    )
+    const preview = screen.getByRole('complementary', {
+      name: 'Recharge preview',
+    })
+    const confirm = within(preview).getByRole('button', {
+      name: /Confirm Payment/,
+    })
+    expect(confirm).toBeDisabled()
+    await userEvent.click(confirm)
+    expect(onConfirm).not.toHaveBeenCalled()
+  }
+)

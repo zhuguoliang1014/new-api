@@ -1,5 +1,23 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import { ChevronRight, X } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -29,9 +47,14 @@ const MySubscriptionsCard = lazy(() =>
 export function MySubscriptionsSheet(props: {
   activeCount: number
   onClose: () => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
+  finalFocus?: RefObject<HTMLElement | null>
 }) {
   const { t, i18n } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const [localOpen, setOpen] = useState(false)
+  const open = props.open ?? localOpen
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   return (
@@ -39,29 +62,33 @@ export function MySubscriptionsSheet(props: {
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen)
+        props.onOpenChange?.(nextOpen)
         if (!nextOpen) props.onClose()
       }}
     >
-      <SheetTrigger
-        render={
-          <Button
-            variant='ghost'
-            size='sm'
-            className='h-auto min-h-9 whitespace-normal'
-          />
-        }
-      >
-        {t('My Subscriptions')}
-        {props.activeCount > 0 && (
-          <span className='text-muted-foreground text-xs'>
-            {t('{{activeCount}} active', {
-              activeCount: formatNumber(props.activeCount, locale),
-            })}
-          </span>
-        )}
-        <ChevronRight className='size-4 shrink-0' aria-hidden='true' />
-      </SheetTrigger>
+      {!props.hideTrigger && (
+        <SheetTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='sm'
+              className='h-auto min-h-9 whitespace-normal'
+            />
+          }
+        >
+          {t('My Subscriptions')}
+          {props.activeCount > 0 && (
+            <span className='text-muted-foreground text-xs'>
+              {t('{{activeCount}} active', {
+                activeCount: formatNumber(props.activeCount, locale),
+              })}
+            </span>
+          )}
+          <ChevronRight className='size-4 shrink-0' aria-hidden='true' />
+        </SheetTrigger>
+      )}
       <SheetContent
+        finalFocus={props.finalFocus}
         className={sideDrawerContentClassName('sm:max-w-2xl')}
         showCloseButton={false}
       >

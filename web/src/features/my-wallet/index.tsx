@@ -1,3 +1,22 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { CreditCard, Gift, Layers, Wallet, ChevronRight } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -6,19 +25,20 @@ import { HupijiaoPaymentDialog } from '@/components/payment/hupijiao-payment-dia
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PaymentConfirmDialog } from '@/features/wallet/components/dialogs/payment-confirm-dialog'
+import { USDTRechargeCard } from '@/features/wallet/components/usdt-recharge-card'
 import { PAYMENT_TYPES } from '@/features/wallet/constants'
 
-import { AffiliateTab } from './components/affiliate-tab'
-import { BalanceStatsCard } from './components/balance-stats-card'
 import { RechargeTab } from './components/recharge-tab'
+import { RedemptionTab } from './components/redemption-tab'
 import { SubscriptionTab } from './components/subscription-tab'
-import { TransferDialog } from './components/transfer-dialog'
 import { type WalletTab, useMyWallet } from './hooks/use-my-wallet'
 import { useSubscriptionSavings } from './hooks/use-subscription-savings'
 import { getSavingsPercent } from './lib/subscription-savings'
 
 interface MyWalletProps {
+  previewUSDT?: boolean
   initialTab?: WalletTab
+  onTabChange?: (tab: WalletTab) => void
 }
 
 export function MyWallet(props: MyWalletProps) {
@@ -42,66 +62,85 @@ export function MyWallet(props: MyWalletProps) {
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
-            <BalanceStatsCard user={wallet.user} loading={wallet.userLoading} />
-
             <Tabs
               value={wallet.activeTab}
-              onValueChange={(value) =>
-                wallet.setActiveTab(
-                  (value as 'recharge' | 'subscription' | 'affiliate') ||
-                    'recharge'
-                )
-              }
-              className='gap-4'
+              onValueChange={(value) => {
+                const tab = value as WalletTab
+                wallet.setActiveTab(tab)
+                props.onTabChange?.(tab)
+              }}
+              className='min-w-0 gap-4'
             >
-              <div className='min-w-0 pt-2 pb-1 sm:overflow-x-auto sm:pr-2'>
-                <TabsList className='grid w-full grid-cols-3 items-stretch p-1 group-data-horizontal/tabs:h-auto sm:inline-flex sm:w-fit sm:min-w-max sm:items-center'>
+              <TabsList
+                aria-label={t('Wallet')}
+                className='bg-muted/40 grid h-auto! w-full grid-cols-2 items-stretch gap-1 rounded-lg border p-1 sm:grid-cols-4'
+              >
+                {[
+                  {
+                    value: 'recharge',
+                    title: t('Online recharge'),
+                    hint: t('Pay in CNY (¥), receive USD ($) credit'),
+                    icon: CreditCard,
+                  },
+                  {
+                    value: 'subscription',
+                    title: t('Subscription'),
+                    hint: t('Specified groups · plan quota'),
+                    icon: Layers,
+                  },
+                  {
+                    value: 'usdt',
+                    title: t('USDT recharge'),
+                    hint:
+                      props.previewUSDT && import.meta.env.DEV
+                        ? 'TRC20 · ERC20 · BEP20'
+                        : 'BNB Smart Chain · BEP20',
+                    icon: Wallet,
+                  },
+                  {
+                    value: 'code',
+                    title: t('Redemption Code'),
+                    hint: t('Have a code? Redeem it for credit'),
+                    icon: Gift,
+                  },
+                ].map(({ value, title, hint, icon: Icon }) => (
                   <TabsTrigger
-                    value='recharge'
-                    className='h-auto! w-full min-w-0 flex-col items-center gap-1.5 px-1 py-2.5 sm:w-auto sm:min-w-max sm:px-5'
+                    key={value}
+                    value={value}
+                    aria-label={title}
+                    className='group/wallet-tab data-active:border-border data-active:bg-background data-active:text-foreground dark:data-active:bg-background h-auto! min-h-16 min-w-0 justify-start gap-2.5 rounded-md px-2.5 py-3 text-left whitespace-normal sm:px-3'
                   >
-                    <span className='text-center text-sm leading-tight font-semibold whitespace-normal sm:text-base sm:leading-none sm:whitespace-nowrap'>
-                      {t('Recharge')}
+                    <span className='bg-muted flex size-8 shrink-0 items-center justify-center rounded-md'>
+                      <Icon className='size-4' aria-hidden='true' />
                     </span>
-                    <span className='text-muted-foreground text-center text-[11px] leading-tight font-normal whitespace-normal sm:leading-none sm:whitespace-nowrap'>
-                      {t('Flexible pay-as-you-go')}
+                    <span className='min-w-0 flex-1'>
+                      <span className='flex flex-wrap items-center gap-1.5 text-sm font-semibold'>
+                        {title}
+                        {value === 'subscription' && savingsPercent > 0 && (
+                          <Badge
+                            data-slot='subscription-savings-badge'
+                            variant='destructive'
+                            className='h-4 rounded-sm px-1 text-[10px] leading-none'
+                          >
+                            {t('Save up to {{percent}}%', {
+                              percent: savingsPercent,
+                            })}
+                          </Badge>
+                        )}
+                      </span>
+                      <span className='text-muted-foreground mt-1 hidden text-[11px] leading-4 font-normal lg:block'>
+                        {hint}
+                      </span>
                     </span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value='subscription'
-                    className='relative h-auto! w-full min-w-0 flex-col items-center gap-1.5 px-1 py-2.5 sm:w-auto sm:min-w-max sm:px-5'
-                  >
-                    <span className='text-center text-sm leading-tight font-semibold whitespace-normal sm:text-base sm:leading-none sm:whitespace-nowrap'>
-                      {t('Subscription')}
-                    </span>
-                    <span className='text-muted-foreground text-center text-[11px] leading-tight font-normal whitespace-normal sm:leading-none sm:whitespace-nowrap'>
-                      {t('Specified groups · plan quota')}
-                    </span>
-                    {savingsPercent > 0 && (
-                      <Badge
-                        data-slot='subscription-savings-badge'
-                        variant='destructive'
-                        className='subscription-savings-attention bg-destructive text-destructive-foreground absolute -top-2 left-1/2 h-4 -translate-x-1/2 px-1.5 text-[10px] leading-none sm:right-[-0.5rem] sm:left-auto sm:translate-x-0'
-                      >
-                        {t('Save up to {{percent}}%', {
-                          percent: savingsPercent,
-                        })}
-                      </Badge>
+                    {wallet.activeTab !== value && (
+                      <ChevronRight
+                        className='text-muted-foreground hidden size-3.5 shrink-0 xl:block'
+                        aria-hidden='true'
+                      />
                     )}
                   </TabsTrigger>
-                  <TabsTrigger
-                    value='affiliate'
-                    className='h-auto! w-full min-w-0 flex-col items-center gap-1.5 px-1 py-2.5 sm:w-auto sm:min-w-max sm:px-5'
-                  >
-                    <span className='text-center text-sm leading-tight font-semibold whitespace-normal sm:text-base sm:leading-none sm:whitespace-nowrap'>
-                      {t('Referral Program')}
-                    </span>
-                    <span className='text-muted-foreground text-center text-[11px] leading-tight font-normal whitespace-normal sm:leading-none sm:whitespace-nowrap'>
-                      {t('Invite to earn rewards')}
-                    </span>
-                  </TabsTrigger>
-                </TabsList>
-              </div>
+                ))}
+              </TabsList>
 
               <TabsContent value='subscription' className='mt-0'>
                 <SubscriptionTab
@@ -111,7 +150,7 @@ export function MyWallet(props: MyWalletProps) {
                 />
               </TabsContent>
 
-              <TabsContent value='recharge' className='mt-0'>
+              <TabsContent value='recharge' className='mt-0 space-y-4'>
                 <RechargeTab
                   onlinePaymentEnabled={wallet.onlinePaymentEnabled}
                   presetAmounts={wallet.presetAmounts}
@@ -122,26 +161,33 @@ export function MyWallet(props: MyWalletProps) {
                   paymentAmount={wallet.paymentAmount}
                   calculating={wallet.calculating}
                   minTopup={wallet.minTopup}
-                  priceRatio={wallet.priceRatio}
+                  amountStep={wallet.amountStep}
+                  currentBalance={wallet.user?.quota}
+                  balanceLoading={wallet.userLoading}
                   paymentLoading={wallet.paymentLoading}
                   onAlipayClick={wallet.handleAlipayClick}
-                  redemptionCode={wallet.redemptionCode}
-                  onRedemptionCodeChange={wallet.setRedemptionCode}
-                  onRedeem={wallet.handleRedeem}
-                  redeeming={wallet.redeeming}
-                  redemptionEnabled={wallet.redemptionEnabled}
                   loading={wallet.topupLoading}
                 />
               </TabsContent>
 
-              <TabsContent value='affiliate' className='mt-0'>
-                <AffiliateTab
-                  user={wallet.user}
-                  affiliateLink={wallet.affiliateLink}
-                  onTransfer={() => wallet.setTransferDialogOpen(true)}
-                  rewardPercent={wallet.topupInfo?.referral_reward_percent ?? 0}
-                  complianceConfirmed={wallet.complianceConfirmed}
-                  loading={wallet.affiliateLoading}
+              <TabsContent value='usdt' className='mt-0'>
+                {wallet.user && (
+                  <USDTRechargeCard
+                    key={wallet.user.id}
+                    userId={wallet.user.id}
+                    preview={props.previewUSDT}
+                    refreshBalance={wallet.refreshUser}
+                  />
+                )}
+              </TabsContent>
+
+              <TabsContent value='code' className='mt-0'>
+                <RedemptionTab
+                  code={wallet.redemptionCode}
+                  onCodeChange={wallet.setRedemptionCode}
+                  onRedeem={wallet.handleRedeem}
+                  redeeming={wallet.redeeming}
+                  enabled={wallet.redemptionEnabled}
                 />
               </TabsContent>
             </Tabs>
@@ -160,14 +206,6 @@ export function MyWallet(props: MyWalletProps) {
         processing={wallet.paymentProcessing}
         discountRate={wallet.discountRate}
         usdExchangeRate={1}
-      />
-
-      <TransferDialog
-        open={wallet.transferDialogOpen}
-        onOpenChange={wallet.setTransferDialogOpen}
-        onConfirm={wallet.handleTransfer}
-        availableQuota={wallet.user?.aff_quota ?? 0}
-        transferring={wallet.transferring}
       />
 
       <HupijiaoPaymentDialog

@@ -42,6 +42,32 @@ export function ThemeSwitch() {
     if (metaThemeColor) metaThemeColor.setAttribute('content', themeColor)
   }, [theme])
 
+  const items = (
+    <>
+      <DropdownMenuItem onClick={() => setTheme('light')}>
+        {t('Light')}{' '}
+        <Check
+          size={14}
+          className={cn('ms-auto', theme !== 'light' && 'hidden')}
+        />
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => setTheme('dark')}>
+        {t('Dark')}
+        <Check
+          size={14}
+          className={cn('ms-auto', theme !== 'dark' && 'hidden')}
+        />
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => setTheme('system')}>
+        {t('System')}
+        <Check
+          size={14}
+          className={cn('ms-auto', theme !== 'system' && 'hidden')}
+        />
+      </DropdownMenuItem>
+    </>
+  )
+
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
@@ -51,29 +77,7 @@ export function ThemeSwitch() {
         <Moon className='absolute size-[1.2rem] scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0' />
         <span className='sr-only'>{t('Toggle theme')}</span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end'>
-        <DropdownMenuItem onClick={() => setTheme('light')}>
-          {t('Light')}{' '}
-          <Check
-            size={14}
-            className={cn('ms-auto', theme !== 'light' && 'hidden')}
-          />
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme('dark')}>
-          {t('Dark')}
-          <Check
-            size={14}
-            className={cn('ms-auto', theme !== 'dark' && 'hidden')}
-          />
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme('system')}>
-          {t('System')}
-          <Check
-            size={14}
-            className={cn('ms-auto', theme !== 'system' && 'hidden')}
-          />
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      <DropdownMenuContent align='end'>{items}</DropdownMenuContent>
     </DropdownMenu>
   )
 }

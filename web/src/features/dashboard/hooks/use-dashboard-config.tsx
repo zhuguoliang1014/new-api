@@ -129,7 +129,7 @@ export function useSummaryCardsConfig(totals: {
     },
     {
       key: 'usage',
-      title: t('Historical Usage'),
+      title: t('Total spent'),
       value: totals.usedDisplay,
       description: totals.currencyEnabled
         ? `${t('Total consumed')} (${totals.currencyLabel})`
@@ -138,7 +138,7 @@ export function useSummaryCardsConfig(totals: {
     },
     {
       key: 'requests',
-      title: t('Request Count'),
+      title: t('Total requests'),
       value: totals.requestCountDisplay,
       description: t('Total requests made'),
       icon: Activity,

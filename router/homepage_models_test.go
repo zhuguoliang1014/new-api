@@ -41,7 +41,7 @@ func TestHomepageModelsRoutesProtectConfigAndPublishSelectedMetadata(t *testing.
 	})
 	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
 		token := "homepage-test-role-" + common.Interface2String(role)
-		user := model.User{Username: "homepage-user-" + common.Interface2String(role), Password: "unused-hash", Role: role, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "homepage-aff-" + common.Interface2String(role)}
+		user := model.User{Username: "homepage-user-" + common.Interface2String(role), Email: "homepage-" + common.Interface2String(role) + "@example.test", Password: "unused-hash", Role: role, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "homepage-aff-" + common.Interface2String(role)}
 		user.SetAccessToken(token)
 		require.NoError(t, db.Create(&user).Error)
 	}

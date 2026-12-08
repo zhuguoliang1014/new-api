@@ -104,7 +104,7 @@ describe('security sidebar visibility', () => {
       result.current
         .find((group) => group.id === 'personal')
         ?.items.map((item) => ('url' in item ? item.url : undefined))
-    ).toEqual(['/my-wallet', '/orders', '/profile', '/security'])
+    ).toEqual(['/my-wallet', '/orders', '/referrals', '/profile', '/security'])
     expect(
       result.current
         .flatMap((group) => group.items)
@@ -334,22 +334,17 @@ describe('model pricing badge', () => {
     await waitFor(() => expect(badgedEntries()).toHaveLength(0))
   })
 
-  it('rounds the Wallet savings badge to the same 50% shown by the subscription card', async () => {
-    await renderSidebar('/dashboard/overview', ROLE.ADMIN, () => [], {
-      '/api/subscription/plans': [
-        {
-          total_amount_usd: 6000,
-          plan: { id: 1, price_cny: 1088, enabled: true, billing_ratio: 1 },
-        },
-      ],
-      '/api/user/self/groups': { GPT: { desc: 'GPT', ratio: 0.36 } },
-      '/api/user/topup/info': {
-        enable_hupijiao_topup: true,
-        hupijiao_price: 1,
-      },
-    })
-
-    expect(await screen.findByText('Wallet: Save up to 50%')).toBeVisible()
+  it('does not place subscription savings on the Wallet navigation entry', async () => {
+    const { get } = await renderSidebar(
+      '/dashboard/overview',
+      ROLE.ADMIN,
+      () => []
+    )
+    expect(
+      await screen.findByRole('list', { name: 'Badged entries' })
+    ).toBeVisible()
+    expect(screen.queryByText(/Wallet: Save up to/)).not.toBeInTheDocument()
+    expect(get).not.toHaveBeenCalledWith('/api/subscription/plans')
   })
 
   it('never asks for the count below the super administrator role', async () => {
@@ -367,24 +362,10 @@ describe('model pricing badge', () => {
   })
 })
 
-it('shows the translated savings badge on Wallet and keeps it hidden without a valid offer', () => {
-  const { result, rerender } = renderHook(
-    (badges: { walletSavings?: string }) => useSidebarData(badges),
-    {
-      initialProps: { walletSavings: 'Save up to 36%' } as {
-        walletSavings?: string
-      },
-    }
-  )
+it('keeps Wallet navigation free of subscription promotion badges', () => {
+  const { result } = renderHook(() => useSidebarData())
   const wallet = result.current.navGroups
     .flatMap((g) => g.items)
     .find((item) => item.title === 'Wallet')
-  expect(wallet?.badge).toBe('Save up to 36%')
-  expect(wallet?.badgeVariant).toBe('destructive')
-  rerender({})
-  expect(
-    result.current.navGroups
-      .flatMap((g) => g.items)
-      .find((item) => item.title === 'Wallet')?.badge
-  ).toBeUndefined()
+  expect(wallet?.badge).toBeUndefined()
 })

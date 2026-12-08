@@ -52,6 +52,9 @@ type TopUpRecord struct {
 	OrderType       string `json:"order_type"`
 	OrderTitle      string `json:"order_title"`
 	PaymentCurrency string `json:"payment_currency"`
+
+	ChainReviewRequired bool   `json:"chain_review_required,omitempty"`
+	ChainTxHash         string `json:"chain_tx_hash,omitempty"`
 }
 
 const (
@@ -85,6 +88,7 @@ var (
 func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 	records := make([]TopUpRecord, 0, len(topups))
 	tradeNos := make([]string, 0, len(topups))
+	chainIDs := make([]int, 0)
 	for _, topUp := range topups {
 		if topUp == nil {
 			continue
@@ -110,6 +114,9 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 			PaymentCurrency: inferPaymentCurrency(topUp.PaymentMethod, topUp.PaymentProvider),
 		})
 		tradeNos = append(tradeNos, topUp.TradeNo)
+		if topUp.PaymentProvider == PaymentProviderChainUSDT {
+			chainIDs = append(chainIDs, topUp.Id)
+		}
 	}
 
 	if len(tradeNos) == 0 {
@@ -134,6 +141,26 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 			}
 			for i := range records {
 				records[i].Username = usernameById[records[i].UserId]
+			}
+		}
+	}
+
+	if len(chainIDs) > 0 {
+		var chainOrders []ChainUSDTOrder
+		if err := DB.Select("top_up_id", "review_required", "paid_tx", "review_tx").Where("top_up_id IN ?", chainIDs).Find(&chainOrders).Error; err != nil {
+			common.SysError("failed to load USDT top-up details: " + err.Error())
+		} else {
+			byID := make(map[int]ChainUSDTOrder, len(chainOrders))
+			for _, order := range chainOrders {
+				byID[order.TopUpID] = order
+			}
+			for i := range records {
+				order := byID[records[i].Id]
+				records[i].ChainReviewRequired = order.ReviewRequired
+				records[i].ChainTxHash = order.PaidTx
+				if order.ReviewTx != "" {
+					records[i].ChainTxHash = order.ReviewTx
+				}
 			}
 		}
 	}
@@ -213,6 +240,8 @@ func normalizeTopUpRecordAmount(topUp *TopUp) float64 {
 	}
 
 	switch topUp.PaymentProvider {
+	case PaymentProviderChainUSDT:
+		return decimal.New(topUp.Amount, -2).InexactFloat64()
 	case PaymentProviderCreem:
 		if common.QuotaPerUnit <= 0 {
 			return 0
@@ -230,6 +259,8 @@ func inferPaymentCurrency(paymentMethod string, paymentProvider string) string {
 		return currency
 	}
 	switch {
+	case provider == PaymentProviderChainUSDT:
+		return "USDT"
 	case provider == PaymentProviderEpay || method == PaymentMethodAlipay || method == "wxpay":
 		return "CNY"
 	case provider == PaymentProviderStripe || method == PaymentMethodStripe:
@@ -687,6 +718,10 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 
 		if topUp.Status != common.TopUpStatusPending {
 			return common.NewMessage("Order is not pending payment and cannot be completed")
+		}
+
+		if topUp.PaymentProvider == PaymentProviderChainUSDT {
+			return ErrPaymentMethodMismatch
 		}
 
 		// 计算应充值额度：

@@ -198,5 +198,5 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
     ],
   }
 
-  return injectLocalNavItems(base, t, badges)
+  return injectLocalNavItems(base, t)
 }

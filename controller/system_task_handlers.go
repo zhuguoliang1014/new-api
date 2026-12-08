@@ -24,6 +24,7 @@ func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(asyncTaskPollHandler{})
 	service.RegisterSystemTaskHandler(hupijiaoReconcileHandler{})
 	service.RegisterSystemTaskHandler(epayReconcileHandler{})
+	service.RegisterSystemTaskHandler(chainUSDTReconcileHandler{})
 	service.RegisterSystemTaskHandler(systemTaskCleanupHandler{})
 }
 

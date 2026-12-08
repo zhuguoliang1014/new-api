@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -26,13 +26,21 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { logout } from '@/features/auth/api'
 import { clearAuthenticatedClientState } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 interface SignOutDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  className?: string
+  finalFocus?: ComponentProps<typeof ConfirmDialog>['finalFocus']
 }
 
-export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
+export function SignOutDialog({
+  open,
+  onOpenChange,
+  className,
+  finalFocus,
+}: SignOutDialogProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -68,7 +76,8 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
       confirmText={t('Sign out')}
       handleConfirm={handleSignOut}
       isLoading={isSigningOut}
-      className='sm:max-w-sm'
+      className={cn('sm:max-w-sm', className)}
+      finalFocus={finalFocus}
     />
   )
 }

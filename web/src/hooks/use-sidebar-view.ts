@@ -26,8 +26,6 @@ import type {
   ResolvedSidebarView,
   SidebarBadges,
 } from '@/components/layout/types'
-import { useSubscriptionSavings } from '@/features/my-wallet/hooks/use-subscription-savings'
-import { getSavingsPercent } from '@/features/my-wallet/lib/subscription-savings'
 import { useModelPricingIssueBadge } from '@/features/system-settings/models/pricing-issues'
 import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
@@ -60,14 +58,8 @@ export function useSidebarView(): ResolvedSidebarView {
     hasPermission(s.auth.user, 'finance', 'read')
   )
   const modelPricingBadge = useModelPricingIssueBadge()
-  const savings = useSubscriptionSavings()
-  const savingsPercent = getSavingsPercent(savings.maxSavings)
   const badges: SidebarBadges = {
     modelPricing: modelPricingBadge,
-    walletSavings:
-      savingsPercent > 0
-        ? t('Save up to {{percent}}%', { percent: savingsPercent })
-        : undefined,
   }
   const rootSidebarData = useSidebarData(badges)
   const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)

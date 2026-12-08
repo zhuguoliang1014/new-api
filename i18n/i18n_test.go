@@ -146,7 +146,11 @@ func TestLocalesRenderEveryKey(t *testing.T) {
 		slices.Sort(keysByLang[lang])
 	}
 	for _, lang := range SupportedLanguages() {
-		assert.Equal(t, declared, keysByLang[lang], lang)
+		// Local account-email templates also use literal keys outside keys.go.
+		// Require every declared key and identical locale coverage, then render
+		// every template, including those local extensions.
+		assert.Subset(t, keysByLang[lang], declared, lang)
+		assert.Equal(t, keysByLang[LangEn], keysByLang[lang], lang)
 		for _, key := range keysByLang[lang] {
 			text := Translate(lang, key, map[string]any{})
 			assert.NotEqual(t, key, text, "%s %s", lang, key)

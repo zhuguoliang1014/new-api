@@ -16,10 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { LanguageSwitcher } from '@/components/language-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
@@ -31,6 +28,7 @@ import { Header } from './header'
 import { OfficialCommunity } from './official-community'
 import { SystemBrand } from './system-brand'
 import { TopNav } from './top-nav'
+import { WalletMenu } from './wallet-menu'
 
 /**
  * General application Header component
@@ -45,8 +43,8 @@ import { TopNav } from './top-nav'
  * <AppHeader navLinks={customLinks} />
  *
  * @example
- * // Hide navigation bar and search box
- * <AppHeader showTopNav={false} showSearch={false} />
+ * // Hide navigation bar
+ * <AppHeader showTopNav={false} />
  *
  * @example
  * // Fully customize left and right content
@@ -70,11 +68,6 @@ type AppHeaderProps = {
    */
   leftContent?: React.ReactNode
   /**
-   * Whether to show search box
-   * @default true
-   */
-  showSearch?: boolean
-  /**
    * Custom right content, overrides default right content if provided
    */
   rightContent?: React.ReactNode
@@ -84,20 +77,19 @@ type AppHeaderProps = {
    */
   showNotifications?: boolean
   /**
-   * Whether to show profile dropdown
+   * Whether to show the wallet balance menu
    * @default true
    */
-  showProfileDropdown?: boolean
+  showWalletMenu?: boolean
 }
 
 export function AppHeader({
   navLinks = defaultTopNavLinks,
   showTopNav = true,
   leftContent,
-  showSearch = true,
   rightContent,
   showNotifications = true,
-  showProfileDropdown = true,
+  showWalletMenu = true,
 }: AppHeaderProps) {
   // Prioritize dynamically generated links from backend
   const dynamicLinks = useTopNavLinks()
@@ -118,22 +110,18 @@ export function AppHeader({
       ) : null}
 
       {rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
+        <div className='ms-auto flex shrink-0 items-center gap-0.5 sm:gap-2'>
           {showTopNav && (
             <div className='me-1 hidden lg:block'>
               <TopNav links={links} />
             </div>
           )}
           <OfficialCommunity />
-          {showSearch && (
-            <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
-          )}
           {showNotifications && (
             <NotificationPopover notifications={notifications} />
           )}
-          <LanguageSwitcher />
           <ThemeSwitch />
-          {showProfileDropdown && <ProfileDropdown />}
+          {showWalletMenu && <WalletMenu />}
         </div>
       )}
     </Header>

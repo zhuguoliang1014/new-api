@@ -474,6 +474,21 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, "/api/user/self", profile).Code, "the deadline only retires legacy tokens")
 }
 
+func TestRequiredEmailStartRejectsPersonalAccessTokens(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	gin.SetMode(gin.TestMode)
+	user := createMiddlewarePATUser(t, "required-email-token", "")
+	token, _ := createMiddlewareScopedToken(t, user.Id, 0, "account_security:write")
+	engine := gin.New()
+	engine.POST("/api/oauth/email/required/start", UserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodPost, "/api/oauth/email/required/start", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "AUTH_SESSION_REQUIRED")
+}
+
 func TestLocalWalletAccessTokenScopes(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	gin.SetMode(gin.TestMode)
@@ -486,6 +501,9 @@ func TestLocalWalletAccessTokenScopes(t *testing.T) {
 		method, path string
 		write        bool
 	}{
+		{http.MethodGet, "/api/user/topup/usdt", false},
+		{http.MethodGet, "/api/user/topup/usdt/quote", false},
+		{http.MethodPost, "/api/user/topup/usdt", true},
 		{http.MethodGet, "/api/user/topup/:trade_no/status", false},
 		{http.MethodPost, "/api/user/topup/:trade_no/repay", true},
 		{http.MethodDelete, "/api/user/topup/:trade_no", true},

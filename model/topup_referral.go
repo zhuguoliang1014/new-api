@@ -26,6 +26,8 @@ func creditPaidTopUp(tx *gorm.DB, topUp *TopUp, creditedQuota int, updates map[s
 	// converted credit units in Money, so do not mislabel them as cash paid.
 	if (topUp.PaymentProvider == PaymentProviderEpay || topUp.PaymentProvider == PaymentProviderHupijiao) && !math.IsNaN(topUp.Money) && !math.IsInf(topUp.Money, 0) {
 		paymentAmount = "CNY " + decimal.NewFromFloat(topUp.Money).StringFixed(2)
+	} else if topUp.PaymentProvider == PaymentProviderChainUSDT {
+		paymentAmount = "USDT " + decimal.NewFromFloat(topUp.Money).StringFixed(2)
 	}
 	return enqueueWalletCreditEmailTx(tx, &user, creditedQuota, "topup:"+topUp.TradeNo, WalletCreditEmailSnapshot{
 		Kind: "topup", Reference: topUp.TradeNo, GrantedAt: topUp.CompleteTime,
