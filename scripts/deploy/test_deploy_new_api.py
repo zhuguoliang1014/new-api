@@ -195,7 +195,7 @@ class DeploymentTests(unittest.TestCase):
         block = re.search(r'          script: \|\n((?:            .*\n)+)',workflow.read_text()).group(1)
         script = textwrap.dedent(block)
         transported = '\n'.join(line + '\nstatus=$?; if [ "$status" -ne 0 ]; then exit "$status"; fi' for line in script.splitlines())
-        env = dict(os.environ,DEPLOY_SCRIPT_B64=base64.b64encode(b'print("deployment transport ok")').decode())
+        env = dict(os.environ,DEPLOY_SCRIPT_B64=base64.b64encode(b'from kamal_deploy import transport; print(transport)').decode(), DEPLOY_KAMAL_B64=base64.b64encode(b'transport="deployment transport ok"').decode())
         result = subprocess.run(['/bin/sh','-c',transported],env=env,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),'deployment transport ok')

@@ -150,12 +150,58 @@ class Deployer:
         save_json(self.recovery / "rollback.json", {"restored_revision": self.previous_revision, "healthy": True, "database_restored": False})
         print("Deployment failed; previous application automatically restored", flush=True)
 
+    def deploy_gapless(self):
+        from kamal_deploy import GaplessRelease
+
+        run("docker", "pull", self.reference, timeout=600)
+        image = inspect("image", self.reference)
+        validate_image(image, self.reference, self.revision)
+        release = GaplessRelease(self.project, "new-api", self.reference, self.revision,
+                                 self.recovery.name, self.recovery)
+        details = release.deploy(self.backup)
+        # Keep Compose's desired image current without recreating its legacy
+        # service. All subsequent application replacement goes via the proxy.
+        source = self.compose.read_text()
+        before = self.compose_config(self.compose)
+        desired = replace_image(source, before["services"]["new-api"]["image"], self.reference)
+        temporary = self.compose.with_suffix(".gapless.tmp")
+        temporary.write_text(desired)
+        temporary.chmod(self.compose.stat().st_mode & 0o777)
+        release.guard()
+        temporary.replace(self.compose)
+        try:
+            release.update_maintenance()
+        except Exception:
+            if self.compose.read_text() != desired:
+                raise DeploymentError("Configuration changed during maintenance recovery")
+            temporary.write_text(source)
+            temporary.chmod(self.compose.stat().st_mode & 0o777)
+            temporary.replace(self.compose)
+            release.rollback_selected()
+            raise
+        receipt = {"revision": self.revision, "image": self.reference, "healthy": True,
+                   "http_verified": True, "run_number": self.run_number,
+                   "deployed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   "recovery_directory": str(self.recovery), "mode": "kamal-proxy", **details}
+        temporary = self.state.with_suffix(".tmp")
+        save_json(temporary, receipt)
+        temporary.replace(self.state)
+        save_json(self.recovery / "deployment.json", receipt)
+        receipt['old_instance'] = release.complete()
+        save_json(self.state, receipt)
+        save_json(self.recovery / 'deployment.json', receipt)
+        print(json.dumps(receipt), flush=True)
+
     def deploy(self):
         if self.state.exists():
             previous_state = json.loads(self.state.read_text())
             if int(previous_state["run_number"]) > self.run_number:
                 print("Skipping an older workflow run; a newer release is already deployed", flush=True)
                 return
+        if (self.project / '.gapless.prepared.json').exists() and not (self.project / '.gapless.json').exists():
+            raise DeploymentError('Proxy ingress adoption is pending; refusing a single-container restart')
+        if (self.project / ".gapless.json").is_file():
+            return self.deploy_gapless()
         self.previous = inspect("container", "new-api")
         self.previous_revision = self.previous.get("Config", {}).get("Labels", {}).get("org.opencontainers.image.revision", "")
         if not self.previous_revision:

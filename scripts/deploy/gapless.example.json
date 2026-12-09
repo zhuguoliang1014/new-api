@@ -1,0 +1,22 @@
+{
+  "enabled": false,
+  "service": "new-api",
+  "proxy_container": "new-api-router",
+  "probe_origin": "http://127.0.0.1:15001",
+  "drain_seconds": 3600,
+  "maintenance_container": "new-api",
+  "legacy_ingress_drained": false,
+  "multi_instance_reviewed": false,
+  "baseline_image_id": "REPLACE_WITH_VERIFIED_RUNTIME_IMAGE_ID",
+  "schema_baseline": "REPLACE_WITH_SCHEMA_FINGERPRINT",
+  "schema_reviews": {},
+  "trusted_proxy_ips": [
+    "REPLACE_WITH_EXACT_ROUTER_CONTAINER_IPS"
+  ],
+  "pool_limits": {
+    "max_open": 24,
+    "max_idle": 8,
+    "redis_pool": 128,
+    "redis_min_idle": 16
+  }
+}

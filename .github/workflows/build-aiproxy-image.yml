@@ -51,6 +51,10 @@ jobs:
           echo "Building version: $VERSION"
           echo "Docker tag: $DOCKER_TAG"
 
+      - name: Fingerprint shared database inputs
+        id: schema
+        run: echo "value=$(python3 scripts/deploy/schema_fingerprint.py new-api)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -80,7 +84,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            io.aiproxy.schema=${{ steps.schema.outputs.value }}
           build-args: VERSION=${{ steps.version.outputs.value }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -94,14 +100,16 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 20
+    timeout-minutes: 150
     steps:
       - name: Checkout deployment automation
         uses: actions/checkout@v4
 
       - name: Prepare deployment script
         id: script
-        run: echo "payload=$(base64 -w0 scripts/deploy/deploy_new_api.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "payload=$(base64 -w0 scripts/deploy/deploy_new_api.py)" >> "$GITHUB_OUTPUT"
+          echo "kamal=$(base64 -w0 scripts/deploy/kamal_deploy.py)" >> "$GITHUB_OUTPUT"
 
       - name: Deploy the image built by this run
         uses: appleboy/ssh-action@v1.0.3
@@ -112,17 +120,18 @@ jobs:
           DEPLOY_RUN_NUMBER: ${{ github.run_number }}
           DEPLOY_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           DEPLOY_SCRIPT_B64: ${{ steps.script.outputs.payload }}
+          DEPLOY_KAMAL_B64: ${{ steps.script.outputs.kamal }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: ${{ secrets.SSH_PORT }}
-          command_timeout: 18m
-          envs: DEPLOY_PATH,DEPLOY_IMAGE,DEPLOY_REVISION,DEPLOY_RUN_NUMBER,DEPLOY_RUN_ID,DEPLOY_SCRIPT_B64
+          command_timeout: 140m
+          envs: DEPLOY_PATH,DEPLOY_IMAGE,DEPLOY_REVISION,DEPLOY_RUN_NUMBER,DEPLOY_RUN_ID,DEPLOY_SCRIPT_B64,DEPLOY_KAMAL_B64
           script_stop: true
           script: |
             set -eu
-            python3 -c 'import base64, os; exec(compile(base64.b64decode(os.environ["DEPLOY_SCRIPT_B64"], validate=True), "deploy_new_api.py", "exec"))'
+            python3 -c 'import base64, os, sys, types; m=types.ModuleType("kamal_deploy"); sys.modules["kamal_deploy"]=m; exec(compile(base64.b64decode(os.environ["DEPLOY_KAMAL_B64"], validate=True), "kamal_deploy.py", "exec"), m.__dict__); exec(compile(base64.b64decode(os.environ["DEPLOY_SCRIPT_B64"], validate=True), "deploy_new_api.py", "exec"))'
 
       - name: Deployment summary
         run: |
