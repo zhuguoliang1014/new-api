@@ -54,9 +54,10 @@ def render_candidate(resolved, service, container, image):
     if not isinstance(networks, dict) or not networks:
         raise GaplessError('Explicit existing Docker networks are required')
     for name, options in list(networks.items()):
-        if options and any(key in options for key in ('ipv4_address', 'ipv6_address', 'mac_address')):
-            raise GaplessError('A fixed instance address cannot be shared')
-        networks[name] = {k: v for k, v in (options or {}).items() if k != 'aliases'}
+        # The singleton keeps its reviewed static address. Replicas get their
+        # own Docker-assigned addresses on the exact same existing networks.
+        networks[name] = {k: v for k, v in (options or {}).items()
+                          if k not in ('aliases', 'ipv4_address', 'ipv6_address', 'mac_address')}
     labels = app.setdefault('labels', {})
     if not isinstance(labels, dict):
         raise GaplessError('Expected normalized Compose labels')

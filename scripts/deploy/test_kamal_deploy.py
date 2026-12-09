@@ -124,10 +124,16 @@ class GaplessDeploymentTests(unittest.TestCase):
                     self.assertEqual(web['REDIS_POOL_SIZE'], '128')
                     self.assertEqual(web['BACKGROUND_JOBS_ENABLED'], 'false')
 
-    def test_fixed_addresses_and_unresolved_volumes_are_rejected(self):
-        base = {'services': {'sub2api': {'networks': {'a': {'ipv4_address': '10.0.0.2'}}}},
-                'networks': {'a': {'name': 'a'}}}
-        with self.assertRaises(GaplessError): render_candidate(base, 'sub2api', 'next', REFERENCE)
+    def test_replica_uses_own_addresses_and_rejects_unresolved_volumes(self):
+        base = {'services': {'sub2api': {'networks': {'a': {
+                    'ipv4_address': '10.0.0.2', 'ipv6_address': 'fd00::2',
+                    'mac_address': '02:42:ac:11:00:02', 'aliases': ['sub2api'],
+                    'priority': 100}}}}, 'networks': {'a': {'name': 'a'}}}
+        original = copy.deepcopy(base)
+        replica = render_candidate(base, 'sub2api', 'next', REFERENCE)
+        self.assertEqual(replica['services']['next']['networks']['a'], {'priority': 100})
+        self.assertEqual(replica['networks']['a'], {'name': 'a', 'external': True})
+        self.assertEqual(base, original)
         base['services']['sub2api']['networks']['a'] = {}
         base['services']['sub2api']['volumes'] = [{'type': 'volume', 'target': '/app/data'}]
         with self.assertRaises(GaplessError): render_candidate(base, 'sub2api', 'next', REFERENCE)
