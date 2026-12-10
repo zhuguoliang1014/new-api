@@ -18,7 +18,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { SubscriptionAllowedGroups } from '@/features/my-wallet/components/subscription-allowed-groups'
 import {
   getPublicPlans,
   getSelfSubscriptionFull,
@@ -26,6 +25,7 @@ import {
 import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
+import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
 import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
 import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
 /*
@@ -453,6 +453,7 @@ export function SubscriptionPlansCard({
                         </h4>
                         <SubscriptionAllowedGroups
                           groups={plan.allowed_groups}
+                          showInstructions
                           className='mt-1'
                         />
                         {getPlanSubtitle(plan.subtitle) && (

@@ -47,6 +47,7 @@ import { usePromotionClock } from '../../hooks/use-promotion-clock'
 import { formatDuration, formatResetPeriod } from '../../lib'
 import { getPromotionQuote } from '../../lib/promotion'
 import type { PlanRecord } from '../../types'
+import { SubscriptionAllowedGroups } from '../subscription-allowed-groups'
 
 interface PaymentMethod {
   type: string
@@ -340,6 +341,11 @@ export function SubscriptionPurchaseDialog(props: Props) {
               <GroupBadge group={plan.upgrade_group} />
             </div>
           )}
+          <Separator />
+          <SubscriptionAllowedGroups
+            groups={plan.allowed_groups}
+            showInstructions
+          />
           <Separator />
           <div className='flex items-center justify-between'>
             <span className='text-sm font-medium'>{t('Amount Due')}</span>

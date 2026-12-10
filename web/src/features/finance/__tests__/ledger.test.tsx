@@ -620,7 +620,7 @@ it('shows cash by currency in the overview and running balances in the wallet', 
     ['Operating expenses', '2 USDT', '6.75 USDC'],
     ['Cash surplus', '3.012345678901234567 USDT', '-6.75 USDC'],
   ]) {
-    const card = screen.getByText(label, { selector: 'p' }).closest('div')
+    const card = screen.getByRole('region', { name: label })
     expect(card).toHaveTextContent(usdt)
     expect(card).toHaveTextContent(usdc)
   }
@@ -712,4 +712,58 @@ it('shows USDC in entry details and does not offer CNY reconciliation for crypto
   expect(
     within(dialog).queryByText('Reconcile payment')
   ).not.toBeInTheDocument()
+})
+
+it('opens category-filtered expenses from the overview and clears the filter through the expense tab', async () => {
+  const data = {
+    ...report,
+    summary: { ...report.summary, categories: { upstream_credit: 100 } },
+  }
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/report') ? data : { items: [], total: 0 },
+    },
+  }))
+  renderFinance()
+  const overview = await screen.findByRole('region', {
+    name: 'Expense categories',
+  })
+  await userEvent.click(
+    within(overview).getByRole('button', { name: 'Upstream credit' })
+  )
+  expect(
+    screen.getByRole('tab', { name: 'Expense management' })
+  ).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('combobox', { name: 'Category' })).toHaveValue(
+    'upstream_credit'
+  )
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/finance/entries',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          kind: 'expense',
+          category: 'upstream_credit',
+        }),
+      })
+    )
+  )
+  await userEvent.click(screen.getByRole('tab', { name: 'Monthly overview' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Expense management' }))
+  expect(screen.getByRole('combobox', { name: 'Category' })).toHaveValue('')
+})
+
+it('switches between the full current year and the current accounting month', async () => {
+  renderFinance()
+  await screen.findByRole('tab', { name: 'Monthly overview' })
+  const month = (screen.getByLabelText('To month') as HTMLInputElement).value
+  await userEvent.click(screen.getByRole('button', { name: 'This year' }))
+  expect(screen.getByLabelText('From month')).toHaveValue(
+    `${month.slice(0, 4)}-01`
+  )
+  expect(screen.getByLabelText('To month')).toHaveValue(month)
+  await userEvent.click(screen.getByRole('button', { name: 'Current month' }))
+  expect(screen.getByLabelText('From month')).toHaveValue(month)
+  expect(screen.getByLabelText('To month')).toHaveValue(month)
 })

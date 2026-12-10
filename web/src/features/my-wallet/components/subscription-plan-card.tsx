@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/tooltip'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
+import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
 import { DEFAULT_SUBSCRIPTION_GROUP } from '@/features/subscriptions/constants'
 import {
   formatDuration,
@@ -45,13 +46,11 @@ import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
-  getBestPlanSavings,
   getPlanGroupPrices,
   type PlanPricingContext,
   type PlanSavings,
 } from '../lib/subscription-savings'
 import { PlanSavingsDetails } from './plan-savings-details'
-import { SubscriptionAllowedGroups } from './subscription-allowed-groups'
 
 interface SubscriptionPlanCardProps {
   record: PlanRecord
@@ -138,25 +137,24 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
   const prices = props.pricingContext
     ? getPlanGroupPrices(props.record, props.pricingContext, props.now)
     : undefined
-  const savings = prices ? getBestPlanSavings(prices) : props.savings
-  const comparisonGroup = savings?.comparisonGroup ?? props.comparisonGroup
+  const comparisonGroup =
+    props.savings?.comparisonGroup ??
+    props.comparisonGroup ??
+    plan.allowed_groups?.[0] ??
+    DEFAULT_SUBSCRIPTION_GROUP
   const groupPrices =
     prices ??
-    (savings
-      ? [
-          {
-            group:
-              comparisonGroup ??
-              plan.allowed_groups?.[0] ??
-              DEFAULT_SUBSCRIPTION_GROUP,
-            walletRatio: savings.rechargeRatio,
-            planRatio: savings.planRatio,
-          },
-        ]
+    (props.savings
+      ? (plan.allowed_groups ?? [DEFAULT_SUBSCRIPTION_GROUP]).map((group) => ({
+          group,
+          walletRatio:
+            group === comparisonGroup
+              ? props.savings?.rechargeRatio
+              : undefined,
+          planRatio:
+            group === comparisonGroup ? props.savings?.planRatio : undefined,
+        }))
       : [])
-  const hasWalletPricing = plan.allowed_groups?.some(
-    (group) => plan.group_billing_rules?.[group] === 'wallet'
-  )
 
   const sale = computeSaleWindow(plan, props.now)
   const isSaleable = sale.status !== 'upcoming' && sale.status !== 'ended'
@@ -240,7 +238,7 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
       )}
     >
       <CardContent className='flex h-full min-w-0 flex-col p-4'>
-        <div data-slot='plan-identity' className='min-h-16'>
+        <div data-slot='plan-identity'>
           <div className='flex items-start justify-between gap-3'>
             <div className='flex min-w-0 flex-1 items-center gap-2.5'>
               <span
@@ -280,10 +278,6 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
             </Badge>
           </div>
 
-          <SubscriptionAllowedGroups
-            groups={plan.allowed_groups}
-            className='mt-3 text-[11px] leading-relaxed'
-          />
           {getPlanSubtitle(plan.subtitle) && (
             <p
               title={getPlanSubtitle(plan.subtitle)}
@@ -365,17 +359,20 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
             data-slot='plan-benefits-content'
             className='border-border/70 border-t pt-3'
           >
-            {groupPrices.length > 0 && (
-              <div data-slot='plan-savings' className='mb-2'>
+            <div data-slot='plan-savings' className='mb-3'>
+              {groupPrices.length > 0 ? (
                 <PlanSavingsDetails
-                  savings={savings}
                   groupPrices={groupPrices}
-                  planTitle={plan.title || t('Subscription')}
-                  comparisonGroup={comparisonGroup}
-                  showComparisonGroup={hasWalletPricing}
+                  selectableGroups={props.pricingContext?.groups}
                 />
-              </div>
-            )}
+              ) : (
+                <SubscriptionAllowedGroups
+                  groups={plan.allowed_groups}
+                  selectableGroups={props.pricingContext?.groups}
+                  showInstructions
+                />
+              )}
+            </div>
             <dl data-slot='plan-benefits' className='space-y-2'>
               {details.map((detail) => (
                 <div

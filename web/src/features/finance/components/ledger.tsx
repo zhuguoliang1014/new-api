@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Search, Download } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -56,7 +57,7 @@ export function FinanceLedger(props: {
   const [page, setPage] = useState(1),
     [search, setSearch] = useState(''),
     [payer, setPayer] = useState(''),
-    [category, setCategory] = useState('')
+    [category, setCategory] = useState(props.filter.category ?? '')
   const [includeVoided, setIncludeVoided] = useState(false)
   const [details, setDetails] = useState<number | null>(null),
     [voidEntry, setVoidEntry] = useState<FinanceEntry | null>(null),
@@ -98,26 +99,32 @@ export function FinanceLedger(props: {
     },
   })
   return (
-    <div className='flex flex-col gap-4'>
-      <div className='flex flex-wrap items-center gap-3'>
-        <Input
-          className='w-full sm:w-64'
-          aria-label={
-            walletView
-              ? t('Search references or notes')
-              : t('Search financial records')
-          }
-          placeholder={
-            walletView
-              ? t('Search references or notes')
-              : t('Search financial records')
-          }
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value)
-            setPage(1)
-          }}
-        />
+    <div className='flex min-w-0 flex-col gap-4'>
+      <div className='bg-card flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3'>
+        <div className='relative w-full min-w-0 sm:w-64'>
+          <Search
+            aria-hidden
+            className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2'
+          />
+          <Input
+            className='w-full pl-9'
+            aria-label={
+              walletView
+                ? t('Search references or notes')
+                : t('Search financial records')
+            }
+            placeholder={
+              walletView
+                ? t('Search references or notes')
+                : t('Search financial records')
+            }
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setPage(1)
+            }}
+          />
+        </div>
         {props.filter.kind === 'expense' && (
           <NativeSelect
             aria-label={t('Payer')}
@@ -170,6 +177,7 @@ export function FinanceLedger(props: {
             disabled={exportMutation.isPending}
             onClick={() => exportMutation.mutate()}
           >
+            <Download className='size-3.5' aria-hidden />
             {t('Export CSV')}
           </Button>
         )}

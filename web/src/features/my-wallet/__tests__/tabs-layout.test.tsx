@@ -51,20 +51,21 @@ it.each([false, true])(
 
     const navigation = screen.getByRole('tablist')
     expect(navigation).toHaveAttribute('data-variant', 'default')
-    expect(navigation).toHaveClass('w-full', 'grid-cols-2', 'sm:grid-cols-3')
+    expect(navigation).toHaveClass('shrink-0', 'w-full', 'grid-cols-3')
     const tabs = within(navigation).getAllByRole('tab')
     expect(tabs).toHaveLength(3)
     expect(
       screen.queryByRole('tab', { name: 'Crypto recharge' })
     ).not.toBeInTheDocument()
     for (const [index, name] of [
-      'Online recharge',
+      'Recharge',
       'Subscription',
-      'Redemption Code',
+      'Redeem code',
     ].entries()) {
       expect(tabs[index]).toHaveAccessibleName(name)
+      expect(tabs[index]).toHaveClass('min-h-11', 'sm:min-h-16', 'rounded-md')
+      expect(within(tabs[index]).getByText(name)).toHaveClass('truncate')
     }
-    for (const tab of tabs) expect(tab).toHaveClass('min-h-16', 'rounded-md')
     expect(
       screen.queryByRole('button', { name: /My Subscriptions/ })
     ).not.toBeInTheDocument()
@@ -157,7 +158,7 @@ it('offers U payment inside online recharge instead of a separate tab', async ()
     </QueryClientProvider>
   )
   expect(await screen.findByRole('radio', { name: /U payment/ })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'Online recharge' })).toHaveAttribute(
+  expect(screen.getByRole('tab', { name: 'Recharge' })).toHaveAttribute(
     'aria-selected',
     'true'
   )

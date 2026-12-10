@@ -23,6 +23,7 @@ import {
 } from '@/features/subscriptions/api'
 import { FreezeCardGift } from '@/features/subscriptions/components/freeze-card-gift'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
+import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
 import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
 import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
 import { getPromotionQuote } from '@/features/subscriptions/lib/promotion'
@@ -44,6 +45,7 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: PlanRecord | null
+  selectableGroups?: Record<string, unknown>
   enableHupijiao?: boolean
   enableEpay?: boolean
   enableChain?: boolean
@@ -58,6 +60,7 @@ export function LocalSubscriptionPurchaseDialog({
   open,
   onOpenChange,
   plan: planRecord,
+  selectableGroups,
   enableHupijiao,
   enableEpay,
   enableChain,
@@ -207,6 +210,12 @@ export function LocalSubscriptionPurchaseDialog({
                   <GroupBadge group={plan.upgrade_group} />
                 </div>
               )}
+              <Separator />
+              <SubscriptionAllowedGroups
+                groups={plan.allowed_groups}
+                selectableGroups={selectableGroups}
+                showInstructions
+              />
               <Separator />
               <div className='flex items-center justify-between'>
                 <span className='text-sm font-medium'>{t('Amount Due')}</span>

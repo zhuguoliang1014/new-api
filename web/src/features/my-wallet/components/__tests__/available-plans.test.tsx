@@ -214,7 +214,15 @@ it('keeps long plan names, descriptions and details contained without losing the
 })
 
 it('opens the existing purchase dialog for the selected plan using the keyboard', async () => {
-  await renderPlans([plan()])
+  await renderPlans(
+    [plan({ allowed_groups: ['GPT stable', 'gpt-ultrafast'] })],
+    {
+      pricingContext: {
+        groups: { 'GPT stable': { desc: '', ratio: 0.36 } },
+        rechargePricing: null,
+      },
+    }
+  )
   const button = screen.getByRole('button', { name: 'Subscribe Now' })
   button.focus()
   await userEvent.keyboard('{Enter}')
@@ -222,6 +230,16 @@ it('opens the existing purchase dialog for the selected plan using the keyboard'
     name: 'Purchase Subscription',
   })
   expect(within(dialog).getByText('苍穹版')).toBeVisible()
+  const groups = within(within(dialog).getByRole('list'))
+  expect(groups.getByText('GPT stable')).toBeVisible()
+  expect(groups.getByText('gpt-ultrafast').closest('li')).toHaveTextContent(
+    'Unavailable in key settings'
+  )
+  expect(
+    within(dialog).getByText(
+      'Choose one of these groups in your API key settings.'
+    )
+  ).toBeVisible()
   expect(within(dialog).getAllByText('¥2,000')[0]).toBeVisible()
   expect(within(dialog).getByRole('radio', { name: /Alipay/ })).toBeEnabled()
 })
@@ -407,22 +425,13 @@ it('rounds the 1088 CNY plan savings to 50% while keeping its displayed equivale
   })
 
   const card = within(screen.getByRole('article', { name: '苍穹版' }))
-  expect(card.getByText('Save about 50% vs wallet payment')).toBeVisible()
-  await userEvent.click(card.getByRole('button', { name: 'Pricing details' }))
-  expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByText(
-      '0.18x'
-    )
-  ).toBeVisible()
-  expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByText(
-      '0.36x'
-    )
-  ).toBeVisible()
+  expect(card.getByText('Save ≈50%')).toBeVisible()
+  expect(card.getByText('0.18x')).toBeVisible()
+  expect(card.getByText('0.36x')).toBeVisible()
 })
 
 it.each([0.4, 0.3])(
-  'shows every applicable group in pricing details with a wallet rate of %s',
+  'shows each group and its own rates directly on the card with a wallet rate of %s',
   async (walletRatio) => {
     await renderPlans(
       [
@@ -457,36 +466,28 @@ it.each([0.4, 0.3])(
       }
     )
     const card = within(screen.getByRole('article', { name: 'Mixed plan' }))
-    expect(
-      card.getByText(
-        'Subscription groups: GPT stable、gpt-ultrafast、unavailable group'
-      )
-    ).toBeVisible()
-    expect(card.queryByText(/0\.(27|36)x/)).not.toBeInTheDocument()
-    const trigger = card.getByRole('button', { name: 'Pricing details' })
-    expect(within(trigger).getByText('GPT stable')).toBeVisible()
-    expect(
-      within(trigger).getByText('Save about 24% vs wallet payment')
-    ).toBeVisible()
-    await userEvent.click(trigger)
-    const dialog = within(
-      screen.getByRole('dialog', { name: 'Pricing details' })
-    )
-    const stableRow = within(dialog.getByRole('row', { name: /GPT stable/ }))
+    const table = within(card.getByRole('table', { name: 'Pricing details' }))
+    const stableRow = within(table.getByRole('row', { name: /GPT stable/ }))
     expect(stableRow.getByText('0.36x')).toBeVisible()
     expect(stableRow.getByText('0.27x')).toBeVisible()
-    const walletRow = within(dialog.getByRole('row', { name: /gpt-ultrafast/ }))
+    expect(stableRow.getByText('Save ≈24%')).toBeVisible()
+    const walletRow = within(table.getByRole('row', { name: /gpt-ultrafast/ }))
     expect(walletRow.getAllByText(`${walletRatio}x`)).toHaveLength(2)
-    expect(dialog.queryByText('unrelated')).not.toBeInTheDocument()
+    expect(walletRow.queryByText(/Save ≈/)).not.toBeInTheDocument()
+    expect(table.queryByText('unrelated')).not.toBeInTheDocument()
+    const unavailable = within(
+      table.getByRole('row', { name: /unavailable group/ })
+    )
+    expect(unavailable.getByText('Unavailable in key settings')).toBeVisible()
+    expect(unavailable.getAllByLabelText('Unavailable')).toHaveLength(2)
+    expect(card.getAllByText('GPT stable')).toHaveLength(1)
     expect(
-      within(
-        dialog.getByRole('row', { name: /unavailable group/ })
-      ).getAllByLabelText('Unavailable')
-    ).toHaveLength(2)
+      card.queryByRole('button', { name: 'Pricing details' })
+    ).not.toBeInTheDocument()
   }
 )
 
-it('offers pricing details for a plan with no savings banner', async () => {
+it('shows rates directly even when the plan has no savings', async () => {
   await renderPlans(
     [
       {
@@ -504,107 +505,61 @@ it('offers pricing details for a plan with no savings banner', async () => {
       },
     }
   )
-  expect(screen.queryByText(/Save about/)).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Pricing details' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Pricing details' }))
-  expect(dialog.getAllByText('0.3x')).toHaveLength(2)
+  expect(screen.queryByText(/Save ≈/)).not.toBeInTheDocument()
+  const table = within(screen.getByRole('table', { name: 'Pricing details' }))
+  expect(table.getAllByText('0.3x')).toHaveLength(2)
 })
 
-it('keeps the savings summary compact and puts the comparison group inside details', async () => {
-  await renderPlans([plan(), plan({ id: 2, title: '凌云版' })], {
-    comparisonGroup: 'GPT stable',
-    planSavings: new Map([
-      [1, { planRatio: 0.2597, rechargeRatio: 0.36, savings: 0.2785 }],
-    ]),
-  })
-  const card = within(screen.getByRole('article', { name: '苍穹版' }))
-  expect(card.getByText('Save about 28% vs wallet payment')).toBeVisible()
-  expect(card.queryByText('Wallet · GPT stable')).not.toBeInTheDocument()
-  expect(
-    card.queryByText('Assumes quota is used before expiry or reset')
-  ).not.toBeInTheDocument()
-  expect(card.queryByText(/0\.36x/)).not.toBeInTheDocument()
-  expect(card.queryByText(/cheaper than recharge/)).not.toBeInTheDocument()
-  await userEvent.click(card.getByRole('button', { name: 'Pricing details' }))
-  expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByRole(
-      'rowheader',
-      { name: 'GPT stable' }
-    )
-  ).toBeVisible()
-  const otherCard = within(
-    screen.getByRole('article', { name: '凌云版', hidden: true })
+it('keeps unknown rates separate from the comparison group and never hides the comparison behind a dialog', async () => {
+  await renderPlans(
+    [
+      plan({ allowed_groups: ['GPT stable', 'another group'] }),
+      plan({ id: 2, title: '凌云版' }),
+    ],
+    {
+      comparisonGroup: 'GPT stable',
+      planSavings: new Map([
+        [1, { planRatio: 0.2597, rechargeRatio: 0.36, savings: 0.2785 }],
+      ]),
+    }
   )
-  expect(otherCard.queryByText(/Save about/)).not.toBeInTheDocument()
-  expect(
-    otherCard.queryByRole('button', { name: 'Pricing details' })
-  ).not.toBeInTheDocument()
-})
-
-it('reveals pricing multipliers and their meaning through keyboard-accessible details', async () => {
-  await renderPlans([plan()], {
-    planSavings: new Map([
-      [1, { planRatio: 0.2597, rechargeRatio: 0.36, savings: 0.2785 }],
-    ]),
-  })
   const card = within(screen.getByRole('article', { name: '苍穹版' }))
-  expect(card.queryByText('Wallet')).not.toBeInTheDocument()
-  const trigger = card.getByRole('button', {
-    name: 'Pricing details',
-  })
-  expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  trigger.focus()
-  await userEvent.keyboard('{Enter}')
-  expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getByRole('dialog', { name: 'Pricing details' })).toBeVisible()
-  expect(card.queryByText('Subscription equivalent')).not.toBeInTheDocument()
+  expect(card.getByText('Save ≈28%')).toBeVisible()
+  expect(card.getByText('0.36x')).toBeVisible()
+  expect(card.getByText('0.26x')).toBeVisible()
+  expect(card.getByRole('columnheader', { name: 'Wallet rate' })).toBeVisible()
   expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByRole(
-      'columnheader',
-      { name: 'Balance' }
-    )
+    card.getByRole('columnheader', { name: 'Plan equivalent' })
   ).toBeVisible()
   expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByText(
-      'Assumes quota is used before expiry or reset'
-    )
+    card.getByText('Assumes quota is used before expiry or reset')
   ).toBeVisible()
+  const unknown = within(card.getByRole('row', { name: /another group/ }))
+  expect(unknown.getAllByLabelText('Unavailable')).toHaveLength(2)
+  expect(unknown.queryByText(/Save ≈/)).not.toBeInTheDocument()
   expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByText(
-      '0.36x'
-    )
-  ).toBeVisible()
-  expect(
-    within(screen.getByRole('dialog', { name: 'Pricing details' })).getByText(
-      '0.26x'
-    )
-  ).toBeVisible()
-  expect(
-    card.queryByText(
-      'Multipliers describe GPT usage costs; wallet recharge is credited at its own rate.'
-    )
+    card.queryByRole('button', { name: 'Pricing details' })
   ).not.toBeInTheDocument()
-  await userEvent.keyboard('{Escape}')
-  await waitFor(() =>
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  )
-  expect(trigger).toHaveFocus()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  const other = within(screen.getByRole('article', { name: '凌云版' }))
+  expect(other.getByText('Applicable groups')).toBeVisible()
+  expect(other.queryByRole('table')).not.toBeInTheDocument()
+  expect(other.queryByText(/Save ≈/)).not.toBeInTheDocument()
 })
 
 it.each([
-  ['en', 'Save about 28% vs wallet payment'],
-  ['zhCN', '比余额支付省约 28%'],
-  ['zhTW', '比餘額支付省約 28%'],
-  ['fr', 'Environ 28 % de moins qu’avec le solde'],
-  ['ja', '残高払いより約28%お得'],
-  ['ru', 'Примерно на 28% дешевле оплаты с баланса'],
-  ['vi', 'Rẻ hơn khoảng 28% so với trả bằng số dư'],
+  ['en', 'Save ≈28%'],
+  ['zhCN', '约省 28%'],
+  ['zhTW', '約省 28%'],
+  ['fr', 'Économie ≈28 %'],
+  ['ja', '約28%お得'],
+  ['ru', 'Экономия ≈28%'],
+  ['vi', 'Tiết kiệm ≈28%'],
 ])(
   'explains savings in %s without falling back to the English key',
   async (language, headline) => {
     await renderPlans([plan()], {
       language,
-      comparisonGroup: 'GPT stable',
       planSavings: new Map([
         [1, { planRatio: 0.2597, rechargeRatio: 0.36, savings: 0.2785 }],
       ]),
@@ -619,10 +574,10 @@ it('updates savings explanations when the interface language changes', async () 
       [1, { planRatio: 0.2597, rechargeRatio: 0.36, savings: 0.2785 }],
     ]),
   })
-  expect(screen.getByText('Save about 28% vs wallet payment')).toBeVisible()
+  expect(screen.getByText('Save ≈28%')).toBeVisible()
   await act(() => i18n.changeLanguage('zhCN'))
-  expect(screen.getByText('比余额支付省约 28%')).toBeVisible()
-  expect(screen.getByRole('button', { name: '费用说明' })).toBeVisible()
+  expect(screen.getByText('约省 28%')).toBeVisible()
+  expect(screen.getByRole('table', { name: '费用说明' })).toBeVisible()
 })
 
 it('keeps the sale countdown between the plan identity and purchase action', async () => {
@@ -761,9 +716,7 @@ it('shows an active price discount independently from sales limits and wallet sa
   expect(within(card).getByText('¥1,360').tagName).toBe('DEL')
   expect(within(card).getByText('¥1,088')).toBeVisible()
   expect(within(card).getByText('$6,000')).toBeVisible()
-  expect(
-    within(card).getByText('Save about 50% vs wallet payment')
-  ).toBeVisible()
+  expect(within(card).getByText('Save ≈50%')).toBeVisible()
   expect(
     within(card).getByLabelText('Limited to 5 · 3 available')
   ).toBeVisible()
@@ -952,11 +905,14 @@ it('shows allowed groups instead of obsolete GPT-only subtitles and preserves cu
     plan({ allowed_groups: ['【新】GPT稳定号池', 'claude混池'] }),
     plan({ id: 2, title: 'Custom plan', subtitle: 'Team allowance' }),
   ])
+  const mixed = within(screen.getByRole('article', { name: '苍穹版' }))
   expect(
-    screen.getByText('Subscription groups: 【新】GPT稳定号池、claude混池')
+    within(mixed.getByRole('list')).getByText('【新】GPT稳定号池')
   ).toBeVisible()
+  expect(mixed.getByText('claude混池')).toBeVisible()
+  const legacy = within(screen.getByRole('article', { name: 'Custom plan' }))
   expect(
-    screen.getByText('Subscription groups: 【新】GPT稳定号池')
+    within(legacy.getByRole('list')).getByText('【新】GPT稳定号池')
   ).toBeVisible()
   expect(screen.queryByText('仅限 GPT 模型')).not.toBeInTheDocument()
   expect(screen.getByText('Team allowance')).toBeVisible()
@@ -1019,7 +975,7 @@ it.each([0, undefined])(
   }
 )
 
-it('groups the savings trigger below the divider with subscription benefits', async () => {
+it('shows group rates together below the divider without a separate savings trigger', async () => {
   await renderPlans([plan()], {
     planSavings: new Map([
       [1, { planRatio: 0.27, rechargeRatio: 0.36, savings: 0.25 }],
@@ -1029,13 +985,16 @@ it('groups the savings trigger below the divider with subscription benefits', as
   const content = card.querySelector('[data-slot=plan-benefits-content]')
   if (!content) throw new Error('Missing benefit content area')
   expect(content).toHaveClass('border-t')
-  const summary = within(content as HTMLElement).getByRole('button', {
+  const table = within(content as HTMLElement).getByRole('table', {
     name: 'Pricing details',
   })
-  expect(summary).toBeVisible()
+  expect(within(table).getByText('【新】GPT稳定号池')).toBeVisible()
+  expect(within(table).getByText('0.27x')).toBeVisible()
+  expect(within(table).getByText('0.36x')).toBeVisible()
   expect(within(content as HTMLElement).getByText('Quota Reset')).toBeVisible()
-  await userEvent.click(summary)
-  expect(screen.getByRole('dialog', { name: 'Pricing details' })).toBeVisible()
+  expect(
+    within(card).queryByRole('button', { name: 'Pricing details' })
+  ).not.toBeInTheDocument()
   expect(card.querySelector('[data-slot=accordion-content]')).toBeNull()
 })
 

@@ -48,6 +48,7 @@ import {
   updateBillingPreference,
   setSubscriptionFrozen,
 } from '@/features/subscriptions/api'
+import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
 import type {
   BillingPreference,
   PlanRecord,
@@ -60,7 +61,6 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { SubscriptionAllowedGroups } from './subscription-allowed-groups'
 import { SubscriptionHistoryDialog } from './subscription-history-dialog'
 
 function SubscriptionRow({

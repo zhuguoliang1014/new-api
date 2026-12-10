@@ -59,10 +59,10 @@ export function MyWallet(props: MyWalletProps) {
 
   return (
     <>
-      <SectionPageLayout>
+      <SectionPageLayout fixedContent>
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
         <SectionPageLayout.Content>
-          <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
+          <div className='mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col'>
             <Tabs
               value={wallet.activeTab}
               onValueChange={(value) => {
@@ -70,16 +70,16 @@ export function MyWallet(props: MyWalletProps) {
                 wallet.setActiveTab(tab)
                 props.onTabChange?.(tab)
               }}
-              className='min-w-0 gap-4'
+              className='min-h-0 min-w-0 flex-1 gap-4'
             >
               <TabsList
                 aria-label={t('Wallet')}
-                className='bg-muted/40 grid h-auto! w-full grid-cols-2 items-stretch gap-1 rounded-lg border p-1 sm:grid-cols-3'
+                className='bg-muted grid h-auto! w-full shrink-0 grid-cols-3 items-stretch gap-1 rounded-lg border p-1'
               >
                 {[
                   {
                     value: 'recharge',
-                    title: t('Online recharge'),
+                    title: t('Recharge'),
                     hint: t('Pay in CNY (¥), receive USD ($) credit'),
                     icon: CreditCard,
                   },
@@ -91,7 +91,7 @@ export function MyWallet(props: MyWalletProps) {
                   },
                   {
                     value: 'code',
-                    title: t('Redemption Code'),
+                    title: t('Redeem code'),
                     hint: t('Have a code? Redeem it for credit'),
                     icon: Gift,
                   },
@@ -100,19 +100,22 @@ export function MyWallet(props: MyWalletProps) {
                     key={value}
                     value={value}
                     aria-label={title}
-                    className='group/wallet-tab data-active:border-border data-active:bg-background data-active:text-foreground dark:data-active:bg-background h-auto! min-h-16 min-w-0 justify-start gap-2.5 rounded-md px-2.5 py-3 text-left whitespace-normal sm:px-3'
+                    title={title}
+                    className='data-active:border-border data-active:bg-background data-active:text-foreground dark:data-active:bg-background h-auto! min-h-11 min-w-0 rounded-md px-1 py-1.5 sm:min-h-16 sm:justify-start sm:gap-2.5 sm:px-3 sm:py-3 sm:text-left'
                   >
-                    <span className='bg-muted flex size-8 shrink-0 items-center justify-center rounded-md'>
+                    <span className='bg-muted hidden size-8 shrink-0 items-center justify-center rounded-md sm:flex'>
                       <Icon className='size-4' aria-hidden='true' />
                     </span>
-                    <span className='min-w-0 flex-1'>
-                      <span className='flex flex-wrap items-center gap-1.5 text-sm font-semibold'>
-                        {title}
+                    <span className='min-w-0 sm:flex-1'>
+                      <span className='flex items-center gap-1.5 text-xs font-semibold sm:flex-wrap sm:text-sm'>
+                        <span className='truncate sm:whitespace-normal'>
+                          {title}
+                        </span>
                         {value === 'subscription' && savingsPercent > 0 && (
                           <Badge
                             data-slot='subscription-savings-badge'
                             variant='destructive'
-                            className='h-4 rounded-sm px-1 text-[10px] leading-none'
+                            className='hidden h-4 rounded-sm px-1 text-[10px] leading-none sm:inline-flex'
                           >
                             {t('Save up to {{percent}}%', {
                               percent: savingsPercent,
@@ -134,7 +137,10 @@ export function MyWallet(props: MyWalletProps) {
                 ))}
               </TabsList>
 
-              <TabsContent value='subscription' className='mt-0'>
+              <TabsContent
+                value='subscription'
+                className='mt-0 min-h-0 overflow-y-auto overscroll-contain'
+              >
                 <SubscriptionTab
                   topupInfo={wallet.topupInfo}
                   previewChain={props.previewUSDT}
@@ -143,7 +149,10 @@ export function MyWallet(props: MyWalletProps) {
                 />
               </TabsContent>
 
-              <TabsContent value='recharge' className='mt-0 space-y-4'>
+              <TabsContent
+                value='recharge'
+                className='mt-0 min-h-0 space-y-4 overflow-y-auto overscroll-contain'
+              >
                 <RechargeTab
                   onlinePaymentEnabled={wallet.onlinePaymentEnabled}
                   presetAmounts={wallet.presetAmounts}
@@ -167,7 +176,10 @@ export function MyWallet(props: MyWalletProps) {
                 />
               </TabsContent>
 
-              <TabsContent value='code' className='mt-0'>
+              <TabsContent
+                value='code'
+                className='mt-0 min-h-0 overflow-y-auto overscroll-contain'
+              >
                 <RedemptionTab
                   code={wallet.redemptionCode}
                   onCodeChange={wallet.setRedemptionCode}

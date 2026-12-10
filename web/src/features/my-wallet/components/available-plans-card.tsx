@@ -209,6 +209,7 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
           }
         }}
         plan={selectedPlan}
+        selectableGroups={props.pricingContext?.groups}
         enableHupijiao={hupijiaoEnabled}
         enableEpay={epayEnabled}
         enableChain={chainEnabled}

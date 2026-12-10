@@ -1,33 +1,27 @@
-import { BadgeCheck, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 import {
+  getBestPlanSavings,
   getSavingsPercent,
   type PlanGroupPrice,
-  type PlanSavings,
 } from '../lib/subscription-savings'
 
 export function PlanSavingsDetails(props: {
-  savings?: PlanSavings
   groupPrices: PlanGroupPrice[]
-  planTitle: string
-  comparisonGroup?: string
-  showComparisonGroup?: boolean
+  selectableGroups?: Record<string, unknown>
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const title = t('Pricing details')
-  const summary = props.savings
-    ? t('Save about {{percent}}% vs wallet payment', {
-        percent: getSavingsPercent(props.savings.savings),
-      })
-    : undefined
+  const { selectableGroups } = props
+  const noSelectableGroup =
+    selectableGroups &&
+    !props.groupPrices.some(({ group }) =>
+      Object.hasOwn(selectableGroups, group)
+    )
 
   function formatRatio(ratio: number | undefined) {
     if (ratio == null) {
@@ -43,105 +37,84 @@ export function PlanSavingsDetails(props: {
   }
 
   return (
-    <Dialog
-      title={title}
-      description={props.planTitle}
-      contentClassName='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'
-      trigger={
-        <Button
-          variant='ghost'
-          aria-label={title}
-          className={cn(
-            'h-auto min-h-9 w-full justify-between gap-2 px-0 py-1 text-left text-xs font-semibold whitespace-normal hover:bg-transparent',
-            summary &&
-              'text-green-700 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300'
-          )}
-        >
-          <span className='flex min-w-0 items-start gap-1.5'>
-            {summary && (
-              <BadgeCheck
-                className='mt-0.5 size-3.5 shrink-0'
-                aria-hidden='true'
-              />
-            )}
-            <span className='min-w-0 break-words'>
-              {summary &&
-                props.showComparisonGroup &&
-                props.comparisonGroup && (
-                  <span className='block'>{props.comparisonGroup}</span>
-                )}
-              {summary ?? title}
-            </span>
-          </span>
-          <ChevronRight className='size-3.5 shrink-0' aria-hidden='true' />
-        </Button>
-      }
-    >
-      <div className='space-y-4'>
-        {summary && (
-          <div className='flex items-start gap-2 rounded-lg bg-green-50 p-3 text-sm font-semibold text-green-800 dark:bg-green-950/30 dark:text-green-300'>
-            <BadgeCheck className='mt-0.5 size-4 shrink-0' aria-hidden='true' />
-            <p className='min-w-0 break-words'>
-              {props.comparisonGroup && props.groupPrices.length > 1 && (
-                <span className='block'>{props.comparisonGroup}</span>
-              )}
-              {summary}
-            </p>
-          </div>
-        )}
-        <div className='overflow-hidden rounded-lg border'>
-          <table className='w-full table-fixed text-xs sm:text-sm'>
-            <thead className='bg-muted/50 text-muted-foreground'>
-              <tr>
+    <div className='flex min-w-0 flex-col gap-2'>
+      <table
+        aria-label={t('Pricing details')}
+        className='w-full table-fixed text-xs'
+      >
+        <thead className='text-muted-foreground'>
+          <tr>
+            <th scope='col' className='w-[52%] pb-2 text-left font-medium'>
+              {t('Applicable groups')}
+            </th>
+            <th
+              scope='col'
+              className='w-[23%] pb-2 pl-2 text-right font-medium wrap-anywhere'
+            >
+              {t('Wallet rate')}
+            </th>
+            <th
+              scope='col'
+              className='pb-2 pl-2 text-right font-medium wrap-anywhere'
+            >
+              {t('Plan equivalent rate')}
+            </th>
+          </tr>
+        </thead>
+        <tbody className='divide-border/60 divide-y'>
+          {props.groupPrices.map((price) => {
+            const savings = getBestPlanSavings([price])
+            const unavailable =
+              selectableGroups && !Object.hasOwn(selectableGroups, price.group)
+
+            return (
+              <tr key={price.group}>
                 <th
-                  scope='col'
-                  className='w-[46%] px-3 py-2.5 text-left font-medium'
+                  scope='row'
+                  className='py-2.5 text-left align-top font-medium'
                 >
-                  {t('Group')}
-                </th>
-                <th
-                  scope='col'
-                  className='w-[23%] px-2 py-2.5 text-right font-medium break-words'
-                >
-                  {t('Balance')}
-                </th>
-                <th
-                  scope='col'
-                  className='px-3 py-2.5 text-right font-medium break-words'
-                >
-                  {t('Subscription equivalent')}
-                </th>
-              </tr>
-            </thead>
-            <tbody className='divide-y border-t'>
-              {props.groupPrices.map((price) => (
-                <tr key={price.group}>
-                  <th
-                    scope='row'
-                    className='px-3 py-3 text-left font-medium break-words'
+                  <Badge
+                    variant={unavailable ? 'warning' : 'outline'}
+                    className='h-auto max-w-full justify-start rounded-[4px] px-1.5 py-0.5 wrap-anywhere whitespace-normal'
                   >
                     {price.group}
-                  </th>
-                  <td className='px-2 py-3 text-right break-all tabular-nums'>
-                    {formatRatio(price.walletRatio)}
-                  </td>
-                  <td className='px-3 py-3 text-right font-semibold break-all text-[#1762c2] tabular-nums dark:text-blue-300'>
+                  </Badge>
+                  {unavailable && (
+                    <span className='text-warning mt-1 block text-[11px] font-normal'>
+                      {t('Unavailable in key settings')}
+                    </span>
+                  )}
+                </th>
+                <td className='py-3 pl-2 text-right align-top wrap-anywhere tabular-nums'>
+                  {formatRatio(price.walletRatio)}
+                </td>
+                <td className='py-3 pl-2 text-right align-top wrap-anywhere tabular-nums'>
+                  <span className='text-primary font-semibold'>
                     {formatRatio(price.planRatio)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className='text-muted-foreground space-y-1 text-xs leading-relaxed'>
-          <p>
-            {t(
-              'Rates use the current plan price and your group prices, including any special rates.'
-            )}
-          </p>
-          <p>{t('Assumes quota is used before expiry or reset')}</p>
-        </div>
-      </div>
-    </Dialog>
+                  </span>
+                  {savings && (
+                    <span className='text-success mt-0.5 block text-[11px]'>
+                      {t('Save ≈{{percent}}%', {
+                        percent: getSavingsPercent(savings.savings),
+                      })}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      {noSelectableGroup && (
+        <p className='text-warning text-xs'>
+          {t(
+            'None of these groups appear in your API key settings. Check access before paying.'
+          )}
+        </p>
+      )}
+      <p className='text-muted-foreground text-[11px] leading-relaxed'>
+        {t('Assumes quota is used before expiry or reset')}
+      </p>
+    </div>
   )
 }

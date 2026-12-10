@@ -69,6 +69,10 @@ function renderSubscriptions(preference = 'subscription_first', count = 0) {
   return { data, ...view }
 }
 
+function getSubscriptionRows(list: HTMLElement) {
+  return list.querySelectorAll<HTMLElement>(':scope > [role="listitem"]')
+}
+
 test.each([
   {
     language: 'en',
@@ -154,7 +158,7 @@ test('saves keyboard ordering once, disables conflicting changes, and reloads th
   const list = await screen.findByRole('list', {
     name: 'Subscription deduction order',
   })
-  const rows = within(list).getAllByRole('listitem')
+  const rows = getSubscriptionRows(list)
   expect(within(rows[0]).getByText('Plan 2')).toBeVisible()
   expect(within(rows[1]).getByText('Plan 1')).toBeVisible()
   expect(
@@ -186,14 +190,14 @@ test('saves keyboard ordering once, disables conflicting changes, and reloads th
   data.subscriptions[1].subscription.user_priority = 1
   await act(async () => resolve({ data: { success: true } }))
   expect(
-    within(within(list).getAllByRole('listitem')[0]).getByText('Plan 1')
+    within(getSubscriptionRows(list)[0]).getByText('Plan 1')
   ).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   )
   expect(
-    within(within(list).getAllByRole('listitem')[0]).getByText('Plan 1')
+    within(getSubscriptionRows(list)[0]).getByText('Plan 1')
   ).toBeVisible()
 })
 
@@ -210,7 +214,7 @@ test('restores the persisted deduction order when saving fails and allows retry'
     name: 'Subscription deduction order',
   })
   expect(
-    within(within(list).getAllByRole('listitem')[0]).getByText('Plan 2')
+    within(getSubscriptionRows(list)[0]).getByText('Plan 2')
   ).toBeVisible()
   expect(move).toBeEnabled()
   put.mockResolvedValue({ data: { success: true } })
@@ -220,9 +224,10 @@ test('restores the persisted deduction order when saving fails and allows retry'
 
 test('keeps ordering and freezing in one action row after the subscription details', async () => {
   const { container } = renderSubscriptions('subscription_first', 2)
-  const rows = within(
+  const rows = getSubscriptionRows(
     await screen.findByRole('list', { name: 'Subscription deduction order' })
-  ).getAllByRole('listitem')
+  )
+  expect(rows).toHaveLength(2)
   for (const row of rows) {
     const actions = row.querySelector('[data-slot="subscription-row-actions"]')
     if (!actions) throw new Error('Missing subscription actions')

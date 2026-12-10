@@ -22,6 +22,8 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Download,
+  CalendarDays,
+  Clock3,
   Plus,
   RefreshCw,
 } from 'lucide-react'
@@ -38,6 +40,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { hasPermission } from '@/lib/admin-permissions'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { downloadFinanceFile, getFinanceReport, syncFinance } from './api'
@@ -61,6 +64,7 @@ export function Finance(): React.JSX.Element {
   const [from, setFrom] = useState(financeToday().slice(0, 7)),
     [to, setTo] = useState(financeToday().slice(0, 7))
   const [tab, setTab] = useState('overview')
+  const [expenseCategory, setExpenseCategory] = useState('')
   const [dialog, setDialog] = useState<{
     key: string
     kind: FinanceKind
@@ -101,83 +105,136 @@ export function Finance(): React.JSX.Element {
     setDialog({ key: crypto.randomUUID(), kind, wallet })
   if (!canRead) return <ErrorState title={t('Access denied')} />
   return (
-    <SectionPageLayout>
+    <SectionPageLayout stackActionsOnMobile>
       <SectionPageLayout.Title>
         {t('Financial management')}
       </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        {canWrite && tab !== 'wallet' && (
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='min-h-9'
+              onClick={() => newEntry('income')}
+            >
+              <Plus className='size-4' aria-hidden />
+              {t('Record income')}
+            </Button>
+            <Button
+              size='sm'
+              className='min-h-9'
+              onClick={() => newEntry('expense')}
+            >
+              <Plus className='size-4' aria-hidden />
+              {t('Record expense')}
+            </Button>
+          </div>
+        )}
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        <div className='flex min-w-0 flex-col gap-5'>
-          <div className='flex flex-wrap items-end justify-between gap-4'>
-            <div className='flex flex-wrap items-end gap-3'>
-              <div className='grid gap-1.5'>
-                <Label htmlFor='finance-from'>{t('From month')}</Label>
-                <Input
-                  id='finance-from'
-                  type='month'
-                  value={from}
-                  onChange={(e) => setFrom(e.target.value)}
-                />
+        <div className='mx-auto flex w-full max-w-[1480px] min-w-0 flex-col gap-5 pb-2'>
+          <div className='bg-card flex min-w-0 flex-col gap-4 rounded-lg border px-4 py-4'>
+            <div className='flex flex-wrap items-end justify-between gap-4'>
+              <div className='grid w-full min-w-0 grid-cols-1 items-end gap-3 sm:flex sm:w-auto sm:flex-wrap'>
+                <div className='grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-1.5 sm:grid-cols-1'>
+                  <Label
+                    htmlFor='finance-from'
+                    className='text-muted-foreground text-xs'
+                  >
+                    {t('From month')}
+                  </Label>
+                  <Input
+                    id='finance-from'
+                    className='w-full min-w-0 sm:w-40'
+                    type='month'
+                    value={from}
+                    onChange={(e) => setFrom(e.target.value)}
+                  />
+                </div>
+                <div className='grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-center gap-1.5 sm:grid-cols-1'>
+                  <Label
+                    htmlFor='finance-to'
+                    className='text-muted-foreground text-xs'
+                  >
+                    {t('To month')}
+                  </Label>
+                  <Input
+                    id='finance-to'
+                    className='w-full min-w-0 sm:w-40'
+                    type='month'
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                  />
+                </div>
+                <div className='bg-muted/50 flex flex-wrap gap-1 rounded-md p-1'>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='h-7'
+                    onClick={() => {
+                      const month = financeToday().slice(0, 7)
+                      setFrom(month)
+                      setTo(month)
+                    }}
+                  >
+                    <CalendarDays className='size-3.5' aria-hidden />
+                    {t('Current month')}
+                  </Button>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='h-7'
+                    onClick={() => {
+                      setFrom(`${financeToday().slice(0, 4)}-01`)
+                      setTo(financeToday().slice(0, 7))
+                    }}
+                  >
+                    {t('This year')}
+                  </Button>
+                </div>
               </div>
-              <div className='grid gap-1.5'>
-                <Label htmlFor='finance-to'>{t('To month')}</Label>
-                <Input
-                  id='finance-to'
-                  type='month'
-                  value={to}
-                  onChange={(e) => setTo(e.target.value)}
-                />
-              </div>
-              <Button
-                variant='outline'
-                size='sm'
-                onClick={() => {
-                  setFrom(`${financeToday().slice(0, 4)}-01`)
-                  setTo(financeToday().slice(0, 7))
-                }}
-              >
-                {t('This year')}
-              </Button>
-            </div>
-            <div className='flex flex-wrap gap-2'>
-              <Button
-                variant='outline'
-                size='sm'
-                disabled={sync.isFetching}
-                onClick={() => void sync.refetch()}
-              >
-                <RefreshCw className='size-4' aria-hidden />
-                {t('Sync income')}
-              </Button>
-              {canExport && tab === 'overview' && (
+              <div className='flex flex-wrap gap-2'>
                 <Button
                   variant='outline'
                   size='sm'
-                  disabled={!validRange || exportMutation.isPending}
-                  onClick={() => exportMutation.mutate(tab === 'overview')}
+                  disabled={sync.isFetching}
+                  onClick={() => void sync.refetch()}
                 >
-                  <Download className='size-4' aria-hidden />
-                  {tab === 'overview'
-                    ? `${t('Export')} · ${t('Monthly cash report')}`
-                    : t('Export CSV')}
+                  <RefreshCw
+                    className={cn(
+                      'size-4',
+                      sync.isFetching && 'motion-safe:animate-spin'
+                    )}
+                    aria-hidden
+                  />
+                  {t('Sync income')}
                 </Button>
-              )}
-              {canWrite && tab !== 'wallet' && (
-                <>
+                {canExport && tab === 'overview' && (
                   <Button
                     variant='outline'
                     size='sm'
-                    onClick={() => newEntry('income')}
+                    disabled={!validRange || exportMutation.isPending}
+                    onClick={() => exportMutation.mutate(tab === 'overview')}
                   >
-                    <Plus className='size-4' aria-hidden />
-                    {t('Record income')}
+                    <Download className='size-4' aria-hidden />
+                    {t('Export report')}
                   </Button>
-                  <Button size='sm' onClick={() => newEntry('expense')}>
-                    <Plus className='size-4' aria-hidden />
-                    {t('Record expense')}
-                  </Button>
-                </>
-              )}
+                )}
+              </div>
             </div>
+            {report.data && (
+              <p className='text-muted-foreground flex flex-wrap items-center gap-x-1 gap-y-1 border-t pt-3 text-xs'>
+                <Clock3 className='mr-1 size-3.5 shrink-0' aria-hidden />
+                {t('Beijing time')} · {t('Last income sync')}:{' '}
+                {report.data.synced_at
+                  ? new Date(report.data.synced_at * 1000).toLocaleString(
+                      locale,
+                      { timeZone: 'Asia/Shanghai' }
+                    )
+                  : t('Not synchronized')}
+              </p>
+            )}
           </div>
           {sync.isError && (
             <Alert variant='destructive'>
@@ -193,49 +250,52 @@ export function Finance(): React.JSX.Element {
               {t('Invalid financial date range')}
             </p>
           )}
-          {report.data && (
-            <p className='text-muted-foreground text-xs'>
-              {t('Beijing time')} · {t('Last income sync')}:{' '}
-              {report.data.synced_at
-                ? new Date(report.data.synced_at * 1000).toLocaleString(
-                    locale,
-                    { timeZone: 'Asia/Shanghai' }
-                  )
-                : t('Not synchronized')}
-            </p>
-          )}
-          {report.isPending && <LoadingState />}
+
+          {report.isPending && validRange && <LoadingState />}
           {report.isError && (
             <ErrorState onRetry={() => void report.refetch()} />
           )}
           {report.data && validRange && (
-            <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-              <TabsList className='flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto'>
-                <TabsTrigger className='h-8 flex-none' value='overview'>
-                  {t('Monthly overview')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='income'>
-                  {t('Income records')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='expense'>
-                  {t('Expense management')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='wallet'>
-                  {t('Crypto wallet')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='refunds'>
-                  {t('Refund records')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='history'>
-                  {t('Historical ledger')}
-                </TabsTrigger>
-                <TabsTrigger className='h-8 flex-none' value='rules'>
-                  {t('Financial rules')}
-                </TabsTrigger>
-              </TabsList>
+            <Tabs
+              className='min-w-0 gap-5'
+              value={tab}
+              onValueChange={(value) => {
+                if (value === 'expense') setExpenseCategory('')
+                setTab(String(value))
+              }}
+            >
+              <div className='min-w-0 overflow-x-auto border-b pb-1'>
+                <TabsList
+                  aria-label={t('Financial management')}
+                  variant='line'
+                  className='w-max min-w-full justify-start gap-1'
+                >
+                  {[
+                    { value: 'overview', label: t('Monthly overview') },
+                    { value: 'income', label: t('Income records') },
+                    { value: 'expense', label: t('Expense management') },
+                    { value: 'wallet', label: t('Crypto wallet') },
+                    { value: 'refunds', label: t('Refund records') },
+                    { value: 'history', label: t('Historical ledger') },
+                    { value: 'rules', label: t('Financial rules') },
+                  ].map((item) => (
+                    <TabsTrigger
+                      className='h-9 flex-none px-3 text-xs sm:text-sm'
+                      key={item.value}
+                      value={item.value}
+                    >
+                      {item.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
               <TabsContent value='overview'>
                 <FinanceOverview
                   report={report.data}
+                  onExpenseCategory={(category) => {
+                    setExpenseCategory(category)
+                    setTab('expense')
+                  }}
                   onMonth={(month) => {
                     setFrom(month)
                     setTo(month)
@@ -274,8 +334,13 @@ export function Finance(): React.JSX.Element {
                 <FinanceLedger
                   canExport={canExport}
                   categories={report.data.categories}
-                  key={`expense:${from}:${to}`}
-                  filter={{ from, to, kind: 'expense' }}
+                  key={`expense:${from}:${to}:${expenseCategory}`}
+                  filter={{
+                    from,
+                    to,
+                    kind: 'expense',
+                    category: expenseCategory,
+                  }}
                   canWrite={canWrite}
                   onEdit={(entry) =>
                     setDialog({
