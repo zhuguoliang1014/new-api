@@ -42,6 +42,35 @@ export function DesktopDownloads() {
   const released =
     typeof version === 'string' && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
   const directory = `https://aiproxycode.com/static/desktop/${version}`
+  const releaseParts = released ? version.split('.').map(Number) : []
+  const splitMac =
+    released &&
+    (releaseParts[0] > 0 ||
+      releaseParts[1] > 1 ||
+      (releaseParts[1] === 1 && releaseParts[2] >= 5))
+  const macFiles = splitMac
+    ? [
+        {
+          title: 'macOS 13+ · Apple Silicon',
+          description: 'arm64',
+          suffix: 'macOS-AppleSilicon.dmg',
+          Icon: Laptop,
+        },
+        {
+          title: 'macOS 13+ · Intel',
+          description: 'x86_64',
+          suffix: 'macOS-Intel.dmg',
+          Icon: Laptop,
+        },
+      ]
+    : [
+        {
+          title: 'macOS 13+',
+          description: 'Apple Silicon · Intel',
+          suffix: 'macOS-Universal.dmg',
+          Icon: Laptop,
+        },
+      ]
   const files = [
     {
       title: 'Windows x64',
@@ -49,12 +78,7 @@ export function DesktopDownloads() {
       suffix: 'Windows-x64-Setup.exe',
       Icon: Monitor,
     },
-    {
-      title: 'macOS 13+',
-      description: 'Apple Silicon · Intel',
-      suffix: 'macOS-Universal.dmg',
-      Icon: Laptop,
-    },
+    ...macFiles,
     {
       title: 'Windows x64',
       description: t('Portable edition'),

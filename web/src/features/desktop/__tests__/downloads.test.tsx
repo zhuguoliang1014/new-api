@@ -58,3 +58,28 @@ it.each(['', '../../invalid', '1.2.3/path', 'https://example.invalid'])(
     expect(screen.getByRole('status')).toBeVisible()
   }
 )
+
+it.each(['0.1.5', '0.1.6', '0.2.0', '1.0.0'])(
+  'offers separate Mac architectures for %s',
+  (version) => {
+    status.desktop_version = version
+    render(<DesktopDownloads />)
+    for (const architecture of ['AppleSilicon', 'Intel']) {
+      const file = `AiProxy-${version}-macOS-${architecture}.dmg`
+      expect(
+        screen
+          .getAllByRole('link')
+          .some(
+            (link) =>
+              link.getAttribute('href') ===
+              `https://aiproxycode.com/static/desktop/${version}/${file}`
+          )
+      ).toBe(true)
+    }
+    expect(
+      screen
+        .getAllByRole('link')
+        .some((link) => link.getAttribute('href')?.includes('Universal'))
+    ).toBe(false)
+  }
+)
