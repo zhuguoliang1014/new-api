@@ -16,12 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown, Globe, Plus } from 'lucide-react'
+import { ChevronDown, Download, Globe, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { LoadingState } from '@/components/loading-state'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Item,
   ItemActions,
@@ -62,6 +62,15 @@ export function ApiKeysPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap gap-2'>
+      {status?.desktop_version && (
+        <a
+          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+          href='/desktop'
+        >
+          <Download aria-hidden='true' />
+          {t('Download desktop app')}
+        </a>
+      )}
       <Popover>
         <PopoverTrigger render={<Button variant='outline' size='sm' />}>
           <Globe aria-hidden='true' />

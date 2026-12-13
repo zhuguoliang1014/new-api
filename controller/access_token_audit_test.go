@@ -33,16 +33,21 @@ import (
 
 func setupAccessTokenAudit(t *testing.T) (*model.User, string) {
 	t.Helper()
+	return setupAccessTokenAuditDB(t, sqlite.Open(":memory:"), common.DatabaseTypeSQLite)
+}
+
+func setupAccessTokenAuditDB(t *testing.T, dialect gorm.Dialector, kind common.DatabaseType) (*model.User, string) {
+	t.Helper()
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 	previousRedis := common.RedisEnabled
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(dialect, &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, i18n.Init())
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Log{}, &model.AuditLog{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.UserAccessToken{}, &model.Option{},
 		&model.AuthFlow{}, &model.TwoFA{}, &model.TwoFABackupCode{}, &model.PasskeyCredential{}, &model.UserOAuthBinding{}))
 	model.DB, model.LOG_DB = db, db
-	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	common.SetDatabaseTypes(kind, kind)
 	require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
 	common.RedisEnabled = false
 	previousMaster := common.IsMasterNode
@@ -81,6 +86,8 @@ func newAccessTokenTestRouter() *gin.Engine {
 	userRoute := api.Group("/user")
 	selfRoute := userRoute.Group("/", middleware.UserAuth())
 	selfRoute.GET("/self", func(c *gin.Context) { common.ApiSuccess(c, gin.H{"id": c.GetInt("id")}) })
+	selfRoute.POST("/desktop/authorize", AuthorizeDesktop)
+	userRoute.POST("/desktop/exchange", ExchangeDesktop)
 	selfRoute.POST("/2fa/setup", Setup2FA)
 	selfRoute.POST("/2fa/disable", Disable2FA)
 	tokenRoute := selfRoute.Group("/access_tokens")

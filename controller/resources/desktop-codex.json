@@ -1,0 +1,19 @@
+{
+  "gpt-6.3-astra": {"label":"GPT-6.3 Astra","levels":["low","medium","high","xhigh","max","persistent"],"preferred":"low","context":272000,"images":true},
+  "gpt-6.2-sol": {"label":"GPT-6.2 Sol","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":500000,"images":true},
+  "gpt-6.2-astra": {"label":"GPT-6.2 Astra","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":272000,"images":true},
+  "gpt-6.1-terra": {"label":"GPT-6.1 Terra","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":500000,"images":true},
+  "gpt-6.1-sol": {"label":"GPT-6.1 Sol","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":500000,"images":true},
+  "gpt-6-astra": {"label":"GPT-6 Astra","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":272000,"images":true},
+  "gpt-6-sol": {"label":"GPT-6 Sol","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":272000,"images":true},
+  "gpt-6-luna": {"label":"GPT-6 Luna","levels":["low","medium","high","xhigh","max"],"preferred":"low","context":272000,"images":true},
+  "gpt-5.6-sol": {"label":"GPT-5.6 Sol","levels":["low","medium","high","xhigh","max"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.6-terra": {"label":"GPT-5.6 Terra","levels":["low","medium","high","xhigh","max"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.6-luna": {"label":"GPT-5.6 Luna","levels":["low","medium","high","xhigh","max"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.5": {"label":"GPT-5.5","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.4": {"label":"GPT-5.4","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.4-mini": {"label":"GPT-5.4 Mini","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.3-codex": {"label":"GPT-5.3 Codex","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.2": {"label":"GPT-5.2","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true},
+  "gpt-5.2-codex": {"label":"GPT-5.2 Codex","levels":["low","medium","high","xhigh"],"preferred":"medium","context":272000,"images":true}
+}

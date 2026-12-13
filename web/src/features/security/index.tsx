@@ -40,7 +40,10 @@ import { PasskeyCard } from './components/passkey-card'
 import { PrivacyCard } from './components/privacy-card'
 import { TwoFACard } from './components/two-fa-card'
 
-export function Security() {
+export function Security(props: {
+  desktop?: string
+  onDismissDesktop?: () => void
+}) {
   const { t } = useTranslation()
   const { profile, loading, refreshProfile, fetchProfile } = useProfile()
 
@@ -105,7 +108,10 @@ export function Security() {
               {t('Sessions & Access')}
             </h3>
             <LoginSessionsCard />
-            <AccessTokensCard />
+            <AccessTokensCard
+              desktop={props.desktop}
+              onDismissDesktop={props.onDismissDesktop}
+            />
           </section>
           <section aria-labelledby='security-account' className='space-y-4'>
             <h3 id='security-account' className='text-sm font-semibold'>

@@ -214,3 +214,10 @@ it('keeps long addresses readable within the scrollable panel and updates when c
   )
   expect(await navigator.clipboard.readText()).toBe('https://new.example.com')
 })
+
+it('links to the public desktop download when a release is available', () => {
+  renderAddresses({ desktop_version: '0.1.3' })
+  expect(
+    screen.getByRole('link', { name: 'Download desktop app' })
+  ).toHaveAttribute('href', '/desktop')
+})

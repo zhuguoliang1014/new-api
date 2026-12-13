@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -16,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/endpoint_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
@@ -46,9 +48,16 @@ func GetStatus(c *gin.Context) {
 	defer common.OptionMapRWMutex.RUnlock()
 
 	legalSetting := system_setting.GetLegalSettings()
+	now := time.Now()
 
 	data := gin.H{
-		"version":                     common.Version,
+		"version":               common.Version,
+		"desktop_authorization": true,
+		"desktop_version":       "0.1.3",
+		"desktop_endpoint_ratios": gin.H{
+			"direct":    endpoint_setting.Resolve("us.aiproxycode.com", now).Multiplier(),
+			"optimized": endpoint_setting.Resolve("api.aiproxycode.com", now).Multiplier(),
+		},
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,
 		"github_oauth":                common.GitHubOAuthEnabled,

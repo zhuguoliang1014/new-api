@@ -118,28 +118,32 @@ func ListUserAccessTokens(userID int) ([]UserAccessToken, error) {
 // CreateUserAccessToken inserts a token while holding the owner's users row, so
 // concurrent creates cannot exceed limit. Expired rows awaiting cleanup count.
 func CreateUserAccessToken(userID int, token *UserAccessToken, limit int) error {
+	return DB.Transaction(func(tx *gorm.DB) error { return CreateUserAccessTokenWithTx(tx, userID, token, limit) })
+}
+
+// CreateUserAccessTokenWithTx also allows one-time desktop code redemption to
+// commit atomically with the same per-user limit and lock as web creation.
+func CreateUserAccessTokenWithTx(tx *gorm.DB, userID int, token *UserAccessToken, limit int) error {
 	if userID <= 0 || token == nil || token.TokenHash == "" {
 		return ErrAccessTokenNotFound
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
-			return err
-		}
-		var count int64
-		if err := tx.Model(&UserAccessToken{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= int64(limit) {
-			return ErrAccessTokenLimit
-		}
-		token.Id = 0
-		token.UserId = userID
-		if token.CreatedAt == 0 {
-			token.CreatedAt = common.GetTimestamp()
-		}
-		return tx.Create(token).Error
-	})
+	var user User
+	if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
+		return err
+	}
+	var count int64
+	if err := tx.Model(&UserAccessToken{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count >= int64(limit) {
+		return ErrAccessTokenLimit
+	}
+	token.Id = 0
+	token.UserId = userID
+	if token.CreatedAt == 0 {
+		token.CreatedAt = common.GetTimestamp()
+	}
+	return tx.Create(token).Error
 }
 
 // UpdateUserAccessToken renames one token owned by userID and, when scopes is

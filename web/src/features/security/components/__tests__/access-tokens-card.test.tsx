@@ -37,6 +37,7 @@ import type {
   AccessTokenItem,
   AccessTokenList,
 } from '../../api'
+import { desktopCallback } from '../../desktop-callback'
 import { AccessTokensCard } from '../access-tokens-card'
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -176,13 +177,13 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
-function renderCard() {
+function renderCard(desktop?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   render(
     <QueryClientProvider client={client}>
-      <AccessTokensCard />
+      <AccessTokensCard desktop={desktop} />
       <Toaster />
     </QueryClientProvider>
   )
@@ -654,5 +655,63 @@ describe('access tokens card', () => {
         }),
       })
     )
+  })
+})
+
+describe('desktop authorization', () => {
+  const request = `${'A'.repeat(43)}.${'B'.repeat(43)}.48192.macOS`
+  it('accepts only loopback callbacks and returns only the temporary code and state', () => {
+    const url = desktopCallback(request, 'nonce')
+    expect(url?.origin).toBe('http://127.0.0.1:48192')
+    expect(url?.pathname).toBe('/aiproxy/callback')
+    expect(url?.search).toBe(`?state=${'B'.repeat(43)}&code=nonce`)
+    expect(desktopCallback(request)?.searchParams.get('error')).toBe(
+      'cancelled'
+    )
+    for (const invalid of [
+      '22',
+      '65536',
+      '1234@example.org',
+      '1234/a',
+      '00080',
+    ]) {
+      expect(desktopCallback(request.replace('48192', invalid))).toBeNull()
+    }
+  })
+  it('waits for consent and binds the device and permissions to the one-use proof', async () => {
+    const user = userEvent.setup()
+    renderCard(request)
+    const prompt = await screen.findByRole('alertdialog')
+    const consent = within(prompt).getByRole('button', {
+      name: 'Authorize and return to AiProxy',
+    })
+    await waitFor(() => expect(consent).toBeEnabled())
+    expect(api.post).not.toHaveBeenCalled()
+    await user.click(consent)
+    await verifyPassword(user)
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/user/desktop/authorize',
+        expect.objectContaining({ desktop: request }),
+        expect.objectContaining({
+          singleUseAuthorization: true,
+          headers: { 'X-Security-Proof': 'one-use-proof-1' },
+        })
+      )
+    )
+    expect(verifyCalls()[0]).toMatchObject({
+      scope: 'access_token.generate',
+      context: {
+        desktop: request,
+        scopes: [
+          'api_key:read',
+          'api_key:reveal',
+          'api_key:write',
+          'profile:read',
+          'wallet:read',
+        ],
+      },
+    })
+    expect(await screen.findByRole('alertdialog')).toBeVisible()
   })
 })

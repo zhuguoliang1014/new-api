@@ -225,7 +225,7 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 	}, nil
 }
 
-func ListModels(c *gin.Context, modelType int) {
+func acceptsUnpricedModels(c *gin.Context) bool {
 	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
 	if !acceptUnsetRatioModel {
 		userId := c.GetInt("id")
@@ -237,6 +237,11 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 	}
 
+	return acceptUnsetRatioModel
+}
+
+func ListModels(c *gin.Context, modelType int) {
+	acceptUnsetRatioModel := acceptsUnpricedModels(c)
 	userModelNames := make([]string, 0)
 	groups, err := getModelListGroups(c)
 	if err != nil {
@@ -272,6 +277,10 @@ func ListModels(c *gin.Context, modelType int) {
 		userModelNames = append(userModelNames, modelName)
 	}
 
+	if modelType == constant.ChannelTypeOpenAI && c.Query("desktop") == "1" {
+		listDesktopKeyModels(c, ownerGroups, userModelNames)
+		return
+	}
 	ownerByModel := map[string]string{}
 	if len(ownerGroups) > 0 {
 		ownerByModel = getPreferredModelOwners(userModelNames, ownerGroups)

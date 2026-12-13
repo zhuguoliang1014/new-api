@@ -103,6 +103,30 @@ export function getAccessTokenScopes(): Promise<{
   )
 }
 
+export async function authorizeDesktop(
+  desktop: string,
+  expiresAt: number,
+  proofToken: string,
+  signal: AbortSignal
+): Promise<string> {
+  const data = await authResult<{ code: string }>(
+    api.post(
+      '/api/user/desktop/authorize',
+      { desktop, expires_at: expiresAt },
+      {
+        ...authRequestOptions,
+        headers: { 'X-Security-Proof': proofToken },
+        singleUseAuthorization: true,
+        signal,
+      }
+    )
+  )
+  if (!/^[A-Za-z0-9_-]{43}$/.test(data?.code ?? '')) {
+    throw new AuthOperationError('Failed to generate token')
+  }
+  return data.code
+}
+
 export async function createAccessToken(
   input: AccessTokenInput,
   proofToken: string,

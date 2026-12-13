@@ -30,6 +30,7 @@ import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  authorizeDesktop,
   createAccessToken,
   getAccessTokenCatalog,
   listAccessTokens,
@@ -117,6 +118,27 @@ export function useAccessTokens() {
       }
     },
     [requestVerification, invalidateList]
+  )
+
+  const connectDesktop = useCallback(
+    async (desktop: string) => {
+      const expiresAt = Math.floor(Date.now() / 1000) + 90 * 86400
+      const scopes = [
+        'api_key:read',
+        'api_key:reveal',
+        'api_key:write',
+        'profile:read',
+        'wallet:read',
+      ]
+      return runVerified(
+        {
+          scope: 'access_token.generate',
+          context: { scopes, expires_at: expiresAt, desktop },
+        },
+        (proof, signal) => authorizeDesktop(desktop, expiresAt, proof, signal)
+      )
+    },
+    [runVerified]
   )
 
   const create = useCallback(
@@ -214,6 +236,7 @@ export function useAccessTokens() {
       setCreatedToken(null)
     },
     pending,
+    connectDesktop,
     create,
     revoke,
     revokeLegacy,

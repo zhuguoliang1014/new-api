@@ -106,6 +106,7 @@ type AdminUserCreateContext struct {
 // AccessTokenGenerateContext binds a creation proof to the exact grant. Scopes
 // are compared as a sorted, de-duplicated set.
 type AccessTokenGenerateContext struct {
+	Desktop   string   `json:"desktop,omitempty"`
 	Scopes    []string `json:"scopes"`
 	ExpiresAt int64    `json:"expires_at"`
 }
@@ -228,8 +229,9 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		normalized = context
 	case VerificationScopeAccessTokenGenerate:
 		var context AccessTokenGenerateContext
-		if len(fields) != 2 || fields["scopes"] == nil || fields["expires_at"] == nil ||
-			common.Unmarshal(operation.Context, &context) != nil || context.ExpiresAt < 0 {
+		if fields["scopes"] == nil || fields["expires_at"] == nil ||
+			common.Unmarshal(operation.Context, &context) != nil || context.ExpiresAt < 0 ||
+			(len(fields) != 2 && (len(fields) != 3 || context.Desktop == "" || len(context.Desktop) > 128)) {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		scopes, ok := NormalizeAccessTokenScopeList(context.Scopes)

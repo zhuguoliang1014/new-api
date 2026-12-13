@@ -48,13 +48,18 @@ import { AuditLogViewer } from '@/features/usage-logs/audit/components/audit-log
 import { toIntlLocale } from '@/i18n/languages'
 
 import type { AccessTokenItem as AccessToken } from '../api'
+import { desktopCallback } from '../desktop-callback'
 import { useAccessTokens } from '../hooks/use-access-tokens'
 import { AccessTokenItem } from './access-token-item'
 import { AccessTokenCreateDialog } from './dialogs/access-token-create-dialog'
 import { AccessTokenDialog } from './dialogs/access-token-dialog'
 import { AccessTokenEditDialog } from './dialogs/access-token-edit-dialog'
 
-export function AccessTokensCard() {
+// The callback host and path are never supplied by the browser request.
+export function AccessTokensCard(props: {
+  desktop?: string
+  onDismissDesktop?: () => void
+}) {
   const { t, i18n } = useTranslation()
   const access = useAccessTokens()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -90,6 +95,16 @@ export function AccessTokensCard() {
   )
   const atLimit = !!list && !!catalog && list.items.length >= catalog.max_tokens
   const now = Date.now()
+
+  const request = props.desktop ?? ''
+  const callback = desktopCallback(request)
+  const platform = request.split('.')[3]
+  const confirmDesktop = async () => {
+    if (!callback || access.pending || atLimit) return
+    const code = await access.connectDesktop(request)
+    const target = code && desktopCallback(request, code)
+    if (target) window.location.replace(target.href)
+  }
 
   const confirmRevoke = async () => {
     const target = revokeTarget
@@ -263,6 +278,44 @@ export function AccessTokensCard() {
         <AccessTokenDialog
           token={access.createdToken}
           onClose={access.clearCreatedToken}
+        />
+      )}
+      {callback && (
+        <ConfirmDialog
+          key={request}
+          open={!access.showVerification}
+          onOpenChange={(open) => {
+            if (!open && !access.pending) {
+              props.onDismissDesktop?.()
+              window.location.replace(callback.href)
+            }
+          }}
+          title={t('Connect AiProxy Desktop on {{platform}}?', { platform })}
+          desc={
+            <div className='space-y-3'>
+              <p>
+                {t(
+                  'Only continue if you just started this sign-in on this computer.'
+                )}
+              </p>
+              <p>
+                {t(
+                  'AiProxy will create a 90-day access token to read your profile, models, balance and subscriptions, and view and manage your API keys. Revoke it here at any time.'
+                )}
+              </p>
+              {atLimit && (
+                <p role='alert'>
+                  {t('You can create at most {{count}} access tokens', {
+                    count: catalog?.max_tokens,
+                  })}
+                </p>
+              )}
+            </div>
+          }
+          confirmText={t('Authorize and return to AiProxy')}
+          disabled={atLimit || !catalog || !list}
+          isLoading={access.pending}
+          handleConfirm={() => void confirmDesktop()}
         />
       )}
       <SecureVerificationDialog {...access.verificationDialogProps} />
