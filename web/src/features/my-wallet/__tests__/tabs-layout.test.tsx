@@ -49,8 +49,9 @@ it.each([false, true])(
       </QueryClientProvider>
     )
 
-    const navigation = screen.getByRole('tablist')
-    expect(navigation).toHaveAttribute('data-variant', 'default')
+    expect(screen.getByRole('heading', { name: 'Wallet' })).toBeVisible()
+    const navigation = screen.getByRole('tablist', { name: 'Wallet' })
+    expect(navigation).toHaveAttribute('data-variant', 'line')
     expect(navigation).toHaveClass('shrink-0', 'w-full', 'grid-cols-3')
     const tabs = within(navigation).getAllByRole('tab')
     expect(tabs).toHaveLength(3)
@@ -63,7 +64,7 @@ it.each([false, true])(
       'Redeem code',
     ].entries()) {
       expect(tabs[index]).toHaveAccessibleName(name)
-      expect(tabs[index]).toHaveClass('min-h-11', 'sm:min-h-16', 'rounded-md')
+      expect(tabs[index]).toHaveClass('min-h-11', 'sm:flex-none')
       expect(within(tabs[index]).getByText(name)).toHaveClass('truncate')
     }
     expect(
@@ -73,6 +74,7 @@ it.each([false, true])(
     expect(screen.queryByText('API Requests')).not.toBeInTheDocument()
     expect(screen.queryByText('Account balance')).not.toBeInTheDocument()
     expect(screen.queryByText('Gift balance')).not.toBeInTheDocument()
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
     tabs[1].focus()
     await userEvent.keyboard('{ArrowRight}')
     expect(tabs[2]).toHaveFocus()

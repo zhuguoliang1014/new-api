@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { RefreshCw } from 'lucide-react'
+import { Info, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -49,6 +49,9 @@ interface AvailablePlansCardProps {
   comparisonGroup?: string
   onPurchaseComplete?: () => void
 }
+
+const planGridClassName =
+  'grid grid-cols-1 items-stretch gap-4 sm:grid-cols-[repeat(auto-fill,minmax(20rem,1fr))]'
 
 export function AvailablePlansCard(props: AvailablePlansCardProps) {
   const { t } = useTranslation()
@@ -102,6 +105,13 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
       ),
     [plans]
   )
+  const showPricingNote =
+    !loading &&
+    plans.some(
+      ({ plan }) =>
+        plan.allowed_groups?.length !== 0 &&
+        (props.pricingContext || props.planSavings?.has(plan.id))
+    )
   const hasActiveSubscription = allSubscriptions.some(
     ({ subscription }) => subscription.status === 'active'
   )
@@ -137,16 +147,26 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
   return (
     <>
       <TitledCard
-        title={t('Subscription Plans')}
+        title={
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+            <span>{t('Subscription Plans')}</span>
+            {showPricingNote && (
+              <span className='text-muted-foreground inline-flex items-center gap-1.5 text-xs font-normal tracking-normal'>
+                <Info className='size-3.5 shrink-0' aria-hidden='true' />
+                {t('Assumes quota is used before expiry or reset')}
+              </span>
+            )}
+          </div>
+        }
         className='overflow-visible rounded-none border-0 bg-transparent shadow-none ring-0'
-        titleClassName='text-base sm:text-lg'
-        headerClassName='border-0 px-0 pt-0 pb-3! sm:px-0 sm:pt-0 sm:pb-3! [&>div]:flex-row [&>div]:flex-wrap [&>div]:items-center [&>div]:justify-between [&>div>div:last-child]:w-auto'
+        titleClassName='text-base font-semibold'
+        headerClassName='border-0 px-0 pt-0 pb-3! sm:px-0 sm:pt-0 sm:pb-3! [&>div]:flex-row [&>div]:flex-nowrap [&>div]:items-center [&>div]:justify-between [&>div>div:last-child]:w-auto'
         action={
           <div className='flex items-center gap-1'>
             <Button
               variant='ghost'
               size='icon'
-              className='h-8 w-8'
+              className='text-muted-foreground size-8'
               aria-label={t('Refresh')}
               onClick={handleRefresh}
               disabled={refreshing}
@@ -162,9 +182,9 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
         contentClassName='p-0 sm:p-0'
       >
         {loading && (
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]'>
+          <div className={planGridClassName}>
             {['first', 'second', 'third'].map((key) => (
-              <Skeleton key={key} className='h-72 w-full rounded-xl' />
+              <Skeleton key={key} className='h-96 w-full rounded-2xl' />
             ))}
           </div>
         )}
@@ -174,10 +194,7 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
           </p>
         )}
         {!loading && plans.length > 0 && (
-          <div
-            data-slot='subscription-plan-grid'
-            className='grid auto-rows-fr grid-cols-1 items-stretch gap-3 sm:grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]'
-          >
+          <div data-slot='subscription-plan-grid' className={planGridClassName}>
             {plans.map((record, index) => (
               <SubscriptionPlanCard
                 key={record.plan.id}

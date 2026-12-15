@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CreditCard, Gift, Layers, ChevronRight } from 'lucide-react'
+import { CreditCard, Gift, Layers } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -59,8 +59,7 @@ export function MyWallet(props: MyWalletProps) {
 
   return (
     <>
-      <SectionPageLayout fixedContent>
-        <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
+      <SectionPageLayout fixedContent hideHeader>
         <SectionPageLayout.Content>
           <div className='mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col'>
             <Tabs
@@ -72,74 +71,67 @@ export function MyWallet(props: MyWalletProps) {
               }}
               className='min-h-0 min-w-0 flex-1 gap-4'
             >
-              <TabsList
-                aria-label={t('Wallet')}
-                className='bg-muted grid h-auto! w-full shrink-0 grid-cols-3 items-stretch gap-1 rounded-lg border p-1'
-              >
-                {[
-                  {
-                    value: 'recharge',
-                    title: t('Recharge'),
-                    hint: t('Pay in CNY (¥), receive USD ($) credit'),
-                    icon: CreditCard,
-                  },
-                  {
-                    value: 'subscription',
-                    title: t('Subscription'),
-                    hint: t('Specified groups · plan quota'),
-                    icon: Layers,
-                  },
-                  {
-                    value: 'code',
-                    title: t('Redeem code'),
-                    hint: t('Have a code? Redeem it for credit'),
-                    icon: Gift,
-                  },
-                ].map(({ value, title, hint, icon: Icon }) => (
-                  <TabsTrigger
-                    key={value}
-                    value={value}
-                    aria-label={title}
-                    title={title}
-                    className='data-active:border-border data-active:bg-background data-active:text-foreground dark:data-active:bg-background h-auto! min-h-11 min-w-0 rounded-md px-1 py-1.5 sm:min-h-16 sm:justify-start sm:gap-2.5 sm:px-3 sm:py-3 sm:text-left'
-                  >
-                    <span className='bg-muted hidden size-8 shrink-0 items-center justify-center rounded-md sm:flex'>
-                      <Icon className='size-4' aria-hidden='true' />
-                    </span>
-                    <span className='min-w-0 sm:flex-1'>
-                      <span className='flex items-center gap-1.5 text-xs font-semibold sm:flex-wrap sm:text-sm'>
-                        <span className='truncate sm:whitespace-normal'>
-                          {title}
-                        </span>
-                        {value === 'subscription' && savingsPercent > 0 && (
-                          <Badge
-                            data-slot='subscription-savings-badge'
-                            variant='destructive'
-                            className='hidden h-4 rounded-sm px-1 text-[10px] leading-none sm:inline-flex'
-                          >
-                            {t('Save up to {{percent}}%', {
-                              percent: savingsPercent,
-                            })}
-                          </Badge>
-                        )}
-                      </span>
-                      <span className='text-muted-foreground mt-1 hidden text-[11px] leading-4 font-normal lg:block'>
-                        {hint}
-                      </span>
-                    </span>
-                    {wallet.activeTab !== value && (
-                      <ChevronRight
-                        className='text-muted-foreground hidden size-3.5 shrink-0 xl:block'
+              <header className='shrink-0 border-b pt-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:pt-1 lg:gap-x-6'>
+                <h2 className='text-base font-bold tracking-tight sm:border-r sm:pr-3 sm:text-lg lg:pr-6'>
+                  {t('Wallet')}
+                </h2>
+                <TabsList
+                  aria-label={t('Wallet')}
+                  variant='line'
+                  className='grid h-auto! w-full shrink-0 grid-cols-3 gap-0 px-0 py-1 sm:flex sm:w-auto sm:justify-start sm:gap-2 lg:gap-4'
+                >
+                  {[
+                    {
+                      value: 'recharge',
+                      title: t('Recharge'),
+                      hint: t('Pay in CNY (¥), receive USD ($) credit'),
+                      icon: CreditCard,
+                    },
+                    {
+                      value: 'subscription',
+                      title: t('Subscription'),
+                      hint: t('Specified groups · plan quota'),
+                      icon: Layers,
+                    },
+                    {
+                      value: 'code',
+                      title: t('Redeem code'),
+                      hint: t('Have a code? Redeem it for credit'),
+                      icon: Gift,
+                    },
+                  ].map(({ value, title, hint, icon: Icon }) => (
+                    <TabsTrigger
+                      key={value}
+                      value={value}
+                      aria-label={title}
+                      title={hint}
+                      aria-description={hint}
+                      className='h-auto min-h-11 min-w-0 gap-2 px-1 text-[13px] after:bg-[#216bd1] data-active:font-semibold data-active:text-blue-700 sm:flex-none sm:px-2 sm:text-sm lg:px-3 dark:after:bg-blue-400 dark:data-active:text-blue-300'
+                    >
+                      <Icon
+                        className='hidden size-4 lg:block'
                         aria-hidden='true'
                       />
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
+                      <span className='truncate'>{title}</span>
+                      {value === 'subscription' && savingsPercent > 0 && (
+                        <Badge
+                          data-slot='subscription-savings-badge'
+                          variant='secondary'
+                          className='hidden rounded-md bg-emerald-50 px-1.5 text-[11px] font-medium text-emerald-800 sm:inline-flex dark:bg-emerald-950 dark:text-emerald-300'
+                        >
+                          {t('Save up to {{percent}}%', {
+                            percent: savingsPercent,
+                          })}
+                        </Badge>
+                      )}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </header>
 
               <TabsContent
                 value='subscription'
-                className='mt-0 min-h-0 overflow-y-auto overscroll-contain'
+                className='mt-0 min-h-0 overflow-y-auto overscroll-contain sm:pr-1.5'
               >
                 <SubscriptionTab
                   topupInfo={wallet.topupInfo}

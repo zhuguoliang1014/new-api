@@ -159,15 +159,14 @@ it('lays out cards by viewport width and keeps price cycles and action rows comp
     container.querySelector('[data-slot="subscription-plan-grid"]')
   ).toHaveClass(
     'grid-cols-1',
-    'sm:grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]',
-    'items-stretch',
-    'auto-rows-fr'
+    'sm:grid-cols-[repeat(auto-fill,minmax(20rem,1fr))]',
+    'items-stretch'
   )
   const card = screen.getByRole('article', { name: '苍穹版' })
   expect(card.querySelector('[data-slot=card-content]')).toHaveClass('p-4')
   expect(within(card).getByText('¥2,000')).toBeVisible()
   expect(within(card).getByText('$7,800')).toBeVisible()
-  expect(within(card).getByText('/ 1 months')).toHaveClass('whitespace-nowrap')
+  expect(within(card).getAllByText(/1 month/)).toHaveLength(1)
   expect(
     within(card).getByRole('button', { name: 'Subscribe Now' })
   ).toHaveClass('min-h-11')
@@ -532,7 +531,7 @@ it('keeps unknown rates separate from the comparison group and never hides the c
     card.getByRole('columnheader', { name: 'Plan equivalent' })
   ).toBeVisible()
   expect(
-    card.getByText('Assumes quota is used before expiry or reset')
+    screen.getByText('Assumes quota is used before expiry or reset')
   ).toBeVisible()
   const unknown = within(card.getByRole('row', { name: /another group/ }))
   expect(unknown.getAllByLabelText('Unavailable')).toHaveLength(2)
@@ -659,26 +658,27 @@ it('deducts two display sales from five available places while keeping the remai
   expect(screen.getByLabelText('Limited to 5 · 3 available')).toBeVisible()
 })
 
-it('matches the reference with a duration badge, blue quota and a filled purchase action', async () => {
-  await renderPlans([plan()])
+it('keeps the period with the purchase price and separates the available credit', async () => {
+  await renderPlans([plan({ duration_value: 3 })])
   const card = screen.getByRole('article', { name: '苍穹版' })
-  expect(within(card).getByRole('heading', { name: '苍穹版' })).not.toHaveClass(
-    'font-serif'
-  )
-  const metrics = card.querySelector('[data-slot=plan-price-quota]')
-  expect(metrics).toHaveClass('grid-cols-2')
-  expect(metrics).toHaveTextContent('¥2,000')
-  expect(metrics).toHaveTextContent('$7,800')
-  expect(card.querySelector('[data-slot=plan-duration]')).toHaveTextContent(
-    '1 months'
-  )
-  expect(card.querySelector('[data-slot=plan-quota]')).toHaveClass(
-    'text-[#1762c2]'
-  )
-  expect(within(card).getByText('Site credits')).toBeVisible()
-  expect(
-    within(card).getByRole('button', { name: 'Subscribe Now' })
-  ).toHaveClass('bg-[#216bd1]')
+  const price = card.querySelector('[data-slot=plan-price]')
+  expect(price).toHaveTextContent('¥2,000')
+  expect(price).toHaveTextContent('/ 3 months')
+  const quota = card.querySelector('[data-slot=plan-quota]')
+  expect(quota).toHaveAttribute('title', 'Site credits')
+  expect(quota).toHaveTextContent('Available Quota')
+  expect(quota).toHaveTextContent('$7,800')
+  expect(quota).not.toHaveTextContent('¥2,000')
+})
+
+it('emphasizes only the recommended action while keeping other plans available', async () => {
+  await renderPlans([plan(), plan({ id: 2, title: 'Regular' })])
+  const [featured, regular] = screen.getAllByRole('button', {
+    name: 'Subscribe Now',
+  })
+  expect(featured).toHaveClass('bg-[#216bd1]')
+  expect(regular).toHaveClass('border-border', 'bg-background')
+  expect(regular).toBeEnabled()
 })
 
 it('shows an active price discount independently from sales limits and wallet savings', async () => {
@@ -880,22 +880,23 @@ it('keeps plain and timed cards at a shared row height while preserving touch-si
   ])
   expect(
     container.querySelector('[data-slot="subscription-plan-grid"]')
-  ).toHaveClass('items-stretch', 'auto-rows-fr')
+  ).toHaveClass('items-stretch')
+  expect(
+    container.querySelector('[data-slot=subscription-plan-grid]')
+  ).not.toHaveClass('auto-rows-fr')
   for (const card of screen.getAllByRole('article')) {
     expect(card.querySelector('[data-slot="card-content"]')).toHaveClass(
       'h-full'
     )
     expect(card.querySelector('[data-slot="plan-price-quota"]')).toHaveClass(
       'grid-cols-2',
-      'mt-3'
-    )
-    expect(card.querySelector('[data-slot="plan-stock"]')).toHaveClass(
-      'flex-wrap'
+      'items-end'
     )
     expect(
       within(card).getByRole('button', { name: 'Subscribe Now' })
     ).toHaveClass('min-h-11')
   }
+  expect(container.querySelectorAll('[data-slot=plan-stock]')).toHaveLength(1)
   expect(screen.getByLabelText('Limited to 20 · 20 available')).toBeVisible()
   expect(screen.getByRole('timer', { name: 'Ends in' })).toBeVisible()
 })
@@ -998,23 +999,36 @@ it('shows group rates together below the divider without a separate savings trig
   expect(card.querySelector('[data-slot=accordion-content]')).toBeNull()
 })
 
-it('keeps the benefits in normal flow while aligning only the purchase area at the bottom', async () => {
-  await renderPlans([
-    plan(),
-    plan({ id: 2, title: 'With bonus', freeze_cards: 2 }),
-  ])
+it('keeps flexible space above the reset rules so actions line up across group counts', async () => {
+  await renderPlans(
+    [
+      plan({ allowed_groups: ['GPT'] }),
+      plan({
+        id: 2,
+        title: 'Multiple groups',
+        allowed_groups: ['GPT', 'fast'],
+      }),
+    ],
+    { pricingContext: { groups: undefined, rechargePricing: null } }
+  )
+  expect(
+    screen.getAllByRole('table', { name: 'Pricing details' })
+  ).toHaveLength(2)
+  expect(
+    screen.getAllByText('Assumes quota is used before expiry or reset')
+  ).toHaveLength(1)
   for (const card of screen.getAllByRole('article')) {
     const benefits = card.querySelector('[data-slot=plan-benefits-content]')
-    expect(benefits?.parentElement).not.toHaveClass('mt-auto')
-    expect(card.querySelector('[data-slot=plan-purchase-area]')).toHaveClass(
+    expect(benefits).toHaveClass('flex-1', 'flex-col')
+    expect(card.querySelector('[data-slot=plan-benefits]')).toHaveClass(
       'mt-auto'
     )
   }
 })
 
-it('uses the same action styling for payment-disabled and available plans', async () => {
+it('keeps the disabled payment explanation readable in the action area', async () => {
   await renderPlans([plan()], { paymentEnabled: false })
   expect(
     screen.getByRole('button', { name: 'Online payment disabled by admin' })
-  ).toHaveClass('bg-[#216bd1]', 'min-h-11', 'rounded-[8px]', 'dark:bg-blue-600')
+  ).toHaveClass('min-h-11', 'whitespace-normal')
 })

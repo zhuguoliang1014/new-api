@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -44,24 +43,24 @@ export function PlanSavingsDetails(props: {
       >
         <thead className='text-muted-foreground'>
           <tr>
-            <th scope='col' className='w-[52%] pb-2 text-left font-medium'>
+            <th scope='col' className='w-[50%] pb-1 text-left font-medium'>
               {t('Applicable groups')}
             </th>
             <th
               scope='col'
-              className='w-[23%] pb-2 pl-2 text-right font-medium wrap-anywhere'
+              className='w-[24%] pb-1 pl-1 text-right font-medium wrap-anywhere'
             >
               {t('Wallet rate')}
             </th>
             <th
               scope='col'
-              className='pb-2 pl-2 text-right font-medium wrap-anywhere'
+              className='pb-1 pl-1 text-right font-medium wrap-anywhere'
             >
               {t('Plan equivalent rate')}
             </th>
           </tr>
         </thead>
-        <tbody className='divide-border/60 divide-y'>
+        <tbody className='divide-border/60 divide-y text-[13px] leading-5'>
           {props.groupPrices.map((price) => {
             const savings = getBestPlanSavings([price])
             const unavailable =
@@ -71,29 +70,24 @@ export function PlanSavingsDetails(props: {
               <tr key={price.group}>
                 <th
                   scope='row'
-                  className='py-2.5 text-left align-top font-medium'
+                  className='py-2 text-left align-top font-medium wrap-anywhere'
                 >
-                  <Badge
-                    variant={unavailable ? 'warning' : 'outline'}
-                    className='h-auto max-w-full justify-start rounded-[4px] px-1.5 py-0.5 wrap-anywhere whitespace-normal'
-                  >
-                    {price.group}
-                  </Badge>
+                  {price.group}
                   {unavailable && (
                     <span className='text-warning mt-1 block text-[11px] font-normal'>
                       {t('Unavailable in key settings')}
                     </span>
                   )}
                 </th>
-                <td className='py-3 pl-2 text-right align-top wrap-anywhere tabular-nums'>
+                <td className='text-muted-foreground py-2 pl-1 text-right align-top wrap-anywhere tabular-nums'>
                   {formatRatio(price.walletRatio)}
                 </td>
-                <td className='py-3 pl-2 text-right align-top wrap-anywhere tabular-nums'>
-                  <span className='text-primary font-semibold'>
+                <td className='py-2 pl-1 text-right align-top wrap-anywhere tabular-nums'>
+                  <span className='font-semibold'>
                     {formatRatio(price.planRatio)}
                   </span>
                   {savings && (
-                    <span className='text-success mt-0.5 block text-[11px]'>
+                    <span className='mt-0.5 block text-[11px] font-medium text-emerald-700 dark:text-emerald-400'>
                       {t('Save ≈{{percent}}%', {
                         percent: getSavingsPercent(savings.savings),
                       })}
@@ -112,9 +106,6 @@ export function PlanSavingsDetails(props: {
           )}
         </p>
       )}
-      <p className='text-muted-foreground text-[11px] leading-relaxed'>
-        {t('Assumes quota is used before expiry or reset')}
-      </p>
     </div>
   )
 }
