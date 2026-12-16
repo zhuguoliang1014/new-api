@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Upload01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { CircleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,10 +33,17 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatUseTime } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getFirstResponseTimeColor, getResponseTimeColor } from '../lib/format'
+import {
+  formatRequestUpload,
+  formatLogTime,
+  getFirstResponseTimeColor,
+  getResponseTimeColor,
+  type RequestUpload,
+} from '../lib/format'
 import type { LogOtherData } from '../types'
 
 /**
@@ -55,6 +64,7 @@ interface TimingMetricsCellProps {
   useTimeSec: number
   completionTokens: number
   frtMs?: number
+  upload?: RequestUpload | null
   isStream: boolean
   className?: string
   /**
@@ -70,7 +80,8 @@ interface TimingMetricsCellProps {
 }
 
 export function TimingMetricsCell(props: TimingMetricsCellProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const indicator = props.indicator ?? 'bar'
   const showFirstToken = props.isStream
   const firstTokenSeconds =
@@ -84,8 +95,10 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
     props.completionTokens
   )
   const firstTokenLabel =
-    firstTokenSeconds == null ? t('N/A') : formatUseTime(firstTokenSeconds)
-  const totalTimeLabel = formatUseTime(props.useTimeSec)
+    firstTokenSeconds == null
+      ? t('N/A')
+      : formatLogTime(firstTokenSeconds, !!props.upload)
+  const totalTimeLabel = formatLogTime(props.useTimeSec, !!props.upload)
 
   if (props.presentation === 'metrics') {
     return (
@@ -127,16 +140,81 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
     )
   }
 
-  const labels = (
+  const uploadLine = props.upload && (
+    <span
+      className='text-muted-foreground inline-flex items-center gap-1 text-[11px]! font-normal! whitespace-nowrap tabular-nums'
+      title={t(
+        'Gateway read time and request body size before decompression. Proxy buffering may shorten the measured time.'
+      )}
+    >
+      <HugeiconsIcon
+        icon={Upload01Icon}
+        className='size-3 shrink-0'
+        aria-hidden='true'
+      />
+      <span className={props.compact ? undefined : 'sr-only'}>
+        {t('Upload')}
+      </span>
+      {formatRequestUpload(props.upload, locale)}
+    </span>
+  )
+  const summary = props.upload && !props.compact && (
+    <div className='flex flex-col items-start justify-center gap-0.5 text-xs leading-tight whitespace-nowrap tabular-nums'>
+      {uploadLine}
+      <div
+        className='flex items-baseline gap-1.5'
+        title={
+          showFirstToken
+            ? `${t('First token')} / ${t('Duration')}`
+            : t('Duration')
+        }
+      >
+        {showFirstToken && (
+          <>
+            <span className='sr-only'>{t('First token')}</span>
+            <span className={textColorMap[firstTokenVariant]}>
+              {firstTokenLabel}
+            </span>
+            <span className='text-muted-foreground/70' aria-hidden='true'>
+              /
+            </span>
+          </>
+        )}
+        <span
+          className={
+            showFirstToken ? 'sr-only' : 'text-muted-foreground text-[11px]!'
+          }
+        >
+          {t('Duration')}
+        </span>
+        <span className={textColorMap[totalTimeVariant]}>{totalTimeLabel}</span>
+      </div>
+      {props.completionTokens > 0 && props.useTimeSec > 0 && (
+        <span className='text-muted-foreground inline-flex items-baseline gap-1.5 text-[11px]! font-normal!'>
+          {t('Output TPS')}
+          <span className='text-foreground'>
+            {formatNumber(
+              Math.round((props.completionTokens / props.useTimeSec) * 10) / 10,
+              locale
+            )}{' '}
+            tok/s
+          </span>
+        </span>
+      )}
+    </div>
+  )
+
+  const labels = summary || (
     <div
       className={cn(
         'flex min-h-8 min-w-0 flex-col justify-center gap-0.5 text-xs leading-tight',
         props.alignValues &&
           'grid w-full grid-cols-[max-content_minmax(5ch,1fr)] content-center gap-x-2',
         props.compact &&
-          'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1'
+          'min-h-0 flex-row flex-wrap items-center justify-start gap-x-2.5 gap-y-1'
       )}
     >
+      {props.compact && uploadLine}
       {showFirstToken && (
         <div
           className={cn(
@@ -248,6 +326,7 @@ interface StreamTpsCellProps {
   /** The task request returned its result inline, so it is a synchronous call. */
   isSyncTask?: boolean
   tokensPerSecond?: number | null
+  hideSpeed?: boolean
   streamStatus?: LogOtherData['stream_status']
   className?: string
 }
@@ -316,15 +395,16 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
           </TooltipProvider>
         )}
       </span>
-      {(!props.compact ||
-        (props.isStream && props.tokensPerSecond != null)) && (
-        <span
-          className='text-muted-foreground text-[11px]! font-normal! tabular-nums'
-          data-table-text='secondary'
-        >
-          {tpsLabel}
-        </span>
-      )}
+      {!props.hideSpeed &&
+        (!props.compact ||
+          (props.isStream && props.tokensPerSecond != null)) && (
+          <span
+            className='text-muted-foreground text-[11px]! font-normal! tabular-nums'
+            data-table-text='secondary'
+          >
+            {tpsLabel}
+          </span>
+        )}
     </div>
   )
 }

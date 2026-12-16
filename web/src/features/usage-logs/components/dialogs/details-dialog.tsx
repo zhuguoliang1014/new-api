@@ -62,8 +62,9 @@ import { BILLING_PRICING_VARS } from '@/features/pricing/lib/billing-expr'
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
+import { formatLogQuota, formatTokens } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -73,6 +74,10 @@ import { getBillingRatio, getPlanDisplayRatio } from '../../lib/billing-source'
 import {
   parseLogOther,
   getLogClientTransport,
+  getRequestUpload,
+  formatRequestUpload,
+  formatLogTime,
+  getLogDuration,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -544,7 +549,7 @@ interface DetailsDialogProps {
 }
 
 export function DetailsDialog(props: DetailsDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
   const clientTransport = getLogClientTransport(other)
@@ -571,6 +576,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   )
   const hasAudioTokens = other?.ws || other?.audio
   const showTiming = isTimingLogType(props.log.type)
+  const upload = getRequestUpload(other)
+  const duration = getLogDuration(props.log, other)
   const showIp = !!props.log.ip
   const adminInfo = other?.admin_info
   const topupAuditFields =
@@ -849,7 +856,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {showTiming && props.log.use_time > 0 && (
+          {showTiming && upload && (
+            <DetailRow
+              label={t('Request body upload')}
+              value={formatRequestUpload(
+                upload,
+                toIntlLocale(i18n.resolvedLanguage || i18n.language)
+              )}
+            />
+          )}
+          {showTiming && duration > 0 && (
             <DetailRow
               label={t('Response Time')}
               value={
@@ -858,13 +874,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     'font-medium',
                     timingTextColorClass(
                       getResponseTimeColor(
-                        props.log.use_time,
+                        duration,
                         props.log.completion_tokens
                       )
                     )
                   )}
                 >
-                  {formatUseTime(props.log.use_time)}
+                  {formatLogTime(duration, !!upload)}
                   {props.log.is_stream &&
                     other?.frt != null &&
                     other.frt > 0 && (
@@ -877,7 +893,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                         )}
                       >
                         {' '}
-                        (FRT: {formatUseTime(other.frt / 1000)})
+                        (FRT: {formatLogTime(other.frt / 1000, !!upload)})
                       </span>
                     )}
                 </span>

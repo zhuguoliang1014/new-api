@@ -26,8 +26,10 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
+import { toIntlLocale } from '@/i18n/languages'
+
 import { usageLogSchema } from '../../data/schema'
-import { getLogClientTransport } from '../../lib/format'
+import { formatRequestUpload, getLogClientTransport } from '../../lib/format'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -56,6 +58,8 @@ function LogTransportFixture(props: {
   mobile?: boolean
   column?: string
   endpoint?: string
+  other?: LogOtherData
+  hideTiming?: boolean
 }) {
   const columns = useCommonLogsColumns(false, false)
   const table = useReactTable({
@@ -63,12 +67,13 @@ function LogTransportFixture(props: {
       {
         ...websocketLog,
         other: JSON.stringify({
-          ...JSON.parse(websocketLog.other),
+          ...(props.other ?? JSON.parse(websocketLog.other)),
           endpoint: props.endpoint ?? 'us.aiproxycode.com',
         }),
       },
     ],
     columns,
+    state: { columnVisibility: { use_time: !props.hideTiming } },
     getCoreRowModel: getCoreRowModel(),
   })
   if (props.mobile) {
@@ -101,6 +106,75 @@ function renderLogDetails(other: LogOtherData, admin: boolean) {
   )
   return queryClient
 }
+
+describe('request body upload in usage logs', () => {
+  const other = {
+    request_body_bytes: 898600,
+    request_body_read_ms: 9,
+    frt: 1240,
+    latency_ms: 2580,
+  }
+
+  test.each([
+    ['zhCN', '1.2 MB'],
+    ['zhTW', '1.2 MB'],
+    ['en', '1.2 MB'],
+    ['ja', '1.2 MB'],
+    ['fr', '1,2 MB'],
+    ['ru', '1,2 MB'],
+    ['vi', '1,2 MB'],
+    ['invalid language', '1.2 MB'],
+  ])('formats long uploads with localized sizes in %s', (language, size) => {
+    expect(
+      formatRequestUpload(
+        { bytes: 1_200_000, ms: 76_000 },
+        toIntlLocale(language)
+      )
+    ).toBe(`1m 16s · ${size}`)
+  })
+
+  test('groups upload, first token, duration and speed in the desktop latency column', () => {
+    render(<LogTransportFixture column='use_time' other={other} />)
+    expect(screen.getByText('9ms · 898.6 KB')).toHaveClass('whitespace-nowrap')
+    expect(screen.getByText('1.24s')).toBeVisible()
+    expect(screen.getByText('2.58s')).toBeVisible()
+    expect(screen.getByText('7.8 tok/s')).toBeVisible()
+  })
+
+  test('keeps speed in transport only when the new latency column is hidden', () => {
+    const { rerender } = render(<LogTransportFixture other={other} />)
+    expect(screen.queryByText(/ t\/s$/)).not.toBeInTheDocument()
+    rerender(<LogTransportFixture other={other} hideTiming />)
+    expect(screen.getByText('8 t/s')).toBeVisible()
+  })
+
+  test.each([
+    {},
+    { request_body_bytes: 22 },
+    { request_body_read_ms: 0 },
+    { request_body_read_ms: -2, request_body_bytes: 12 },
+    { request_body_read_ms: 0, request_body_bytes: 0 },
+  ])(
+    'keeps the original timings when upload data is missing or invalid: %j',
+    (data) => {
+      render(<LogTransportFixture column='use_time' other={data} />)
+      expect(screen.queryByText('Upload')).not.toBeInTheDocument()
+      expect(screen.getByText('Duration')).toBeVisible()
+      expect(screen.getByText('2.0s')).toBeVisible()
+    }
+  )
+
+  test('shows sub-millisecond uploads to the owner in log details', () => {
+    const client = renderLogDetails(
+      { request_body_read_ms: 0, request_body_bytes: 71500 },
+      false
+    )
+    expect(
+      screen.getByText('Request body upload').nextElementSibling
+    ).toHaveTextContent('<1ms · 71.5 KB')
+    client.clear()
+  })
+})
 
 describe('usage log transport evidence', () => {
   test.each([false, true])(

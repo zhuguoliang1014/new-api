@@ -65,6 +65,8 @@ import {
   hasAnyCacheTokens,
   parseLogOther,
   getLogClientTransport,
+  getLogDuration,
+  getRequestUpload,
   isViolationFeeLog,
   logTokenName,
   renderAuditContent,
@@ -710,12 +712,12 @@ export function useCommonLogsColumns(
         accessorKey: 'is_stream',
         size: 96,
         header: t('Transport'),
-        cell: ({ row }) => {
+        cell: ({ row, table }) => {
           const log = row.original
           if (!isTimingLogType(log.type)) return null
 
-          const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
+          const useTime = getLogDuration(log, other)
           const tokensPerSecond =
             useTime > 0 && log.completion_tokens > 0
               ? log.completion_tokens / useTime
@@ -723,6 +725,10 @@ export function useCommonLogsColumns(
 
           return (
             <StreamTpsCell
+              hideSpeed={
+                table.getColumn('use_time')?.getIsVisible() &&
+                !!getRequestUpload(other)
+              }
               className='log-list-pair'
               clientTransport={getLogClientTransport(other)}
               isStream={log.is_stream}
@@ -809,20 +815,21 @@ export function useCommonLogsColumns(
       },
       {
         accessorKey: 'use_time',
-        size: 110,
-        header: t('Timing'),
+        size: 168,
+        header: t('Latency'),
         cell: ({ row }) => {
           const log = row.original
           if (!isTimingLogType(log.type)) return null
 
-          const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
+          const useTime = getLogDuration(log, other)
 
           return (
             <TimingMetricsCell
               useTimeSec={useTime}
               completionTokens={log.completion_tokens}
               frtMs={other?.frt}
+              upload={getRequestUpload(other)}
               isStream={log.is_stream}
               indicator='bar'
               alignValues

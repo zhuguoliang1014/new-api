@@ -70,12 +70,20 @@ func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other
 	}
 }
 
-// AppendRelayLogAdminInfo records relay routing and conversion diagnostics in
-// the admin-only scope shared by successful and failed request logs.
+func appendRequestBodyMetrics(ctx *gin.Context, other *model.LogOther) {
+	if elapsed, size := common.RequestBodyRead(ctx.Request); size > 0 {
+		other.SetPublic("request_body_bytes", size)
+		other.SetPublic("request_body_read_ms", elapsed.Milliseconds())
+	}
+}
+
+// AppendRelayLogAdminInfo adds public transport measurements and admin-only
+// routing diagnostics to both successful and failed relay requests.
 func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
 	if ctx == nil || other == nil {
 		return
 	}
+	appendRequestBodyMetrics(ctx, other)
 	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
 	if id := ctx.GetString("image_recovery_id"); id != "" {
 		other.SetPublic("image_recovery_id", id)

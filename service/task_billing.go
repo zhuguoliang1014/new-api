@@ -50,6 +50,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	other := model.NewLogOther()
 	other.SetPublic("is_task", true)
 	other.SetPublic("request_path", c.Request.URL.Path)
+	appendRequestBodyMetrics(c, other)
 	if taskDeliveredInline(c, task) {
 		other.SetPublic("task_sync", true)
 	}

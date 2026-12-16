@@ -310,6 +310,25 @@ it.each([
   }
 )
 
+it('shows the upload together on narrow cards even for non-streaming requests', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        is_stream: false,
+        other: JSON.stringify({
+          request_body_bytes: 26_700_000,
+          request_body_read_ms: 109,
+        }),
+      },
+    ],
+  })
+  expect(screen.getByText('Upload')).toBeVisible()
+  expect(screen.getByText('109ms · 26.7 MB')).toHaveClass('whitespace-nowrap')
+  expect(screen.getByText('Duration')).toBeVisible()
+  expect(screen.queryByText('First token')).not.toBeInTheDocument()
+})
+
 it('retains the user avatar and model badge in the mobile summary', () => {
   renderLogs()
   expect(screen.getByText('P')).toBeVisible()

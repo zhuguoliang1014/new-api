@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/andybalholm/brotli"
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,7 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 		}
 		maxBytes := int64(maxMB) << 20
 
+		c.Request = common.MeasureRequestBody(c.Request)
 		origBody := c.Request.Body
 		wrapMaxBytes := func(body io.ReadCloser) io.ReadCloser {
 			return http.MaxBytesReader(c.Writer, body, maxBytes)

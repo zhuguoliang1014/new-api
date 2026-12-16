@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { StatusBadgeProps } from '@/components/status-badge'
+import { formatLatency } from '@/features/performance-metrics/lib/format'
 import {
   BILLING_PRICING_VARS,
   normalizeTierLabel,
@@ -25,6 +26,7 @@ import {
   splitBillingExprAndRequestRules,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
+import { formatBytes, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
@@ -171,6 +173,54 @@ export function getLogClientTransport(
   // uses its own field so it never acquires Realtime audio-token semantics.
   if (other?.ws === true) return 'websocket'
   return undefined
+}
+
+export interface RequestUpload {
+  bytes: number
+  ms: number
+}
+
+export function getRequestUpload(
+  other: LogOtherData | null
+): RequestUpload | null {
+  const bytes = other?.request_body_bytes
+  const ms = other?.request_body_read_ms
+  if (
+    bytes == null ||
+    !Number.isSafeInteger(bytes) ||
+    bytes <= 0 ||
+    ms == null ||
+    !Number.isSafeInteger(ms) ||
+    ms < 0
+  ) {
+    return null
+  }
+  return { bytes, ms }
+}
+
+export function formatLogTime(seconds: number, precise: boolean): string {
+  if (!precise || seconds <= 0) return formatUseTime(seconds)
+  if (seconds >= 60) return formatUseTime(Math.round(seconds))
+  return formatLatency(seconds * 1000)
+}
+
+export function formatRequestUpload(
+  upload: RequestUpload,
+  locale?: string
+): string {
+  const duration =
+    upload.ms === 0 ? '<1ms' : formatLogTime(upload.ms / 1000, true)
+  return `${duration} · ${formatBytes(upload.bytes, locale)}`
+}
+
+export function getLogDuration(
+  log: UsageLog,
+  other: LogOtherData | null
+): number {
+  const ms = other?.latency_ms
+  return ms != null && Number.isSafeInteger(ms) && ms > 0
+    ? ms / 1000
+    : log.use_time
 }
 
 export function parseLogOther(other: string): LogOtherData | null {

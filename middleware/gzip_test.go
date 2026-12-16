@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -9,8 +10,14 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -29,13 +36,11 @@ func readZstdBody(t *testing.T, body []byte) ([]byte, error) {
 	var data []byte
 	var readErr error
 	router.POST("/v1/chat/completions", DecompressRequestMiddleware(), func(c *gin.Context) {
+		defer func() { assert.NoError(t, c.Request.Body.Close()) }()
 		data, readErr = io.ReadAll(c.Request.Body)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 	request.Header.Set("Content-Encoding", "zstd")
-	t.Cleanup(func() {
-		assert.NoError(t, request.Body.Close())
-	})
 	router.ServeHTTP(httptest.NewRecorder(), request)
 	return data, readErr
 }
@@ -154,6 +159,7 @@ func TestDecompressRequestZstdEarlyRejectionDoesNotReadBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/v1/chat/completions", DecompressRequestMiddleware(), func(c *gin.Context) {
+		defer func() { assert.NoError(t, c.Request.Body.Close()) }()
 		c.AbortWithStatus(http.StatusUnauthorized)
 	})
 	body := &zstdBodyReadCounter{}
@@ -163,7 +169,86 @@ func TestDecompressRequestZstdEarlyRejectionDoesNotReadBody(t *testing.T) {
 	router.ServeHTTP(response, request)
 
 	// Closing also joins any asynchronous decoder before checking the read count.
-	require.NoError(t, request.Body.Close())
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
 	assert.Zero(t, body.reads.Load(), "an early rejection must not consume the request body")
+}
+
+func TestRequestBodyMetricsInRelayLogs(t *testing.T) {
+	payload := bytes.Repeat([]byte("request data"), 100)
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	_, err := writer.Write(payload)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	for _, tc := range []struct {
+		name      string
+		body      io.Reader
+		encoding  string
+		wantBytes int
+		readErr   error
+	}{
+		{"fixed length", bytes.NewReader(payload), "", len(payload), nil},
+		{"chunked gzip", iotest.OneByteReader(bytes.NewReader(compressed.Bytes())), "gzip", compressed.Len(), nil},
+		{"empty", http.NoBody, "", 0, nil},
+		{"interrupted", io.MultiReader(bytes.NewReader(payload), iotest.ErrReader(io.ErrUnexpectedEOF)), "", 0, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.POST("/v1/responses", DecompressRequestMiddleware(), BodyStorageCleanup(), func(c *gin.Context) {
+				c.Status(http.StatusNoContent)
+				storage, err := common.GetBodyStorage(c)
+				require.ErrorIs(t, err, tc.readErr)
+				if tc.wantBytes > 0 {
+					assert.Equal(t, int64(len(payload)), storage.Size())
+					_, err = common.GetBodyStorage(c)
+					require.NoError(t, err)
+				}
+				other := model.NewLogOther()
+				service.AppendRelayLogAdminInfo(c, nil, other)
+				fields := other.Snapshot()
+				if tc.wantBytes == 0 {
+					assert.NotContains(t, fields, "request_body_bytes")
+					assert.NotContains(t, fields, "request_body_read_ms")
+					return
+				}
+				assert.Equal(t, int64(tc.wantBytes), fields["request_body_bytes"])
+				elapsed, size := common.RequestBodyRead(c.Request)
+				assert.Equal(t, int64(tc.wantBytes), size)
+				assert.Equal(t, elapsed.Milliseconds(), fields["request_body_read_ms"])
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", tc.body)
+			req.Header.Set("Content-Encoding", tc.encoding)
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			assert.Equal(t, http.StatusNoContent, resp.Code)
+		})
+	}
+}
+
+// Virtual time separates waiting for upload chunks from work between reads.
+func TestRequestBodyReadExcludesProcessingTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		req := common.MeasureRequestBody(httptest.NewRequest(http.MethodPost, "/v1/responses", reader))
+		defer req.Body.Close()
+		go func() {
+			defer writer.Close()
+			<-time.After(9 * time.Millisecond)
+			_, _ = writer.Write([]byte("one"))
+			<-time.After(103 * time.Millisecond)
+			_, _ = writer.Write([]byte("two"))
+		}()
+		_, err := io.ReadFull(req.Body, make([]byte, 3))
+		require.NoError(t, err)
+		_, size := common.RequestBodyRead(req)
+		assert.Zero(t, size)
+		<-time.After(100 * time.Millisecond)
+		_, err = io.ReadAll(req.Body)
+		require.NoError(t, err)
+		<-time.After(time.Second)
+		elapsed, size := common.RequestBodyRead(req)
+		assert.Equal(t, int64(6), size)
+		assert.Equal(t, 12*time.Millisecond, elapsed)
+	})
 }

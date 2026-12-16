@@ -51,6 +51,8 @@ import {
 import {
   formatModelName,
   getLogClientTransport,
+  getLogDuration,
+  getRequestUpload,
   logTokenName,
   parseLogOther,
   renderLogContent,
@@ -173,6 +175,7 @@ export function CommonLogMobileCard<TData>(props: {
       cacheRead > 0 ||
       cacheWrite > 0)
 
+  const duration = getLogDuration(log, other)
   const hasStreamIssue = !!(
     log.is_stream &&
     other?.stream_status?.status &&
@@ -294,9 +297,9 @@ export function CommonLogMobileCard<TData>(props: {
                     tokensPerSecond={
                       log.is_stream &&
                       !other?.is_task &&
-                      log.use_time > 0 &&
+                      duration > 0 &&
                       log.completion_tokens > 0
-                        ? log.completion_tokens / log.use_time
+                        ? log.completion_tokens / duration
                         : null
                     }
                     streamStatus={other?.stream_status}
@@ -304,7 +307,8 @@ export function CommonLogMobileCard<TData>(props: {
                 )}
                 {props.cells.has('use_time') && (
                   <TimingMetricsCell
-                    useTimeSec={log.use_time}
+                    useTimeSec={duration}
+                    upload={getRequestUpload(other)}
                     completionTokens={log.completion_tokens}
                     frtMs={other?.frt}
                     isStream={log.is_stream}
