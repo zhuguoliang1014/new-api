@@ -8,6 +8,10 @@ import (
 )
 
 func setFinanceRouter(api *gin.RouterGroup) {
+	// Sub2API uses a dedicated timestamped HMAC callback. It is intentionally
+	// separate from admin finance routes and does not accept access tokens.
+	api.POST("/finance/external/sub2api", controller.ReceiveSub2FinancePayment)
+
 	group := api.Group("/finance", middleware.AdminAuth(), middleware.DisableCache())
 	for _, route := range []struct {
 		method, path string

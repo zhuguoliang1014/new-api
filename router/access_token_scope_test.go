@@ -21,6 +21,8 @@ import (
 // accessTokenExemptRoutes are /api routes that never reach dashboard
 // authentication, so a personal access token has no rule to satisfy there.
 var accessTokenExemptRoutes = []string{
+	// Machine-to-machine, authenticated only by a dedicated payment HMAC.
+	"POST /api/finance/external/sub2api",
 	// Anonymous pages and setup.
 	"GET /api/setup",
 	"POST /api/setup",

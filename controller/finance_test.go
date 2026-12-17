@@ -2,11 +2,16 @@ package controller
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
@@ -18,6 +23,65 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestSub2FinanceWebhookAuthenticatesAndDeduplicates(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	oldDB, oldMaster := model.DB, common.IsMasterNode
+	model.DB, common.IsMasterNode = db, true
+	t.Cleanup(func() { model.DB, common.IsMasterNode = oldDB, oldMaster; assert.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&model.FinanceEntry{}, &model.FinanceAudit{}, &model.FinanceCategory{}, &model.FinanceState{}, &model.FinancePeriod{}, &model.FinanceRule{}))
+	secret := "test-sub2-finance-callback-secret-32-bytes"
+	t.Setenv("SUB2API_FINANCE_WEBHOOK_SECRET", secret)
+	engine := gin.New()
+	engine.POST("/api/finance/external/sub2api", ReceiveSub2FinancePayment)
+	body, err := common.Marshal(sub2FinancePaymentRequest{
+		OrderID: "sub2-order", ProviderTradeNo: "gateway-trade", Business: "topup", AmountCents: 10000, PaidAt: time.Now().Unix(),
+	})
+	require.NoError(t, err)
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	signature := func() string {
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(timestamp + "\n"))
+		_, _ = mac.Write(body)
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	send := func(sig string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/finance/external/sub2api", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Sub2-Timestamp", timestamp)
+		request.Header.Set("X-Sub2-Signature", sig)
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		return response
+	}
+	t.Setenv("SUB2API_FINANCE_WEBHOOK_SECRET", "")
+	require.Equal(t, http.StatusServiceUnavailable, send(signature()).Code)
+	t.Setenv("SUB2API_FINANCE_WEBHOOK_SECRET", secret)
+	require.Equal(t, http.StatusUnauthorized, send(strings.Repeat("0", 64)).Code)
+	for _, offset := range []time.Duration{-6 * time.Minute, 6 * time.Minute} {
+		timestamp = strconv.FormatInt(time.Now().Add(offset).Unix(), 10)
+		require.Equal(t, http.StatusUnauthorized, send(signature()).Code)
+	}
+	timestamp = strconv.FormatInt(time.Now().Unix(), 10)
+	original, valid := body, signature()
+	body = bytes.ReplaceAll(original, []byte("10000"), []byte("50000"))
+	require.Equal(t, http.StatusUnauthorized, send(valid).Code)
+	body = bytes.Repeat([]byte("a"), sub2FinanceWebhookMaxBody+1)
+	require.Equal(t, http.StatusBadRequest, send(signature()).Code)
+	body = []byte("{}")
+	require.Equal(t, http.StatusBadRequest, send(signature()).Code)
+	body = original
+	require.Equal(t, http.StatusOK, send(signature()).Code)
+	require.Equal(t, http.StatusOK, send(signature()).Code)
+	var count int64
+	require.NoError(t, db.Model(&model.FinanceEntry{}).Where("source_ref = ?", "sub2api:sub2-order").Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
 
 func TestFinanceHTTPPermissionsAndExports(t *testing.T) {
 	gin.SetMode(gin.TestMode)

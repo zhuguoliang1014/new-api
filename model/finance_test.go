@@ -91,11 +91,45 @@ func TestFinanceDatabaseMatrix(t *testing.T) {
 			added, err = SyncFinanceIncome(1)
 			require.NoError(t, err)
 			assert.Zero(t, added)
+			externalAdded, err := RecordSub2FinancePayment("sub2-order", "gateway-trade", "topup", 10000, paid.Unix()+2)
+			require.NoError(t, err)
+			assert.True(t, externalAdded)
+			externalAdded, err = RecordSub2FinancePayment("sub2-order", "gateway-trade", "topup", 10000, paid.Unix()+2)
+			require.NoError(t, err)
+			assert.False(t, externalAdded)
+			_, err = RecordSub2FinancePayment("sub2-order", "gateway-trade", "topup", 10001, paid.Unix()+2)
+			require.Error(t, err)
+			_, err = RecordSub2FinancePayment("sub2-order", "different-trade", "topup", 10000, paid.Unix()+2)
+			require.Error(t, err)
+			_, err = RecordSub2FinancePayment("sub2-order", "gateway-trade", "subscription", 10000, paid.Unix()+2)
+			require.Error(t, err)
+			_, err = RecordSub2FinancePayment("other-order", "gateway-trade", "topup", 10000, paid.Unix()+2)
+			require.Error(t, err, "one gateway receipt must not be counted twice")
+			for _, invalid := range []int64{-1, 0, financeMaxCents + 1} {
+				_, err = RecordSub2FinancePayment("invalid", "invalid", "topup", invalid, paid.Unix()+2)
+				require.Error(t, err)
+			}
+			_, err = RecordSub2FinancePayment("invalid", "invalid", "topup", 100, paid.Unix()-1)
+			require.Error(t, err, "payment predates start of ledger in Beijing")
+			_, err = RecordSub2FinancePayment("invalid", "invalid", "topup", 100, time.Now().Add(time.Hour).Unix())
+			require.Error(t, err)
 			report, err := GetFinanceReport("2026-11", "2026-11")
 			require.NoError(t, err)
-			assert.Equal(t, int64(3167), report.Summary.GrossIncomeCents)
-			assert.Equal(t, int64(19), report.Summary.FeeCents) // Per-payment rounding: 6 + 12 + 0 + 1.
-			assert.Equal(t, int64(3148), report.Summary.NetIncomeCents)
+			assert.Equal(t, int64(13167), report.Summary.GrossIncomeCents)
+			assert.Equal(t, int64(79), report.Summary.FeeCents) // Per-payment rounding plus the Sub2API receipt.
+			assert.Equal(t, int64(13088), report.Summary.NetIncomeCents)
+			var externalEntry FinanceEntry
+			require.NoError(t, db.Where("source_ref = ?", "sub2api:sub2-order").First(&externalEntry).Error)
+			require.Error(t, ReconcileFinanceEntry(externalEntry.ID, 1, externalEntry.Version, 9999, 6, "2026-11-02", "cannot change principal"))
+			require.NoError(t, ReconcileFinanceEntry(externalEntry.ID, 1, externalEntry.Version, 10000, 6, "2026-11-02", "bank statement adjustment"))
+			externalAdded, err = RecordSub2FinancePayment("sub2-order", "gateway-trade", "topup", 10000, paid.Unix()+2)
+			require.NoError(t, err)
+			assert.False(t, externalAdded, "delivery retry after manual reconciliation must not overwrite or reject the corrected ledger entry")
+			require.NoError(t, db.First(&externalEntry, externalEntry.ID).Error)
+			require.EqualValues(t, 10000, externalEntry.AmountCents)
+			require.True(t, externalEntry.FeeConfirmed)
+			require.EqualValues(t, 6, *externalEntry.FeeCents)
+			require.Equal(t, "2026-11-02", externalEntry.Date)
 			require.NoError(t, SaveFinanceCategory(0, 1, "财务软件", true))
 			var custom FinanceCategory
 			require.NoError(t, db.Where("name = ?", "财务软件").First(&custom).Error)
@@ -235,6 +269,46 @@ func TestFinanceDatabaseMatrix(t *testing.T) {
 				assert.Zero(t, *edited.FeeCents)
 			})
 			t.Run("usdt wallet", testFinanceWallet)
+			t.Run("concurrent Sub2API receipts", func(t *testing.T) {
+				type outcome struct {
+					added bool
+					err   error
+				}
+				const copies = 6
+				done := make(chan outcome, copies)
+				at := paid.AddDate(0, 1, 0)
+				for range copies {
+					go func() {
+						added, err := RecordSub2FinancePayment("concurrent", "same-trade", "topup", 100, at.Unix())
+						done <- outcome{added, err}
+					}()
+				}
+				inserts := 0
+				for range copies {
+					result := <-done
+					assert.NoError(t, result.err)
+					if result.added {
+						inserts++
+					}
+				}
+				require.Equal(t, 1, inserts)
+				var e FinanceEntry
+				require.NoError(t, db.Where("source_ref = ?", "sub2api:concurrent").First(&e).Error)
+				assert.Equal(t, "2026-12-01", e.Date)
+				assert.Equal(t, "2026-12", e.Month)
+				require.NoError(t, ReconcileFinanceEntry(e.ID, 1, e.Version, 100, 1, e.Date, "confirm fee"))
+				// Simulate a closed period without closing the live calendar month.
+				require.NoError(t, db.Create(&FinancePeriod{Month: e.Month, Locked: true}).Error)
+				_, err := RecordSub2FinancePayment("locked", "locked", "topup", 100, at.Unix())
+				require.Error(t, err)
+				added, err := RecordSub2FinancePayment("concurrent", "same-trade", "topup", 100, at.Unix())
+				require.NoError(t, err)
+				require.False(t, added)
+				require.NoError(t, db.Model(&FinancePeriod{}).Where("month = ?", e.Month).Update("locked", false).Error)
+				added, err = RecordSub2FinancePayment("locked", "locked", "topup", 100, at.Unix())
+				require.NoError(t, err)
+				require.True(t, added)
+			})
 		})
 	}
 }

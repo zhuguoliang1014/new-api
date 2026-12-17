@@ -1,12 +1,16 @@
 package controller
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +21,71 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+const (
+	sub2FinanceWebhookSecretEnv  = "SUB2API_FINANCE_WEBHOOK_SECRET"
+	sub2FinanceWebhookSecretFile = "/data/.payment-secrets/sub2-finance"
+	sub2FinanceWebhookMaxSkew    = 5 * time.Minute
+	sub2FinanceWebhookMaxBody    = 16 << 10
+)
+
+type sub2FinancePaymentRequest struct {
+	OrderID         string `json:"order_id"`
+	ProviderTradeNo string `json:"provider_trade_no"`
+	Business        string `json:"business"`
+	AmountCents     int64  `json:"amount_cents"`
+	PaidAt          int64  `json:"paid_at"`
+}
+
+// ReceiveSub2FinancePayment accepts a timestamped HMAC-signed payment event.
+// POST /api/finance/external/sub2api
+func ReceiveSub2FinancePayment(c *gin.Context) {
+	secret, override := os.LookupEnv(sub2FinanceWebhookSecretEnv)
+	if !override {
+		// Both the web and maintenance containers mount this private data directory.
+		if data, err := os.ReadFile(sub2FinanceWebhookSecretFile); err == nil {
+			secret = string(data)
+		}
+	}
+	secret = strings.TrimSpace(secret)
+	if len(secret) < 32 {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Sub2API finance callback is not configured"))
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sub2FinanceWebhookMaxBody)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid payment notification"))
+		return
+	}
+	timestamp, err := strconv.ParseInt(c.GetHeader("X-Sub2-Timestamp"), 10, 64)
+	now := time.Now().Unix()
+	skew := int64(sub2FinanceWebhookMaxSkew / time.Second)
+	if err != nil || timestamp < now-skew || timestamp > now+skew ||
+		len(c.Request.Header.Values("X-Sub2-Timestamp")) != 1 || len(c.Request.Header.Values("X-Sub2-Signature")) != 1 {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Invalid payment notification signature"))
+		return
+	}
+	provided, err := hex.DecodeString(strings.TrimSpace(c.GetHeader("X-Sub2-Signature")))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%d\n", timestamp)
+	_, _ = mac.Write(body)
+	if err != nil || !hmac.Equal(provided, mac.Sum(nil)) {
+		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Invalid payment notification signature"))
+		return
+	}
+	var request sub2FinancePaymentRequest
+	if err := common.Unmarshal(body, &request); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid payment notification"))
+		return
+	}
+	added, err := model.RecordSub2FinancePayment(request.OrderID, request.ProviderTradeNo, request.Business, request.AmountCents, request.PaidAt)
+	if err != nil {
+		financeFailure(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"added": added})
+}
 
 func financeFailure(c *gin.Context, err error) {
 	var invalid model.FinanceValidationError
