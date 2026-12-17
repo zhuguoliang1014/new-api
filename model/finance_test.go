@@ -120,6 +120,11 @@ func TestFinanceDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int64(13088), report.Summary.NetIncomeCents)
 			var externalEntry FinanceEntry
 			require.NoError(t, db.Where("source_ref = ?", "sub2api:sub2-order").First(&externalEntry).Error)
+			assert.Equal(t, "sub2api_hupijiao", externalEntry.Provider)
+			assert.Zero(t, externalEntry.UserID, "the receipt does not belong to a New API wallet")
+			var receiptCopies int64
+			require.NoError(t, db.Model(&FinanceAudit{}).Where("entry_id = ?", externalEntry.ID).Count(&receiptCopies).Error)
+			assert.Zero(t, receiptCopies, "the ledger entry is sufficient for receipt delivery")
 			require.Error(t, ReconcileFinanceEntry(externalEntry.ID, 1, externalEntry.Version, 9999, 6, "2026-11-02", "cannot change principal"))
 			require.NoError(t, ReconcileFinanceEntry(externalEntry.ID, 1, externalEntry.Version, 10000, 6, "2026-11-02", "bank statement adjustment"))
 			externalAdded, err = RecordSub2FinancePayment("sub2-order", "gateway-trade", "topup", 10000, paid.Unix()+2)

@@ -428,16 +428,21 @@ func financeSnapshotPayment(tx *gorm.DB, rules []FinanceRule, trade string, user
 	if err := financeOpen(tx, entry.Month); err != nil {
 		return 0, financeInvalid("A closed month contains an unrecorded payment; reopen it and synchronize again")
 	}
-	if entry.Currency == "CNY" {
-		if rate, ok := financeRate(rules, method, entry.Date); ok {
-			fee := (entry.AmountCents*int64(rate) + 5000) / 10000
-			entry.FeeCents, entry.RateBPS = &fee, rate
-		}
-	}
+	entry.estimatePaymentFee(rules)
 	if err := tx.Create(&entry).Error; err != nil {
 		return 0, err
 	}
 	return 1, nil
+}
+
+func (entry *FinanceEntry) estimatePaymentFee(rules []FinanceRule) {
+	if entry.Currency != "CNY" {
+		return
+	}
+	if rate, ok := financeRate(rules, entry.Method, entry.Date); ok {
+		fee := (entry.AmountCents*int64(rate) + 5000) / 10000
+		entry.FeeCents, entry.RateBPS = &fee, rate
+	}
 }
 
 func financePaymentKey(trade string) string {
@@ -446,9 +451,7 @@ func financePaymentKey(trade string) string {
 
 var sub2FinanceIdentifier = regexp.MustCompile("^[a-zA-Z0-9_.-]+$")
 
-// RecordSub2FinancePayment idempotently records a payment confirmed by Sub2API.
-// The caller authenticates the event; this function owns fee calculation and
-// the finance ledger's period and duplicate checks.
+// RecordSub2FinancePayment records one income entry for a signed Sub2API receipt.
 func RecordSub2FinancePayment(orderID, providerTradeNo, business string, amountCents, paidAt int64) (bool, error) {
 	if len(orderID) > 64 || !sub2FinanceIdentifier.MatchString(orderID) ||
 		len(providerTradeNo) > 128 || !sub2FinanceIdentifier.MatchString(providerTradeNo) ||
@@ -456,50 +459,31 @@ func RecordSub2FinancePayment(orderID, providerTradeNo, business string, amountC
 		(business != "topup" && business != "subscription") {
 		return false, financeInvalid("Invalid Sub2API payment notification")
 	}
-	type sub2Receipt struct {
-		OrderID         string `json:"order_id"`
-		ProviderTradeNo string `json:"provider_trade_no"`
-		Business        string `json:"business"`
-		AmountCents     int64  `json:"amount_cents"`
-		PaidAt          int64  `json:"paid_at"`
-	}
-	receipt := sub2Receipt{OrderID: orderID, ProviderTradeNo: providerTradeNo, Business: business, AmountCents: amountCents, PaidAt: paidAt}
+	now := time.Now()
 	date := time.Unix(paidAt, 0).In(financeZone)
-	if date.Format("2006-01") < FinanceStartMonth || paidAt > time.Now().Add(5*time.Minute).Unix() {
+	month := date.Format("2006-01")
+	if month < FinanceStartMonth || paidAt > now.Add(5*time.Minute).Unix() {
 		return false, financeInvalid("Invalid Sub2API payment date")
 	}
 	sourceRef := "sub2api:" + orderID
-	// The unique entry key binds the gateway transaction. financeWrite also
-	// serializes the independent check on the merchant order reference.
 	entryKey := financePaymentKey("sub2api:hupijiao:" + providerTradeNo)
+	const provider = "sub2api_hupijiao"
 	added := false
 	err := financeWrite(func(tx *gorm.DB) error {
 		var existing FinanceEntry
-		err := tx.Where("entry_key = ?", entryKey).First(&existing).Error
-		if err == nil {
-			var original FinanceAudit
-			if err := tx.Where("entry_id = ? AND action = ?", existing.ID, "sub2api_receipt").First(&original).Error; err != nil {
-				return fmt.Errorf("load immutable Sub2API receipt for finance entry %d: %w", existing.ID, err)
+		switch err := tx.Where("entry_key = ? OR source_ref = ?", entryKey, sourceRef).Take(&existing).Error; {
+		case err == nil:
+			// Reconciliation can change the ledger date and fee; a retry must not undo those edits.
+			if existing.EntryKey == entryKey && existing.SourceRef == sourceRef &&
+				existing.Source == "payment" && existing.Provider == provider &&
+				existing.Business == business && existing.AmountCents == amountCents {
+				return nil
 			}
-			var originalReceipt sub2Receipt
-			if err := common.Unmarshal([]byte(original.Before), &originalReceipt); err != nil {
-				return fmt.Errorf("decode immutable Sub2API receipt for finance entry %d: %w", existing.ID, err)
-			}
-			if existing.SourceRef != sourceRef || existing.Method != PaymentMethodAlipay || existing.Provider != "sub2api_hupijiao" ||
-				originalReceipt != receipt {
-				return financeInvalid("Sub2API payment reference was already recorded with different data")
-			}
-			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return financeInvalid("Sub2API payment reference was already recorded with different data")
+		case !errors.Is(err, gorm.ErrRecordNotFound):
 			return err
 		}
-		if err := tx.Where("source_ref = ?", sourceRef).First(&existing).Error; err == nil {
-			return financeInvalid("A financial entry already uses this Sub2API payment reference")
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if err := financeOpen(tx, date.Format("2006-01")); err != nil {
+		if err := financeOpen(tx, month); err != nil {
 			return err
 		}
 		var rules []FinanceRule
@@ -507,20 +491,14 @@ func RecordSub2FinancePayment(orderID, providerTradeNo, business string, amountC
 			return err
 		}
 		entry := FinanceEntry{
-			EntryKey: entryKey, Kind: "income", Month: date.Format("2006-01"), Date: date.Format("2006-01-02"),
-			AmountCents: amountCents, Currency: "CNY", Method: PaymentMethodAlipay, Provider: "sub2api_hupijiao",
+			EntryKey: entryKey, Kind: "income", Month: month, Date: date.Format("2006-01-02"),
+			AmountCents: amountCents, Currency: "CNY", Method: PaymentMethodAlipay, Provider: provider,
 			Business: business, Source: "payment", SourceRef: sourceRef, Version: 1,
-			CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix(),
+			Note:      "Sub2API Hupijiao order " + orderID + "; provider trade " + providerTradeNo,
+			CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 		}
-		if rate, ok := financeRate(rules, PaymentMethodAlipay, entry.Date); ok {
-			fee := (amountCents*int64(rate) + 5000) / 10000
-			entry.FeeCents, entry.RateBPS = &fee, rate
-		}
-		entry.Note = "Sub2API Hupijiao order " + orderID + "; provider trade " + providerTradeNo
+		entry.estimatePaymentFee(rules)
 		if err := tx.Create(&entry).Error; err != nil {
-			return err
-		}
-		if err := financeAudit(tx, entry.ID, 0, "sub2api_receipt", "Immutable Sub2API Hupijiao receipt", receipt, &entry); err != nil {
 			return err
 		}
 		added = true
