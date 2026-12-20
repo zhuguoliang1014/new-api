@@ -16,18 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowUpRight, Users } from 'lucide-react'
+import { Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { IconTelegram } from '@/assets/brand-icons/icon-telegram'
 import { IconWeChat } from '@/assets/brand-icons/icon-wechat'
+import qqGroupQr from '@/assets/community/qq-group-qr.png'
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 
-const TELEGRAM_BOT_USERNAME = '@aiproxy92_bot'
-const TELEGRAM_BOT_URL = 'https://t.me/aiproxy92_bot'
+const QQ_GROUP_NUMBER = '1077497090'
 const WECHAT_ID = 'ls587657'
 const WECHAT_NOTE = 'aiproxy'
 
@@ -49,83 +47,88 @@ export function OfficialCommunity() {
         </Button>
       }
       title={t('Join the official community')}
-      description={t('Join via our Telegram bot, or add us on WeChat.')}
-      contentClassName='gap-5 rounded-3xl p-6 shadow-xl sm:max-w-[480px] sm:p-8'
+      description={t(
+        'Scan to join the QQ group or request a WeChat invitation.'
+      )}
+      contentClassName='gap-4 rounded-3xl p-4 shadow-xl sm:max-w-[480px] sm:p-6'
       headerClassName='gap-3 pr-4'
       titleClassName='text-2xl leading-tight font-semibold tracking-tight'
       descriptionClassName='text-sm leading-6'
-      bodyClassName='space-y-5'
+      bodyClassName='space-y-3'
     >
-      <div className='flex min-w-0 items-center gap-3 rounded-2xl border border-sky-100 bg-sky-50 p-4 dark:border-sky-900 dark:bg-sky-950'>
-        <div className='flex size-12 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-sm'>
-          <IconTelegram className='size-7' aria-hidden='true' />
-        </div>
-        <div className='min-w-0 flex-1 space-y-1'>
-          <p className='text-muted-foreground text-xs font-medium'>
-            {t('Telegram bot')}
+      <section
+        aria-label={t('QQ Group')}
+        className='grid min-w-0 justify-items-center gap-3 rounded-2xl border border-sky-100 bg-sky-50 p-4 text-center sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:justify-items-start sm:gap-4 sm:text-start dark:border-sky-900 dark:bg-sky-950'
+      >
+        <div className='max-w-full min-w-0 space-y-2'>
+          <h3 className='text-lg font-semibold tracking-tight'>
+            {t('QQ Group')}
+          </h3>
+          <p className='text-muted-foreground text-sm leading-5'>
+            {t('Scan with QQ or search for the group number.')}
           </p>
-          <p className='truncate text-base font-semibold tracking-tight sm:text-lg'>
-            {TELEGRAM_BOT_USERNAME}
+          <p className='text-xl leading-tight font-semibold tabular-nums'>
+            {QQ_GROUP_NUMBER}
           </p>
+          <CopyButton
+            value={QQ_GROUP_NUMBER}
+            aria-label={t('Copy QQ group number')}
+            variant='outline'
+            size='sm'
+            className='h-auto min-h-9 max-w-full py-1 whitespace-normal'
+            notify
+          >
+            {t('Copy QQ group number')}
+          </CopyButton>
         </div>
-        <CopyButton value={TELEGRAM_BOT_USERNAME} className='size-8' notify />
-      </div>
+        <div className='relative size-40 max-w-full overflow-hidden rounded-xl border border-sky-100 bg-white sm:size-44 dark:border-sky-800'>
+          {/* Show the square scan area from the original QQ invite poster. */}
+          <img
+            src={qqGroupQr}
+            alt={t('QQ group QR code')}
+            width={1284}
+            height={2289}
+            loading='lazy'
+            className='absolute top-[-68.5%] left-[-14.2%] h-auto w-[128.4%] max-w-none'
+          />
+        </div>
+      </section>
 
-      <div className='space-y-3'>
-        <Button
-          nativeButton={false}
-          role='link'
-          className='h-11 w-full gap-2 rounded-xl bg-sky-600 text-white hover:bg-sky-700'
-          render={
-            <a
-              href={TELEGRAM_BOT_URL}
-              target='_blank'
-              rel='noopener noreferrer'
-            />
-          }
-        >
-          {t('Open Telegram')}
-          <ArrowUpRight className='size-4' aria-hidden='true' />
-        </Button>
-        <p className='text-muted-foreground text-center text-xs leading-5'>
+      <section
+        aria-label={t('WeChat Group')}
+        className='min-w-0 space-y-3 rounded-2xl border border-emerald-100 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-950'
+      >
+        <div className='flex items-center gap-3'>
+          <div className='flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white'>
+            <IconWeChat className='size-6' aria-hidden='true' />
+          </div>
+          <h3 className='text-lg font-semibold tracking-tight'>
+            {t('WeChat Group')}
+          </h3>
+        </div>
+        <p className='text-muted-foreground text-sm leading-5'>
           {t(
-            'Message our Telegram bot and send your order number to get a community invitation.'
+            'The WeChat group has reached 200 members. Add our support account to get an invitation.'
           )}
         </p>
-      </div>
-
-      <Separator />
-
-      <section aria-label={t('WeChat')} className='flex flex-col gap-3'>
-        <div className='flex min-w-0 items-center gap-3 rounded-2xl border border-emerald-100 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-950'>
-          <div className='flex size-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm'>
-            <IconWeChat className='size-7' aria-hidden='true' />
-          </div>
-          <div className='flex min-w-0 flex-1 flex-col gap-1'>
-            <p className='text-muted-foreground text-xs font-medium'>
-              {t('WeChat')}
-            </p>
-            <p className='truncate text-base font-semibold tracking-tight sm:text-lg'>
-              {WECHAT_ID}
-            </p>
-          </div>
+        <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+          <p className='text-base font-semibold'>{WECHAT_ID}</p>
           <CopyButton
             value={WECHAT_ID}
             aria-label={t('Copy WeChat ID')}
-            className='size-8'
+            variant='outline'
+            size='sm'
+            className='h-auto min-h-9 max-w-full py-1 whitespace-normal'
             notify
-          />
+          >
+            {t('Copy WeChat ID')}
+          </CopyButton>
         </div>
-        <p className='text-center text-sm font-medium'>
+        <p className='text-sm font-medium'>
           {t(
             'When adding on WeChat, include {{note}} in your verification message.',
-            {
-              note: WECHAT_NOTE,
-            }
+            { note: WECHAT_NOTE }
           )}
-        </p>
-        <p className='text-muted-foreground text-center text-xs leading-5'>
-          {t('In WeChat, open Add Contacts and search for the ID above.')}
         </p>
       </section>
     </Dialog>
