@@ -296,6 +296,7 @@ it.each([
   ['erc20', 'https://etherscan.io/tx/chain-payment'],
   ['trc20', 'https://tronscan.org/#/transaction/chain-payment'],
   ['polygon', 'https://polygonscan.com/tx/chain-payment'],
+  ['arbitrum', 'https://arbiscan.io/tx/chain-payment'],
 ])(
   'opens the correct explorer for a history record with network %s',
   async (network, expectedURL) => {
@@ -327,7 +328,7 @@ it.each([
   }
 )
 
-it('preserves three payment decimals and six credit decimals in USDT history', async () => {
+it('preserves six payment and credit decimals in USDT history', async () => {
   vi.mocked(api.get).mockResolvedValue({
     data: {
       success: true,
@@ -339,7 +340,7 @@ it('preserves three payment decimals and six credit decimals in USDT history', a
             payment_provider: 'chain_usdt',
             payment_method: 'usdt',
             payment_currency: 'USDT',
-            money: 0.001,
+            money: 0.132481,
             amount: 0.006658,
           },
         ],
@@ -352,7 +353,7 @@ it('preserves three payment decimals and six credit decimals in USDT history', a
       <BillingHistoryList userOnly />
     </QueryClientProvider>
   )
-  expect(await screen.findByText('0.001 USDT')).toBeVisible()
+  expect(await screen.findByText('0.132481 USDT')).toBeVisible()
   expect(screen.getByText('$0.006658')).toBeVisible()
 })
 
@@ -385,4 +386,39 @@ it('shows USDC history payments with their actual currency and sub-cent wallet c
   expect(await screen.findByText('0.001 USDC')).toBeVisible()
   expect(screen.getByText('USDC')).toBeVisible()
   expect(screen.getByText('$0.006658')).toBeVisible()
+})
+
+it('shows the USDT bonus and only allows cancellation for a pending on-chain order', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            ...order,
+            status: 'pending',
+            payment_provider: 'chain_usdt',
+            payment_method: 'usdt',
+            payment_currency: 'USDT',
+            money: 3.215128,
+            amount: 25.38,
+            chain_amount_cny: 25,
+            chain_bonus_usd: 0.38,
+            create_time: Math.floor(Date.now() / 1000),
+          },
+        ],
+        total: 1,
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <BillingHistoryList userOnly />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText(/赠送额度.*0.38/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '取消订单' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: '立即支付' })
+  ).not.toBeInTheDocument()
 })

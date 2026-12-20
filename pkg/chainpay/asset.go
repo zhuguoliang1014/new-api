@@ -10,7 +10,8 @@ const (
 	EthereumUSDCContract = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 	PolygonUSDCContract  = "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"
 	// Polygon PoS mapping: https://docs.polygon.technology/pos/reference/mapped-tokens
-	PolygonUSDTContract = "0xc2132d05d31c914a87c6611c10748aeb04b58e8f"
+	ArbitrumUSDTContract = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"
+	PolygonUSDTContract  = "0xc2132d05d31c914a87c6611c10748aeb04b58e8f"
 )
 
 type assetSpec struct {
@@ -27,7 +28,7 @@ func assetDefinition(network, asset string) (assetSpec, error) {
 	if err != nil {
 		return assetSpec{}, err
 	}
-	spec := assetSpec{network: network, decimals: 6, maxFinalizedAge: 120}
+	spec := assetSpec{network: network, decimals: 6, maxFinalizedAge: 180}
 	switch network {
 	case NetworkBSC:
 		spec.chainID, spec.decimals = "0x38", 18
@@ -50,7 +51,7 @@ func assetDefinition(network, asset string) (assetSpec, error) {
 			return assetSpec{}, errors.New("unsupported Ethereum asset")
 		}
 	case NetworkPolygon:
-		spec.chainID = "0x89"
+		spec.chainID, spec.maxFinalizedAge = "0x89", 5*60
 		// Heimdall v2 milestones expose deterministic finality via "finalized".
 		// Do not fall back to latest or to an arbitrary confirmation count.
 		switch asset {
@@ -61,6 +62,12 @@ func assetDefinition(network, asset string) (assetSpec, error) {
 		default:
 			return assetSpec{}, errors.New("unsupported Polygon asset")
 		}
+	case NetworkArbitrum:
+		if asset != AssetUSDT {
+			return assetSpec{}, errors.New("unsupported Arbitrum asset")
+		}
+		spec.chainID, spec.maxFinalizedAge = "0xa4b1", 45*60
+		spec.contract, spec.tradeType = ArbitrumUSDTContract, "usdt.arbitrum"
 	case NetworkTRON:
 		if asset != AssetUSDT {
 			return assetSpec{}, errors.New("unsupported TRON asset")
@@ -70,7 +77,7 @@ func assetDefinition(network, asset string) (assetSpec, error) {
 	return spec, nil
 }
 
-// NewAssetScanner accepts bep20, erc20, polygon and trc20 network IDs and
+// NewAssetScanner accepts bep20, erc20, polygon, arbitrum and trc20 network IDs and
 // uppercase asset symbols. Only the explicitly supported pairs are accepted.
 // For a keyed TRON endpoint, use NewTRON(endpoint, apiKey) instead.
 func NewAssetScanner(endpoint, network, asset string) (Scanner, error) {

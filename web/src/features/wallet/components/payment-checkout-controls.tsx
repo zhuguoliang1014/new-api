@@ -34,9 +34,10 @@ export type CheckoutPaymentMethod = 'alipay' | 'chain'
 
 export function CheckoutPaymentMethods(props: {
   value: CheckoutPaymentMethod
-  onChange: (method: CheckoutPaymentMethod) => void
+  onChange?: (method: CheckoutPaymentMethod) => void
   alipayEnabled: boolean
   chainEnabled: boolean
+  bonusPercent?: number
   disabled?: boolean
   alipayLabel?: string
 }) {
@@ -50,7 +51,7 @@ export function CheckoutPaymentMethods(props: {
         value={props.value}
         disabled={props.disabled}
         onValueChange={(value) =>
-          props.onChange(value as CheckoutPaymentMethod)
+          props.onChange?.(value as CheckoutPaymentMethod)
         }
         className='grid grid-cols-1 gap-2'
       >
@@ -86,9 +87,14 @@ export function CheckoutPaymentMethods(props: {
                 <span className='text-muted-foreground mt-1 block text-[11px] font-normal'>
                   {method === 'alipay'
                     ? `${t('Service fee (1.6%)')} · ${t('Temporarily waived')}`
-                    : 'USDT · USDC'}
+                    : 'USDT'}
                 </span>
               </span>
+              {method === 'chain' && !!props.bonusPercent && (
+                <Badge variant='secondary' className='text-success'>
+                  {t('{{percent}}% bonus', { percent: props.bonusPercent })}
+                </Badge>
+              )}
               <RadioGroupItem
                 value={method}
                 id={`${id}-${method}`}
@@ -145,6 +151,7 @@ export function AlipayServiceFee(props: {
 }
 
 export function CheckoutConfirmButton(props: {
+  formId?: string
   onClick: () => void
   disabled?: boolean
   loading?: boolean
@@ -153,9 +160,10 @@ export function CheckoutConfirmButton(props: {
   const { t } = useTranslation()
   return (
     <Button
-      type='button'
+      type={props.formId ? 'submit' : 'button'}
+      form={props.formId}
       className='h-10 w-full gap-2 text-sm'
-      onClick={props.onClick}
+      onClick={props.formId ? undefined : props.onClick}
       disabled={props.disabled || props.loading}
     >
       {props.loading ? (

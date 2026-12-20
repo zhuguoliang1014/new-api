@@ -14,22 +14,23 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/chainpay"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/btcsuite/btcd/btcutil/hdkeychain"
-	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// Only external chain reads and HTTP transport are replaced. Address derivation,
+// Only external chain reads and HTTP transport are replaced. Checkout validation,
 // pricing, handlers and order persistence all run against their real implementations.
 type usdtHandlerScanner struct {
 	head       int64
 	headCalls  int
 	probeCalls int
+	timestamp  int64
+	verified   int
 }
 
 func (s *usdtHandlerScanner) Finalized(context.Context) (int64, error) {
@@ -40,6 +41,11 @@ func (s *usdtHandlerScanner) Finalized(context.Context) (int64, error) {
 func (s *usdtHandlerScanner) Transfers(context.Context, string, int64, int64) ([]chainpay.Transfer, error) {
 	s.probeCalls++
 	return nil, nil
+}
+
+func (s *usdtHandlerScanner) VerifiedUSDTTransfer(_ context.Context, _ string, hash string, amount decimal.Decimal) (chainpay.Transfer, error) {
+	s.verified++
+	return chainpay.Transfer{Hash: hash, Block: s.head, Amount: amount, Timestamp: s.timestamp}, nil
 }
 
 type usdtQuoteTransport struct {
@@ -58,12 +64,16 @@ func (rt usdtQuoteTransport) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 type usdtHandlerFixture struct {
-	db            *gorm.DB
-	user          model.User
-	settings      chainUSDTSettings
-	scanners      map[string]*usdtHandlerScanner
-	quoteCNY      map[string]string
-	quoteRequests atomic.Int32
+	db             *gorm.DB
+	user           model.User
+	settings       chainUSDTSettings
+	scanners       map[string]*usdtHandlerScanner
+	quoteCNY       map[string]string
+	quoteRequests  atomic.Int32
+	gatewayCreates atomic.Int32
+	gatewayCancels atomic.Int32
+	gatewayStatus  atomic.Int32
+	badStatus      atomic.Bool
 }
 
 func newUSDTHandlerFixture(t *testing.T) *usdtHandlerFixture {
@@ -79,9 +89,6 @@ func newUSDTHandlerFixture(t *testing.T) *usdtHandlerFixture {
 	previousRedis, previousQuota := common.RedisEnabled, common.QuotaPerUnit
 	previousPrice, previousRatios := operation_setting.Price, common.TopupGroupRatio2JSONString()
 	previousConfig, previousMarket, previousTransport := chainUSDTConfig, chainUSDTMarket, http.DefaultTransport
-	previousHealth := chainPaymentHealth
-	chainPaymentHealth = &chainNetworkHealthCache{}
-	previousAssetMarkets := chainAssetMarkets
 	previousGinMode := gin.Mode()
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = previousDB, previousLogDB
@@ -91,8 +98,6 @@ func newUSDTHandlerFixture(t *testing.T) *usdtHandlerFixture {
 		operation_setting.Price = previousPrice
 		assert.NoError(t, common.UpdateTopupGroupRatioByJSONString(previousRatios))
 		chainUSDTConfig, chainUSDTMarket, http.DefaultTransport = previousConfig, previousMarket, previousTransport
-		chainAssetMarkets = previousAssetMarkets
-		chainPaymentHealth = previousHealth
 		gin.SetMode(previousGinMode)
 		assert.NoError(t, sqlDB.Close())
 	})
@@ -109,61 +114,58 @@ func newUSDTHandlerFixture(t *testing.T) *usdtHandlerFixture {
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"usdt-test":1.2}`))
 	confirmPaymentComplianceForTest(t)
 	gin.SetMode(gin.TestMode)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.ChainUSDTOrder{}, &model.ChainMerchantStream{}, &model.ChainPaymentSlot{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.ChainUSDTOrder{}, &model.ChainMerchantStream{}, &model.ChainPaymentSlot{}, &model.ChainUSDTReceipt{}, &model.WalletCreditEmail{}, &model.Log{}))
 	f := &usdtHandlerFixture{
 		db: db, user: model.User{Username: "usdt-handler", Group: "usdt-test", Status: common.UserStatusEnabled, Quota: 73},
 		settings: chainUSDTSettings{networks: map[string]chainUSDTNetwork{}},
 		scanners: map[string]*usdtHandlerScanner{},
-		quoteCNY: map[string]string{"tether": "7.8", "usd-coin": "7.8"},
+		quoteCNY: map[string]string{"tether": "7.8"},
 	}
 	require.NoError(t, db.Create(&f.user).Error)
-	// Public, synthetic test seed. No production wallet material is used.
-	for i, network := range []string{"bep20", "erc20", "polygon", "trc20"} {
-		key, err := hdkeychain.NewMaster([]byte("controller USDT synthetic fixture"), &chaincfg.MainNetParams)
-		require.NoError(t, err)
-		for _, child := range []uint32{hdkeychain.HardenedKeyStart + 44, hdkeychain.HardenedKeyStart + 60, hdkeychain.HardenedKeyStart + uint32(i), 0} {
-			key, err = key.Derive(child)
-			require.NoError(t, err)
-		}
-		public, err := key.Neuter()
-		require.NoError(t, err)
-		assets := map[string]chainpay.Scanner{}
-		for _, asset := range []string{"USDT", "USDC"} {
-			if network == "trc20" && asset != "USDT" {
-				continue
-			}
-			scanner := &usdtHandlerScanner{head: int64(100 + i*100)}
-			f.scanners[network+"/"+asset], assets[asset] = scanner, scanner
-		}
-		f.scanners[network] = f.scanners[network+"/USDT"]
-		label := strings.ToUpper(network)
-		if network == "polygon" {
-			label = "PoS"
-		}
-		f.settings.networks[network] = chainUSDTNetwork{
-			address: func() string {
-				if network == "trc20" {
-					return "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH"
-				}
-				return "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
-			}(),
-			name:  map[string]string{"bep20": "BNB Smart Chain", "erc20": "Ethereum", "polygon": "Polygon", "trc20": "TRON"}[network],
-			label: label, xpub: public.String(), chain: assets["USDT"], assets: assets, createEnabled: true,
-		}
+	const address = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+	for i, network := range chainpay.USDTNetworks() {
+		scanner := &usdtHandlerScanner{head: int64(100 + i*100)}
+		f.scanners[network] = scanner
+		f.settings.networks[network] = chainUSDTNetwork{address: address, name: network, label: strings.ToUpper(network), chain: scanner, createEnabled: true}
 	}
-	gatewayIDs := map[string]string{}
+	f.gatewayStatus.Store(1)
+	gatewayOrders := map[string]map[string]any{}
 	gatewayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
-		require.NoError(t, common.DecodeJson(r.Body, &req))
-		orderID := req["order_id"].(string)
-		id := gatewayIDs[orderID]
-		if id == "" {
-			id = fmt.Sprintf("FixtureTrade%06d", len(gatewayIDs)+1)
-			gatewayIDs[orderID] = id
+		if !assert.NoError(t, common.DecodeJson(r.Body, &req)) {
+			w.WriteHeader(400)
+			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		body, err := common.Marshal(map[string]any{"status_code": 200, "data": map[string]any{"trade_id": id, "order_id": orderID, "token": req["address"], "trade_type": req["trade_type"], "fiat": "USD", "amount": req["amount"], "actual_amount": req["amount"], "expiration_time": 1800, "status": 1}})
-		require.NoError(t, err)
+		var data map[string]any
+		switch r.URL.Path {
+		case "/api/v1/order/create-transaction":
+			assert.NotContains(t, req, "address")
+			assert.Equal(t, "CNY", req["fiat"])
+			assert.Equal(t, "7.8", req["rate"])
+			assert.NotEmpty(t, req["signature"])
+			id := fmt.Sprintf("FixtureTrade%06d", f.gatewayCreates.Add(1))
+			actual := decimal.NewFromFloat(req["amount"].(float64)).DivRound(decimal.New(78, -1), 6).Add(decimal.New(1, -2))
+			data = map[string]any{"trade_id": id, "order_id": req["order_id"], "token": address, "trade_type": req["trade_type"], "fiat": "CNY", "amount": req["amount"], "actual_amount": actual.String(), "expiration_time": req["timeout"], "status": 1}
+			gatewayOrders[id] = data
+		case "/api/v1/order/cancel-transaction":
+			assert.NotEmpty(t, req["signature"])
+			f.gatewayCancels.Add(1)
+			data = map[string]any{"trade_id": req["trade_id"]}
+		case "/api/v1/pay/info":
+			assert.Len(t, req, 1)
+			data = gatewayOrders[req["trade_id"].(string)]
+			data["money"] = data["amount"]
+			data["status"] = f.gatewayStatus.Load()
+			if f.badStatus.Load() {
+				data["money"] = "0.01"
+			}
+			data["trade_url"] = "https://explorer.example/tx/" + strings.Repeat("a", 64)
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		body, err := common.Marshal(map[string]any{"status_code": 200, "data": data})
+		assert.NoError(t, err)
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(gatewayServer.Close)
@@ -190,24 +192,21 @@ func newUSDTHandlerFixture(t *testing.T) *usdtHandlerFixture {
 	t.Cleanup(transport.CloseIdleConnections)
 	http.DefaultTransport = usdtQuoteTransport{target: target, transport: transport}
 	chainUSDTMarket = chainpay.NewCNYQuoteClient("")
-	chainAssetMarkets = map[string]*chainpay.CNYQuoteClient{}
-	for _, asset := range []string{"USDC"} {
-		client, err := chainpay.NewAssetCNYQuoteClient(asset, "")
-		require.NoError(t, err)
-		chainAssetMarkets[asset] = client
-	}
 	return f
 }
 
 type usdtHandlerOrder struct {
-	TradeNo   string `json:"trade_no"`
-	Address   string `json:"address"`
-	Amount    string `json:"amount"`
-	Network   string `json:"network"`
-	Asset     string `json:"asset"`
-	CreditUSD string `json:"credit_usd"`
-	Status    string `json:"status"`
-	ExpiresAt int64  `json:"expires_at"`
+	PayURL     string `json:"pay_url"`
+	TradeNo    string `json:"trade_no"`
+	Address    string `json:"address"`
+	Amount     string `json:"amount"`
+	Network    string `json:"network"`
+	Asset      string `json:"asset"`
+	CreditUSD  string `json:"credit_usd"`
+	BonusUSD   string `json:"bonus_usd"`
+	BaseAmount string `json:"base_amount"`
+	Status     string `json:"status"`
+	ExpiresAt  int64  `json:"expires_at"`
 }
 
 type usdtHandlerResponse[T any] struct {
@@ -245,6 +244,9 @@ func (f *usdtHandlerFixture) request(t *testing.T, method, path, body string, re
 	router.POST("/usdt", RequestChainUSDTOrder)
 	router.GET("/usdt", GetChainUSDTOrder)
 	router.GET("/quote", GetChainUSDTQuote)
+	router.POST("/quote", GetChainCheckoutQuote)
+	router.POST("/checkout", RequestChainCheckout)
+	router.GET("/checkout/:trade", GetChainCheckoutOrder)
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
@@ -261,7 +263,7 @@ func TestLoadChainUSDTSettingsRPCConfiguration(t *testing.T) {
 	t.Setenv("CHAIN_USDT_BEPUSDT_TOKEN", "fixture-gateway-token-at-least-32-characters")
 	t.Setenv("CHAIN_USDT_BEPUSDT_SITE_URL", "http://127.0.0.1")
 	t.Setenv("CHAIN_USDT_TRON_API_KEY", "")
-	for _, chain := range []string{"BSC", "ETH", "POLYGON", "TRON"} {
+	for _, chain := range []string{"BSC", "ETH", "POLYGON", "ARBITRUM", "TRON"} {
 		t.Setenv("CHAIN_USDT_"+chain+"_XPUB", "")
 	}
 	for _, tc := range []struct {
@@ -269,20 +271,19 @@ func TestLoadChainUSDTSettingsRPCConfiguration(t *testing.T) {
 		enabled bool
 	}{{"http", false}, {"https", true}} {
 		t.Run(tc.scheme, func(t *testing.T) {
-			for _, chain := range []string{"BSC", "ETH", "POLYGON", "TRON"} {
+			for _, chain := range []string{"BSC", "ETH", "POLYGON", "ARBITRUM", "TRON"} {
 				t.Setenv("CHAIN_USDT_"+chain+"_RPC_URL", tc.scheme+"://rpc.example.invalid")
 			}
 			settings := loadChainUSDTSettings()
-			require.Len(t, settings.networks, 4)
-			for _, id := range []string{"bep20", "erc20", "polygon", "trc20"} {
+			require.Len(t, settings.networks, 5)
+			for _, id := range []string{"bep20", "erc20", "polygon", "arbitrum", "trc20"} {
 				network, ok := settings.networks[id]
 				require.True(t, ok, id)
 				// Compare the interface itself: assert.Nil also accepts typed nils.
 				assert.Equal(t, tc.enabled, network.chain != nil, id)
-				assert.Equal(t, tc.enabled, network.createEnabled, id)
-				assert.Empty(t, network.xpub, "fixed-wallet payments do not require an xpub")
+				assert.Equal(t, tc.enabled && id != "trc20", network.createEnabled, id)
 				for _, asset := range []string{"USDT", "USDC"} {
-					supported := !(id == "trc20" && asset != "USDT")
+					supported := !((id == "trc20" || id == "arbitrum") && asset != "USDT")
 					assert.Equal(t, tc.enabled && supported, network.assets[asset] != nil, id+"/"+asset)
 				}
 			}
@@ -301,116 +302,51 @@ func TestChainUSDTHandlersCreateIndependentNetworkOrders(t *testing.T) {
 	}]
 	f.request(t, http.MethodGet, "/quote", "", &quote)
 	require.True(t, quote.Success, quote.Message)
-	assert.Equal(t, "1.3", quote.Data.Rate)
+	assert.Equal(t, "7.8", quote.Data.Rate)
 	assert.Equal(t, "7.8", quote.Data.USDTCNY)
-	assert.Equal(t, "6", quote.Data.CNYPerCredit)
+	assert.Equal(t, "1", quote.Data.CNYPerCredit)
 	assert.Equal(t, "CoinGecko", quote.Data.Source)
 	assert.Positive(t, quote.Data.QuoteUpdatedAt)
-	orders := map[string]usdtHandlerOrder{}
-	buyers := map[string]model.User{}
-	trades, addresses := map[string]bool{}, map[string]bool{}
-	for _, tc := range []struct {
-		network, amount, credit string
-		millis                  int64
-		quota                   int
-	}{
-		{"bep20", "0.001", "0.0013", 1, 650},
-		{"erc20", "1.234", "1.6042", 1234, 802100},
-		{"trc20", "1000", "1300", 1000000, 650000000},
-	} {
-		f.user = model.User{Username: "buyer-" + tc.network, AffCode: tc.network, Group: "usdt-test", Status: common.UserStatusEnabled, Quota: 73}
+	for _, network := range []string{"bep20", "erc20", "polygon", "arbitrum"} {
+		f.user = model.User{Username: "buyer-" + network, AffCode: network, Status: common.UserStatusEnabled, Quota: 73}
 		require.NoError(t, f.db.Create(&f.user).Error)
-		buyers[tc.network] = f.user
-		var response usdtHandlerResponse[usdtHandlerOrder]
-		f.request(t, http.MethodPost, "/usdt", fmt.Sprintf(`{"amount":%q,"network":%q}`, tc.amount, tc.network), &response)
-		require.True(t, response.Success, response.Message)
-		view := response.Data
-		assert.Equal(t, tc.network, view.Network)
-		assert.Equal(t, "USDT", view.Asset, "omitting asset retains the legacy USDT default")
-		assert.Equal(t, tc.amount, view.Amount)
-		assert.Equal(t, tc.credit, view.CreditUSD)
-		assert.Equal(t, common.TopUpStatusPending, view.Status)
-		require.NotEmpty(t, view.TradeNo)
-		assert.False(t, trades[view.TradeNo], "each network needs its own pending order")
-		if tc.network != "trc20" && len(addresses) > 0 {
-			assert.True(t, addresses[view.Address])
-		}
-		trades[view.TradeNo], addresses[view.Address] = true, true
-		orders[tc.network] = view
-		var topUp model.TopUp
-		require.NoError(t, f.db.Where("trade_no = ?", view.TradeNo).Take(&topUp).Error)
-		var stored model.ChainUSDTOrder
-		require.NoError(t, f.db.Take(&stored, topUp.Id).Error)
-		assert.Equal(t, f.user.Id, topUp.UserId)
-		assert.Equal(t, common.TopUpStatusPending, topUp.Status)
-		assert.Equal(t, model.PaymentProviderChainUSDT, topUp.PaymentProvider)
-		assert.Equal(t, tc.network, stored.Network)
-		assert.Equal(t, tc.millis, stored.PayMillis)
-		assert.Equal(t, tc.quota, stored.Quota)
-		assert.Equal(t, topUp.CreateTime+model.SubscriptionPendingOrderTTLSeconds, view.ExpiresAt)
-		assert.Equal(t, f.scanners[tc.network].head+1, stored.NextBlock)
-		assert.Equal(t, f.settings.networks[tc.network].address, view.Address)
-		assert.Equal(t, stored.Address, view.Address)
+		var created, retry usdtHandlerResponse[usdtHandlerOrder]
+		body := fmt.Sprintf(`{"amount_cny":"25.00","network":%q}`, network)
+		f.request(t, http.MethodPost, "/usdt", body, &created)
+		require.True(t, created.Success, created.Message)
+		order := created.Data
+		assert.Equal(t, network, order.Network)
+		assert.Equal(t, "USDT", order.Asset)
+		assert.Equal(t, "3.215128", order.Amount)
+		assert.Equal(t, "25.38", order.CreditUSD)
+		assert.Equal(t, "0.38", order.BonusUSD)
+		assert.Equal(t, common.TopUpStatusPending, order.Status)
+		assert.Equal(t, f.settings.networks[network].address, order.Address)
+		topUp, stored, err := model.GetChainMerchantOrder(context.Background(), f.user.Id, order.TradeNo)
+		require.NoError(t, err)
+		assert.Equal(t, topUp.CreateTime+model.SubscriptionPendingOrderTTLSeconds, order.ExpiresAt)
+		assert.EqualValues(t, 2500, stored.FiatCents)
+		assert.EqualValues(t, 38, stored.BonusCents)
+		assert.Equal(t, 12690000, stored.Quota)
+		assert.Equal(t, order.Amount, stored.PayAmount)
+		cashier, err := url.Parse(order.PayURL)
+		require.NoError(t, err)
+		require.Equal(t, "127.0.0.1", cashier.Hostname())
+		require.Equal(t, "/pay/checkout/"+stored.BEpusdtTradeID, cashier.Path)
+		require.Empty(t, cashier.RawQuery)
+		var overview usdtHandlerResponse[usdtHandlerOverview]
+		f.request(t, http.MethodGet, "/usdt?network="+network, "", &overview)
+		require.True(t, overview.Success)
+		require.True(t, overview.Data.Enabled)
+		require.Len(t, overview.Data.Assets, 1)
+		assert.Equal(t, "USDT", overview.Data.Assets[0].ID)
+		require.Len(t, overview.Data.Networks, 4)
+		assert.Equal(t, order, *overview.Data.Order)
+		f.request(t, http.MethodPost, "/checkout", body, &retry)
+		assert.Equal(t, created, retry)
 	}
-	// Each account may have only one pending order; independent buyers can use every network.
-	for _, network := range []string{"bep20", "erc20", "trc20"} {
-		f.user = buyers[network]
-		var response usdtHandlerResponse[usdtHandlerOverview]
-		f.request(t, http.MethodGet, "/usdt?network="+network, "", &response)
-		require.True(t, response.Success, response.Message)
-		assert.True(t, response.Data.Enabled)
-		assert.Equal(t, 0.001, response.Data.Min)
-		assert.Equal(t, float64(1000), response.Data.Max)
-		assert.Equal(t, "1.3", response.Data.Rate)
-		require.NotNil(t, response.Data.Order)
-		assert.Equal(t, orders[network], *response.Data.Order)
-		require.Len(t, response.Data.Networks, 4)
-		enabled := map[string]bool{}
-		for _, entry := range response.Data.Networks {
-			enabled[entry.ID] = entry.Enabled
-			assert.NotEmpty(t, entry.Name)
-			label := strings.ToUpper(entry.ID)
-			if entry.ID == "polygon" {
-				label = "PoS"
-			}
-			assert.Equal(t, label, entry.Label)
-		}
-		assert.Equal(t, map[string]bool{"bep20": true, "erc20": true, "polygon": true, "trc20": true}, enabled)
-		var retry usdtHandlerResponse[usdtHandlerOrder]
-		f.request(t, http.MethodPost, "/usdt", fmt.Sprintf(`{"amount":"2.345","network":%q}`, network), &retry)
-		require.True(t, retry.Success, retry.Message)
-		assert.Equal(t, orders[network], retry.Data, "pending order keeps its original amount and quote")
-		assert.Equal(t, 1, f.scanners[network].headCalls)
-		assert.Equal(t, 1, f.scanners[network].probeCalls)
-	}
-	var count int64
-	require.NoError(t, f.db.Model(&model.TopUp{}).Count(&count).Error)
-	assert.EqualValues(t, 3, count)
-	var user model.User
-	require.NoError(t, f.db.Take(&user, f.user.Id).Error)
-	assert.Equal(t, 73, user.Quota, "creating a pending order must not credit the wallet")
-	assert.EqualValues(t, 1, f.quoteRequests.Load(), "real quote client caches the local provider response")
-
-	// Expiring one buyer's order permits a replacement without changing other buyers' orders.
-	f.user = buyers["bep20"]
-	require.NoError(t, f.db.Model(&model.TopUp{}).Where("trade_no = ?", orders["bep20"].TradeNo).
-		Update("create_time", common.GetTimestamp()-model.SubscriptionPendingOrderTTLSeconds-1).Error)
-	var replacement usdtHandlerResponse[usdtHandlerOrder]
-	f.request(t, http.MethodPost, "/usdt", `{"amount":"2.345","network":"bep20"}`, &replacement)
-	require.True(t, replacement.Success, replacement.Message)
-	assert.NotEqual(t, orders["bep20"].TradeNo, replacement.Data.TradeNo)
-	assert.Equal(t, orders["bep20"].Address, replacement.Data.Address)
-	assert.Equal(t, "2.345", replacement.Data.Amount)
-	assert.Equal(t, "3.0485", replacement.Data.CreditUSD)
-	orders["bep20"] = replacement.Data
-	for _, network := range []string{"bep20", "erc20", "trc20"} {
-		f.user = buyers[network]
-		var latest usdtHandlerResponse[usdtHandlerOverview]
-		f.request(t, http.MethodGet, "/usdt?network="+network, "", &latest)
-		require.True(t, latest.Success, latest.Message)
-		require.NotNil(t, latest.Data.Order)
-		assert.Equal(t, orders[network], *latest.Data.Order)
-	}
+	assert.EqualValues(t, 4, f.gatewayCreates.Load())
+	assert.EqualValues(t, 1, f.quoteRequests.Load())
 }
 
 func TestChainUSDTHandlersRejectInvalidAmountsAndUnavailableNetworks(t *testing.T) {
@@ -419,11 +355,11 @@ func TestChainUSDTHandlersRejectInvalidAmountsAndUnavailableNetworks(t *testing.
 	disabled.createEnabled = false
 	f.settings.networks["erc20"] = disabled
 	for _, tc := range []struct{ name, body, message string }{
-		{"four decimal places", `{"amount":"0.0011","network":"bep20"}`, "Invalid USDT amount"},
-		{"over maximum", `{"amount":"1000.001","network":"bep20"}`, "Invalid USDT amount"},
-		{"below minimum", `{"amount":"0.000","network":"bep20"}`, "Invalid USDT amount"},
-		{"disabled network", `{"amount":"1","network":"erc20"}`, "USDT recharge is unavailable"},
-		{"unknown network", `{"amount":"1","network":"solana"}`, "USDT recharge is unavailable"},
+		{"four decimal places", `{"amount_cny":"1.0011","network":"bep20"}`, "Invalid USDT amount"},
+		{"over maximum", `{"amount_cny":"1000000","network":"bep20"}`, "Invalid USDT amount"},
+		{"below minimum", `{"amount_cny":"0.99","network":"bep20"}`, "Invalid USDT amount"},
+		{"disabled network", `{"amount_cny":"1","network":"erc20"}`, "USDT recharge is unavailable"},
+		{"unknown network", `{"amount_cny":"1","network":"solana"}`, "USDT recharge is unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var response usdtHandlerResponse[usdtHandlerOrder]
@@ -442,7 +378,7 @@ func TestChainUSDTHandlersRejectInvalidAmountsAndUnavailableNetworks(t *testing.
 	for _, network := range overview.Data.Networks {
 		enabled[network.ID] = network.Enabled
 	}
-	assert.Equal(t, map[string]bool{"bep20": true, "erc20": false, "polygon": true, "trc20": true}, enabled)
+	assert.Equal(t, map[string]bool{"bep20": true, "erc20": false, "polygon": true, "arbitrum": true}, enabled)
 	var unknown usdtHandlerResponse[usdtHandlerOverview]
 	f.request(t, http.MethodGet, "/usdt?network=solana", "", &unknown)
 	assert.False(t, unknown.Success)
@@ -463,7 +399,7 @@ func TestChainUSDTHandlersRequirePaymentCompliance(t *testing.T) {
 	f := newUSDTHandlerFixture(t)
 	operation_setting.GetPaymentSetting().ComplianceConfirmed = false
 	var created usdtHandlerResponse[usdtHandlerOrder]
-	f.request(t, http.MethodPost, "/usdt", `{"amount":"0.001","network":"bep20"}`, &created)
+	f.request(t, http.MethodPost, "/usdt", `{"amount_cny":"1","network":"bep20"}`, &created)
 	assert.False(t, created.Success)
 	assert.Equal(t, "USDT recharge is unavailable", created.Message)
 	var overview usdtHandlerResponse[usdtHandlerOverview]
@@ -480,106 +416,78 @@ func TestChainUSDTHandlersRequirePaymentCompliance(t *testing.T) {
 	assert.Zero(t, f.quoteRequests.Load())
 }
 
-func TestChainAssetHandlersSelectStablecoins(t *testing.T) {
+func TestChainRechargeRejectsUnsupportedMethods(t *testing.T) {
 	f := newUSDTHandlerFixture(t)
-	operation_setting.Price = 6.5
-	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"usdt-test":1}`))
-	f.quoteCNY["tether"], f.quoteCNY["usd-coin"] = "6.5", "6.63"
-	var quote usdtHandlerResponse[usdtHandlerOverview]
-	f.request(t, http.MethodGet, "/quote?asset=USDC", "", &quote)
-	require.True(t, quote.Success, quote.Message)
-	assert.Equal(t, "USDC", quote.Data.Asset)
-	assert.Equal(t, "1.02", quote.Data.Rate)
-	assert.Equal(t, "1", quote.Data.GatewayRate)
-	assert.Equal(t, 3, quote.Data.Precision)
-	assert.Equal(t, 0.001, quote.Data.Min)
-	assert.Equal(t, float64(1000), quote.Data.Max)
-	for _, body := range []string{
-		`{"network":"bep20","asset":"USDC","amount":"0.000"}`,
-		`{"network":"bep20","asset":"USDC","amount":"1000.001"}`,
-		`{"network":"bep20","asset":"USDC","amount":"0.0011"}`,
-	} {
-		var rejected usdtHandlerResponse[usdtHandlerOrder]
-		f.request(t, http.MethodPost, "/usdt", body, &rejected)
-		assert.False(t, rejected.Success, body)
-		assert.Equal(t, "Invalid USDT amount", rejected.Message)
+	for _, path := range []string{"/quote?asset=USDC", "/usdt?asset=USDC", "/usdt?network=trc20", "/quote?network=trc20"} {
+		var result usdtHandlerResponse[usdtHandlerOverview]
+		f.request(t, http.MethodGet, path, "", &result)
+		assert.False(t, result.Success, path)
 	}
-	for _, pair := range []struct{ network, asset string }{
-		{"trc20", "USDC"}, {"bep20", "DOGE"},
+	for _, body := range []string{`{"asset":"USDC","credit_amount":"100"}`, `{"network":"trc20","amount_cny":"1"}`, `{"plan_id":1,"expected_price_cny":1}`, `{"plan_id":1,"amount_cny":"100"}`, `{"amount":"1"}`, `{"amount_cny":"1","credit_amount":"100"}`, `{"asset":"DOGE","amount_cny":"1"}`, `{"amount_cny":"10.001"}`} {
+		for _, path := range []string{"/usdt", "/quote", "/checkout"} {
+			var result usdtHandlerResponse[usdtHandlerOrder]
+			f.request(t, http.MethodPost, path, body, &result)
+			assert.False(t, result.Success, body)
+		}
+	}
+	assert.Zero(t, f.gatewayCreates.Load())
+	assert.Zero(t, f.quoteRequests.Load())
+}
+
+func TestChainCheckoutUSDTRechargeBonus(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	settings := operation_setting.GetPaymentSetting()
+	previous := settings.AmountDiscount
+	t.Cleanup(func() { settings.AmountDiscount = previous })
+	settings.AmountDiscount = map[int]float64{100: 0.95}
+	// The fixture has non-default group and preset discounts. Neither applies to USDT.
+	for _, tc := range []struct{ body, payment, credit, bonus string }{
+		{`{"credit_amount":"100"}`, "12.820513", "101.5", "1.50"},
+		{`{"credit_amount":"1","asset":"USDT"}`, "0.128205", "1.02", "0.02"},
+		{`{"amount_cny":"25"}`, "3.205128", "25.38", "0.38"},
+		{`{"amount_cny":"10.01"}`, "1.283333", "10.16", "0.15"},
 	} {
-		var rejected usdtHandlerResponse[usdtHandlerOrder]
-		f.request(t, http.MethodPost, "/usdt", fmt.Sprintf(`{"network":%q,"asset":%q,"amount":"1"}`, pair.network, pair.asset), &rejected)
-		assert.False(t, rejected.Success, pair)
-		assert.Equal(t, "USDT recharge is unavailable", rejected.Message)
+		var quote usdtHandlerResponse[usdtHandlerOrder]
+		f.request(t, http.MethodPost, "/quote", tc.body, &quote)
+		require.True(t, quote.Success, quote.Message)
+		assert.Equal(t, tc.payment, quote.Data.BaseAmount, tc.body)
+		assert.Equal(t, tc.credit, quote.Data.CreditUSD, tc.body)
+		assert.Equal(t, tc.bonus, quote.Data.BonusUSD, tc.body)
 	}
 	var count int64
 	require.NoError(t, f.db.Model(&model.TopUp{}).Count(&count).Error)
-	assert.Zero(t, count, "invalid requests must not leave payable orders")
-	orders := map[string]usdtHandlerOrder{}
-	buyers := map[string]model.User{}
-	addresses := map[string]bool{}
-	for _, tc := range []struct {
-		network, asset, amount, credit string
-		quota                          int
-	}{
-		{"bep20", "USDT", "0.001", "0.001", 500},
-		{"bep20", "USDC", "1.234", "1.25868", 629340},
-		{"erc20", "USDT", "2.345", "2.345", 1172500},
-		{"erc20", "USDC", "3.456", "3.52512", 1762560},
-		{"polygon", "USDT", "4.567", "4.567", 2283500},
-		{"polygon", "USDC", "1000", "1020", 510000000},
-	} {
-		key := tc.network + "/" + tc.asset
-		f.user = model.User{Username: "buyer-" + tc.network + tc.asset, AffCode: tc.network + tc.asset, Group: "usdt-test", Status: common.UserStatusEnabled, Quota: 73}
-		require.NoError(t, f.db.Create(&f.user).Error)
-		buyers[key] = f.user
-		var created usdtHandlerResponse[usdtHandlerOrder]
-		f.request(t, http.MethodPost, "/usdt", fmt.Sprintf(`{"network":%q,"asset":%q,"amount":%q}`, tc.network, tc.asset, tc.amount), &created)
-		require.True(t, created.Success, key+": "+created.Message)
-		assert.Equal(t, tc.asset, created.Data.Asset)
-		assert.Equal(t, tc.network, created.Data.Network)
-		assert.Equal(t, tc.amount, created.Data.Amount)
-		assert.Equal(t, tc.credit, created.Data.CreditUSD)
-		assert.Equal(t, common.TopUpStatusPending, created.Data.Status)
-		if len(addresses) > 0 {
-			assert.True(t, addresses[created.Data.Address], "all users pay the merchant wallet")
-		}
-		addresses[created.Data.Address], orders[key] = true, created.Data
-		var topUp model.TopUp
-		require.NoError(t, f.db.Where("trade_no = ?", created.Data.TradeNo).Take(&topUp).Error)
-		var stored model.ChainUSDTOrder
-		require.NoError(t, f.db.Take(&stored, topUp.Id).Error)
-		assert.Equal(t, strings.ToLower(tc.asset), topUp.PaymentMethod)
-		assert.Equal(t, model.PaymentProviderChainUSDT, topUp.PaymentProvider)
-		assert.Equal(t, tc.asset, stored.PaymentAsset())
-		assert.Equal(t, tc.amount, stored.PayAmount)
-		assert.Equal(t, tc.quota, stored.Quota)
-		assert.Equal(t, f.scanners[key].head+1, stored.NextBlock)
-	}
-	for key, expected := range orders {
-		f.user = buyers[key]
-		var overview usdtHandlerResponse[usdtHandlerOverview]
-		f.request(t, http.MethodGet, "/usdt?network="+expected.Network+"&asset="+expected.Asset, "", &overview)
-		require.True(t, overview.Success, key+": "+overview.Message)
-		assert.True(t, overview.Data.Enabled)
-		require.NotNil(t, overview.Data.Order)
-		assert.Equal(t, expected, *overview.Data.Order, "GET must scope by both network and asset")
-		assets := map[string]int{}
-		for _, asset := range overview.Data.Assets {
-			assert.True(t, asset.Enabled)
-			assets[asset.ID] = asset.Precision
-		}
-		wanted := map[string]int{"USDT": 3, "USDC": 3}
-		assert.Equal(t, wanted, assets)
-		assert.Equal(t, 1, f.scanners[key].headCalls)
-		assert.Equal(t, 1, f.scanners[key].probeCalls)
-	}
+	assert.Zero(t, count)
+	var created usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"credit_amount":"100","bonus_usd":"999","bonus_percent":99}`, &created)
+	require.True(t, created.Success, created.Message)
+	assert.Equal(t, "12.830513", created.Data.Amount)
+	assert.Equal(t, "101.5", created.Data.CreditUSD)
+	assert.Equal(t, "1.50", created.Data.BonusUSD)
+	var topUp model.TopUp
+	require.NoError(t, f.db.Where("trade_no = ?", created.Data.TradeNo).Take(&topUp).Error)
+	assert.EqualValues(t, 10150, topUp.Amount)
+	assert.Equal(t, 12.830513, topUp.Money)
+	var buyer model.User
+	require.NoError(t, f.db.Take(&buyer, f.user.Id).Error)
+	assert.Equal(t, f.user.Quota, buyer.Quota)
+	operation_setting.Price = 7
+	var retry, poll usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"credit_amount":"100"}`, &retry)
+	f.request(t, http.MethodGet, "/checkout/"+created.Data.TradeNo, "", &poll)
+	require.Equal(t, created, retry)
+	require.Equal(t, created, poll)
+}
+
+func TestChainCheckoutChecksWalletLimitIncludingBonus(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	require.NoError(t, f.db.Model(&f.user).Update("quota", common.MaxWalletQuota-50000000).Error)
+	var response usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"credit_amount":"100"}`, &response)
+	assert.False(t, response.Success)
+	assert.Equal(t, model.ErrWalletQuotaLimitExceeded.Error(), response.Message)
+	var count int64
 	require.NoError(t, f.db.Model(&model.TopUp{}).Count(&count).Error)
-	assert.EqualValues(t, 6, count, "independent buyers can pay using all six stablecoin/network pairs")
-	assert.EqualValues(t, 2, f.quoteRequests.Load(), "each asset uses its own cached market price")
-	var user model.User
-	require.NoError(t, f.db.Take(&user, f.user.Id).Error)
-	assert.Equal(t, 73, user.Quota)
+	assert.Zero(t, count)
 }
 
 func TestChainCheckoutOrderIsRestrictedToItsOwner(t *testing.T) {
@@ -596,19 +504,103 @@ func TestChainCheckoutOrderIsRestrictedToItsOwner(t *testing.T) {
 	require.NotContains(t, response.Body.String(), checkout.Data.Address)
 }
 
-func TestChainMerchantReconcilerRunsWithSharedAddressSchema(t *testing.T) {
+func TestUSDTRechargeReconciliationRequiresMatchingGatewayAndReceipt(t *testing.T) {
 	f := newUSDTHandlerFixture(t)
 	var created usdtHandlerResponse[usdtHandlerOrder]
-	f.request(t, http.MethodPost, "/usdt", `{"network":"bep20","asset":"USDT","credit_amount":"1"}`, &created)
+	f.request(t, http.MethodPost, "/checkout", `{"network":"arbitrum","amount_cny":"100"}`, &created)
 	require.True(t, created.Success, created.Message)
-	checked, err := reconcileChainUSDT(context.Background(), f.settings.networks)
+	ctx := context.Background()
+	topUp, order, err := model.GetChainMerchantOrder(ctx, f.user.Id, created.Data.TradeNo)
 	require.NoError(t, err)
-	require.Equal(t, 1, checked, "one merchant stream must be scanned once rather than per user order")
-	var stream model.ChainMerchantStream
-	require.NoError(t, f.db.Take(&stream).Error)
-	require.Greater(t, stream.NextCheck, common.GetTimestamp())
-	require.Equal(t, f.scanners["bep20"].head+1, stream.NextBlock)
-	var user model.User
-	require.NoError(t, f.db.Take(&user, f.user.Id).Error)
-	require.Equal(t, f.user.Quota, user.Quota, "no chain transfer means no credit")
+	scanner := f.scanners["arbitrum"]
+	scanner.timestamp = topUp.CreateTime
+	tick := func(wantErr bool, wantCredit int) {
+		require.NoError(t, f.db.Model(order).Update("next_check", common.GetTimestamp()).Error)
+		checked, err := reconcileChainUSDT(ctx, f.settings.networks)
+		if wantErr {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+		}
+		require.Equal(t, 1, checked)
+		var buyer model.User
+		require.NoError(t, f.db.Take(&buyer, f.user.Id).Error)
+		assert.Equal(t, f.user.Quota+wantCredit, buyer.Quota)
+	}
+	tick(false, 0)
+	f.gatewayStatus.Store(5)
+	tick(false, 0)
+	f.gatewayStatus.Store(2)
+	f.badStatus.Store(true)
+	tick(true, 0)
+	assert.Zero(t, scanner.verified)
+	f.badStatus.Store(false)
+	event := chainpay.BEpusdtNotification{
+		OrderID: topUp.TradeNo, TradeID: order.BEpusdtTradeID, Address: order.Address,
+		Status: 2, Amount: 100, Actual: order.PayAmount, TxHash: "0x" + strings.Repeat("b", 64),
+	}
+	confirm := f.settings.bepusdt.ConfirmUSDTNotification
+	require.Error(t, model.QueueChainUSDTBEpusdtScan(ctx, confirm, event))
+	event.TxHash = "0x" + strings.Repeat("a", 64)
+	require.NoError(t, model.QueueChainUSDTBEpusdtScan(ctx, confirm, event))
+	tick(false, 50750000)
+	assert.Equal(t, 1, scanner.verified)
+	checked, err := reconcileChainUSDT(ctx, f.settings.networks)
+	require.NoError(t, err)
+	assert.Zero(t, checked)
+	require.NoError(t, f.db.Take(order, order.TopUpID).Error)
+	assert.Equal(t, "0x"+strings.Repeat("a", 64), order.PaidTx)
+	var receipt model.ChainUSDTReceipt
+	require.NoError(t, f.db.Take(&receipt).Error)
+	assert.Equal(t, "credited", receipt.Disposition)
+	assert.Equal(t, created.Data.Amount, receipt.Amount)
+}
+
+func TestUSDTCheckoutCancellationRequiresConfirmedUnpaidOrder(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	var created usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"amount_cny":"25"}`, &created)
+	require.True(t, created.Success, created.Message)
+	ctx := context.Background()
+	topUp, _, err := model.GetChainMerchantOrder(ctx, f.user.Id, created.Data.TradeNo)
+	require.NoError(t, err)
+	_, err = verifyOrderPayment(ctx, topUp, "repay")
+	require.ErrorIs(t, err, model.ErrPaymentMethodMismatch)
+	f.gatewayStatus.Store(5)
+	_, err = resolveUSDTOrder(ctx, topUp, true)
+	require.Error(t, err)
+	f.gatewayStatus.Store(1)
+	f.badStatus.Store(true)
+	_, err = resolveUSDTOrder(ctx, topUp, true)
+	require.Error(t, err)
+	assert.Zero(t, f.gatewayCancels.Load())
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpById(topUp.Id).Status)
+	f.badStatus.Store(false)
+	status, err := resolveUSDTOrder(ctx, topUp, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.TopUpStatusCanceled, status)
+	assert.EqualValues(t, 1, f.gatewayCancels.Load())
+	assert.Equal(t, common.TopUpStatusCanceled, model.GetTopUpById(topUp.Id).Status)
+	var after model.User
+	require.NoError(t, f.db.Take(&after, f.user.Id).Error)
+	require.Equal(t, f.user.Quota, after.Quota)
+}
+
+func TestUSDTCheckoutCancellationSettlesAlreadyPaidOrder(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	var created usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"amount_cny":"1"}`, &created)
+	require.True(t, created.Success, created.Message)
+	ctx := context.Background()
+	topUp, _, err := model.GetChainMerchantOrder(ctx, f.user.Id, created.Data.TradeNo)
+	require.NoError(t, err)
+	f.gatewayStatus.Store(2)
+	f.scanners["bep20"].timestamp = topUp.CreateTime
+	status, err := resolveUSDTOrder(ctx, topUp, true)
+	require.NoError(t, err)
+	require.Equal(t, common.TopUpStatusSuccess, status)
+	require.Zero(t, f.gatewayCancels.Load())
+	var after model.User
+	require.NoError(t, f.db.Take(&after, f.user.Id).Error)
+	require.Equal(t, f.user.Quota+510000, after.Quota)
 }

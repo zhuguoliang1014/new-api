@@ -16,6 +16,12 @@ import (
 // settlement path. Admin actions never bypass amount or identity validation.
 func verifyOrderPayment(ctx context.Context, order *model.TopUp, source string) (bool, error) {
 	switch order.PaymentProvider {
+	case model.PaymentProviderChainUSDT:
+		if source != "admin_reconcile" {
+			return false, model.ErrPaymentMethodMismatch
+		}
+		status, err := resolveUSDTOrder(ctx, order, false)
+		return status == common.TopUpStatusSuccess, err
 	case model.PaymentProviderHupijiao:
 		if order.OpenOrderId == "" {
 			return false, nil
@@ -58,6 +64,15 @@ func verifyOrderPayment(ctx context.Context, order *model.TopUp, source string) 
 func closeOrder(c *gin.Context, order *model.TopUp) {
 	if order.Status == common.TopUpStatusSuccess {
 		common.ApiErrorMsg(c, "已支付订单不能关闭")
+		return
+	}
+	if order.PaymentProvider == model.PaymentProviderChainUSDT {
+		status, err := resolveUSDTOrder(c.Request.Context(), order, true)
+		if err != nil {
+			common.ApiErrorT(c, "Could not load USDT recharge")
+			return
+		}
+		common.ApiSuccess(c, gin.H{"status": status, "paid": status == common.TopUpStatusSuccess})
 		return
 	}
 	paid, err := verifyOrderPayment(c.Request.Context(), order, "close")

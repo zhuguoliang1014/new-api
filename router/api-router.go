@@ -162,7 +162,6 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/usdt", controller.GetChainUSDTOrder)
 				selfRoute.GET("/topup/usdt/quote", controller.GetChainUSDTQuote)
-				selfRoute.GET("/topup/usdt/network-status", controller.GetChainPaymentNetworkStatus)
 				selfRoute.POST("/chain-payment/quote", controller.GetChainCheckoutQuote)
 				selfRoute.POST("/chain-payment", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("chain-payment"), controller.RequestChainCheckout)
 				selfRoute.GET("/chain-payment/:trade", controller.GetChainCheckoutOrder)

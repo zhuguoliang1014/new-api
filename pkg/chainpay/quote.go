@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"sync"
 	"time"
@@ -41,23 +40,12 @@ func NewCNYQuoteClient(apiKey string) *CNYQuoteClient {
 	return client
 }
 
-// NewAssetCNYQuoteClient creates an independent cache for a supported uppercase
-// stablecoin asset. Quotes must be within 1–20 CNY.
+// Only USDT has a checkout quote. Historical payments use their stored snapshot.
 func NewAssetCNYQuoteClient(asset, apiKey string) (*CNYQuoteClient, error) {
-	coinID := ""
-	switch asset {
-	case AssetUSDT:
-		coinID = "tether"
-	case AssetUSDC:
-		coinID = "usd-coin"
-	default:
+	if asset != AssetUSDT {
 		return nil, errors.New("unsupported market quote asset")
 	}
-	u, _ := url.Parse(usdtCNYQuoteURL)
-	query := u.Query()
-	query.Set("ids", coinID)
-	u.RawQuery = query.Encode()
-	return &CNYQuoteClient{endpoint: u.String(), apiKey: apiKey, coinID: coinID, http: &http.Client{
+	return &CNYQuoteClient{endpoint: usdtCNYQuoteURL, apiKey: apiKey, coinID: "tether", http: &http.Client{
 		Timeout:       6 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -70,17 +58,22 @@ func (q *CNYQuoteClient) Quote(ctx context.Context) (CNYQuote, error) {
 	if !q.fetchedAt.IsZero() && now.Sub(q.fetchedAt) < time.Minute && now.Unix()-q.quote.UpdatedAt <= 300 {
 		return q.quote, nil
 	}
-	if q.lastError != nil && now.Sub(q.attemptedAt) < 10*time.Second {
-		return CNYQuote{}, q.lastError
+	if q.lastError == nil || now.Sub(q.attemptedAt) >= 10*time.Second {
+		quote, err := q.fetch(ctx, now.Unix())
+		if ctx.Err() != nil {
+			return CNYQuote{}, ctx.Err()
+		}
+		q.attemptedAt, q.lastError = now, err
+		if err == nil {
+			q.quote, q.fetchedAt = quote, now
+			return quote, nil
+		}
 	}
-	q.attemptedAt = now
-	quote, err := q.fetch(ctx, now.Unix())
-	q.lastError = err
-	if err != nil {
-		return CNYQuote{}, err
+	// A temporary upstream failure can reuse a still-fresh market update.
+	if ctx.Err() == nil && q.quote.Rate.IsPositive() && time.Now().Unix()-q.quote.UpdatedAt <= 300 {
+		return q.quote, nil
 	}
-	q.quote, q.fetchedAt = quote, now
-	return quote, nil
+	return CNYQuote{}, q.lastError
 }
 
 func (q *CNYQuoteClient) fetch(ctx context.Context, now int64) (CNYQuote, error) {

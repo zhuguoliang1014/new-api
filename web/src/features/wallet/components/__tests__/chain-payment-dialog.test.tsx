@@ -27,20 +27,9 @@ import { api } from '@/lib/api'
 
 import { ChainPaymentDialog } from '../chain-payment-dialog'
 
-const metadata = {
-  enabled: true,
-  rate: '6.67',
-  min: 0.001,
-  max: 1000,
-  order: null,
-  networks: [
-    { id: 'bep20', name: 'BSC', label: 'BEP20', enabled: true },
-    { id: 'erc20', name: 'Ethereum', label: 'ERC20', enabled: true },
-    { id: 'polygon', name: 'Polygon', label: 'PoS', enabled: true },
-  ],
-}
 const order = {
   trade_no: 'MERCHANT-TEST',
+  pay_url: 'https://pay.example/pay/checkout/FixtureTrade000001',
   network: 'bep20',
   asset: 'USDT',
   address: '0x70997970c51812dc3a010c7d01b50e0d17dc79c8',
@@ -48,30 +37,22 @@ const order = {
   base_amount: '25.000',
   adjustment_amount: '0.01',
   amount: '25.01',
-  credit_usd: '100',
+  credit_usd: '101.5',
+  bonus_usd: '1.50',
+  amount_cny: '100.00',
   status: 'pending',
   expires_at: Math.floor(Date.now() / 1000) + 1800,
   tx_hash: '',
   review_required: false,
   review_tx: '',
-}
+} as const
 
-it('shows only the final merchant payment amount and refreshes the wallet once after payment', async () => {
+it('waits for the hosted checkout and refreshes the wallet once after payment', async () => {
   let confirmed = false
-  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+  const get = vi.spyOn(api, 'get').mockImplementation(async () => ({
     data: {
       success: true,
-      data: String(url).startsWith('/api/user/chain-payment/')
-        ? { ...order, status: confirmed ? 'success' : 'pending' }
-        : metadata,
-    },
-  }))
-  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: String(url).endsWith('/quote')
-        ? { base_amount: '25.000', credit_usd: '100' }
-        : order,
+      data: { ...order, status: confirmed ? 'success' : 'pending' },
     },
   }))
   const paid = vi.fn()
@@ -80,108 +61,37 @@ it('shows only the final merchant payment amount and refreshes the wallet once a
   })
   render(
     <QueryClientProvider client={client}>
-      <ChainPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        creditAmount={100}
-        onPaid={paid}
-      />
+      <ChainPaymentDialog order={order} onClose={vi.fn()} onPaid={paid} />
     </QueryClientProvider>
   )
-  await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Create recharge order' })
-    ).toBeEnabled()
+  expect(await screen.findByRole('link', { name: 'Pay now' })).toHaveAttribute(
+    'href',
+    order.pay_url
   )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Create recharge order' })
-  )
-  expect(await screen.findByText(order.address)).toBeVisible()
-  expect(screen.getByText('Payment amount')).toBeVisible()
-  expect(screen.queryByText('Base payment amount')).not.toBeInTheDocument()
+  expect(screen.getByText('+$1.50')).toBeVisible()
+  expect(screen.getByText('$101.50')).toBeVisible()
+  expect(screen.queryByText(order.address)).not.toBeInTheDocument()
+  expect(screen.queryByText('25.01')).not.toBeInTheDocument()
+  expect(screen.getByRole('timer', { name: 'Time remaining' })).toBeVisible()
   expect(
-    screen.queryByText('Order matching adjustment')
-  ).not.toBeInTheDocument()
-  expect(screen.queryByText('+0.01 USDT')).not.toBeInTheDocument()
-  expect(screen.getByText('25.01')).toBeVisible()
-  expect(screen.getByTitle('USDT deposit address').closest('svg')).toBeVisible()
-  expect(
-    screen.getByRole('timer', { name: 'Time remaining' })
-  ).toHaveTextContent(/(?:29:5\d|30:00)/)
-  expect(
-    screen.getByRole('button', { name: 'Copy exact amount' })
-  ).toBeVisible()
-  expect(screen.getByText('Transfer the exact amount')).toBeVisible()
-  expect(
-    screen.getByText(/A different amount cannot be matched automatically/)
-  ).toBeVisible()
-  expect(post).toHaveBeenCalledWith('/api/user/chain-payment', {
-    network: 'bep20',
-    asset: 'USDT',
-    credit_amount: '100',
-  })
-  expect(
-    get.mock.calls.some(
-      ([url]) => String(url) === '/api/user/chain-payment/MERCHANT-TEST'
+    get.mock.calls.every(
+      ([url]) => url === '/api/user/chain-payment/MERCHANT-TEST'
     )
   ).toBe(true)
   confirmed = true
-  await client.invalidateQueries({
-    queryKey: ['merchant-payment-order', 'MERCHANT-TEST'],
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: ['merchant-payment-order', 'MERCHANT-TEST'],
+    })
   })
   expect(await screen.findByText('Payment successful')).toBeVisible()
+  expect(
+    screen.queryByRole('link', { name: 'Pay now' })
+  ).not.toBeInTheDocument()
   await waitFor(() => expect(paid).toHaveBeenCalledTimes(1))
 })
 
-it('submits the subscription plan ID without treating it as a balance recharge', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: metadata },
-  })
-  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: String(url).endsWith('/quote')
-        ? { base_amount: '25.000', credit_usd: '0' }
-        : { ...order, plan_id: 8 },
-    },
-  }))
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ChainPaymentDialog
-        open
-        onOpenChange={vi.fn()}
-        planId={8}
-        expectedPriceCNY={166.75}
-      />
-    </QueryClientProvider>
-  )
-  await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Create recharge order' })
-    ).toBeEnabled()
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Create recharge order' })
-  )
-  expect(post).toHaveBeenCalledWith('/api/user/chain-payment', {
-    network: 'bep20',
-    asset: 'USDT',
-    plan_id: 8,
-    expected_price_cny: 166.75,
-  })
-})
-
-it('offers U payment for subscriptions even when Alipay is disabled', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: metadata },
-  })
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { base_amount: '25.000', credit_usd: '0' } },
-  })
+it('does not offer USDT for subscriptions when Alipay is disabled', () => {
   const plan = {
     plan: {
       id: 8,
@@ -206,18 +116,17 @@ it('offers U payment for subscriptions even when Alipay is disabled', async () =
         open
         onOpenChange={vi.fn()}
         plan={plan}
-        enableChain
         enableEpay={false}
         enableHupijiao={false}
       />
     </QueryClientProvider>
   )
-  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
-  await userEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }))
-  expect(await screen.findByRole('dialog', { name: 'U payment' })).toBeVisible()
   expect(
-    screen.getByRole('button', { name: 'Create recharge order' })
-  ).toBeVisible()
+    screen.queryByRole('radio', { name: /U payment/ })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /Confirm Payment/ })
+  ).not.toBeInTheDocument()
 })
 
 it('shows the subscription Alipay fee as waived and submits the unchanged plan price', async () => {
@@ -246,7 +155,6 @@ it('shows the subscription Alipay fee as waived and submits the unchanged plan p
         onOpenChange={vi.fn()}
         plan={plan}
         enableEpay
-        enableChain
         enableHupijiao={false}
       />
     </QueryClientProvider>
@@ -267,11 +175,9 @@ it('shows the subscription Alipay fee as waived and submits the unchanged plan p
   expect(confirm).toHaveTextContent('¥166.75')
   expect(confirm).toHaveClass('h-10', 'w-full')
 
-  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
-  expect(screen.queryByText('¥0.00')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Confirm Payment' })).toBeVisible()
-  await userEvent.click(screen.getByRole('radio', { name: /Alipay/ }))
-  expect(screen.getByText('¥0.00')).toBeVisible()
+  expect(
+    screen.queryByRole('radio', { name: /U payment/ })
+  ).not.toBeInTheDocument()
   await userEvent.click(confirm)
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith('/api/subscription/epay/pay', {
@@ -282,95 +188,18 @@ it('shows the subscription Alipay fee as waived and submits the unchanged plan p
   )
 })
 
-it('hides the transfer address and QR code when the countdown reaches zero', async () => {
-  let now = Date.now()
-  vi.spyOn(Date, 'now').mockImplementation(() => now)
-  const expiring = { ...order, expires_at: Math.floor(now / 1000) + 2 }
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: String(url).startsWith('/api/user/chain-payment/')
-        ? expiring
-        : metadata,
-    },
-  }))
-  vi.spyOn(api, 'post').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: String(url).endsWith('/quote')
-        ? { base_amount: '25.000', credit_usd: '100' }
-        : expiring,
-    },
-  }))
+it('does not reopen a checkout past its original deadline', () => {
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ChainPaymentDialog open onOpenChange={vi.fn()} creditAmount={100} />
+    <QueryClientProvider client={new QueryClient()}>
+      <ChainPaymentDialog
+        order={{ ...order, expires_at: Math.floor(Date.now() / 1000) - 1 }}
+        onClose={vi.fn()}
+        preview
+      />
     </QueryClientProvider>
   )
-  await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Create recharge order' })
-    ).toBeEnabled()
-  )
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  try {
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Create recharge order' })
-    )
-    expect(
-      await screen.findByRole('timer', { name: 'Time remaining' })
-    ).toHaveTextContent('00:02')
-    now += 2000
-    await act(async () => {
-      vi.advanceTimersByTime(2000)
-    })
-    expect(
-      screen.getByRole('timer', { name: 'Time remaining' })
-    ).toHaveTextContent('00:00')
-    expect(
-      screen.getByText('Order expired. Do not transfer funds to this order.')
-    ).toBeVisible()
-    expect(screen.queryByTitle('USDT deposit address')).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Copy exact amount' })
-    ).not.toBeInTheDocument()
-  } finally {
-    vi.useRealTimers()
-  }
-})
-
-it('shows a server order-limit rejection without displaying transfer details', async () => {
-  const message =
-    'You have an unpaid crypto order. Complete it or wait for it to expire before creating another.'
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: metadata },
-  })
-  vi.spyOn(api, 'post').mockImplementation(async (url) => ({
-    data: String(url).endsWith('/quote')
-      ? { success: true, data: { base_amount: '25.000', credit_usd: '100' } }
-      : { success: false, message },
-  }))
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <ChainPaymentDialog open onOpenChange={vi.fn()} creditAmount={100} />
-    </QueryClientProvider>
-  )
-  await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Create recharge order' })
-    ).toBeEnabled()
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Create recharge order' })
-  )
-  expect(await screen.findByRole('alert')).toHaveTextContent(message)
-  expect(screen.queryByTitle('USDT deposit address')).not.toBeInTheDocument()
+  expect(screen.getByText('Order expired, please order again')).toBeVisible()
+  expect(
+    screen.queryByRole('link', { name: 'Pay now' })
+  ).not.toBeInTheDocument()
 })

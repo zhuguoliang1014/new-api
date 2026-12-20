@@ -24,22 +24,20 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type {
   ApiResponse,
-  CryptoAssetId,
-  USDTNetworkId,
+  USDTCheckoutNetwork,
   USDTRechargeInfo,
 } from '../types'
 
 interface CheckoutQuoteInput {
-  network: USDTNetworkId
-  asset: CryptoAssetId
-  creditAmount?: number
-  planId?: number
-  expectedPriceCNY?: number
+  network: USDTCheckoutNetwork
+  amountCNY: number
 }
 
 export interface ChainCheckoutQuote {
   base_amount: string
   credit_usd: string
+  bonus_usd: string
+  amount_cny: string
   market?: Pick<
     USDTRechargeInfo,
     'asset_cny' | 'quote_source' | 'quote_updated_at'
@@ -56,10 +54,7 @@ export function useChainCheckoutQuote(
       'merchant-payment-quote',
       userId,
       input.network,
-      input.asset,
-      input.planId,
-      input.expectedPriceCNY,
-      input.creditAmount,
+      input.amountCNY,
     ],
     enabled,
     staleTime: 30_000,
@@ -67,13 +62,8 @@ export function useChainCheckoutQuote(
     queryFn: async ({ signal }) => {
       const request = {
         network: input.network,
-        asset: input.asset,
-        ...(input.planId
-          ? {
-              plan_id: input.planId,
-              expected_price_cny: input.expectedPriceCNY,
-            }
-          : { credit_amount: String(input.creditAmount ?? 0) }),
+        asset: 'USDT',
+        amount_cny: String(input.amountCNY),
       }
       const { data } = await api.post<ApiResponse<ChainCheckoutQuote>>(
         '/api/user/chain-payment/quote',
@@ -84,7 +74,12 @@ export function useChainCheckoutQuote(
         !data.success ||
         !data.data ||
         !Number.isFinite(Number(data.data.base_amount)) ||
-        Number(data.data.base_amount) <= 0
+        Number(data.data.base_amount) <= 0 ||
+        Number(data.data.amount_cny) !== input.amountCNY ||
+        !Number.isFinite(Number(data.data.credit_usd)) ||
+        Number(data.data.credit_usd) <= 0 ||
+        !Number.isFinite(Number(data.data.bonus_usd)) ||
+        Number(data.data.bonus_usd) < 0
       ) {
         throw createServerError(data, 'Could not load exchange rate')
       }

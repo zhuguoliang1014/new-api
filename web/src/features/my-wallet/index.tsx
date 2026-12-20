@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { CreditCard, Gift, Layers } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -27,6 +27,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ChainPaymentDialog } from '@/features/wallet/components/chain-payment-dialog'
 import { PaymentConfirmDialog } from '@/features/wallet/components/dialogs/payment-confirm-dialog'
 import { PAYMENT_TYPES } from '@/features/wallet/constants'
+import { useUSDTCheckout } from '@/features/wallet/hooks/use-usdt-checkout'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { RechargeTab } from './components/recharge-tab'
 import { RedemptionTab } from './components/redemption-tab'
@@ -44,7 +46,7 @@ interface MyWalletProps {
 export function MyWallet(props: MyWalletProps) {
   const { t } = useTranslation()
   const wallet = useMyWallet(props.initialTab)
-  const [chainOpen, setChainOpen] = useState(false)
+  const checkout = useUSDTCheckout(props.previewUSDT)
   const subscriptionSavings = useSubscriptionSavings()
   const savingsPercent = getSavingsPercent(subscriptionSavings.maxSavings)
 
@@ -135,7 +137,6 @@ export function MyWallet(props: MyWalletProps) {
               >
                 <SubscriptionTab
                   topupInfo={wallet.topupInfo}
-                  previewChain={props.previewUSDT}
                   pricingContext={subscriptionSavings.pricingContext}
                   onPurchaseComplete={wallet.refreshUser}
                 />
@@ -158,14 +159,26 @@ export function MyWallet(props: MyWalletProps) {
                   amountStep={wallet.amountStep}
                   currentBalance={wallet.user?.quota}
                   balanceLoading={wallet.userLoading}
-                  paymentLoading={wallet.paymentLoading}
+                  paymentLoading={
+                    checkout.pending ? 'usdt' : wallet.paymentLoading
+                  }
                   onAlipayClick={wallet.handleAlipayClick}
                   chainPaymentEnabled={
-                    !!wallet.topupInfo?.enable_usdt_topup || !!props.previewUSDT
+                    !!wallet.topupInfo?.enable_usdt_topup || checkout.preview
                   }
-                  onChainClick={() => setChainOpen(true)}
+                  onChainClick={checkout.start}
+                  bonusPercent={wallet.topupInfo?.usdt_recharge_bonus_percent}
+                  networks={wallet.topupInfo?.usdt_networks}
                   loading={wallet.topupLoading}
                 />
+                {checkout.error && (
+                  <p role='alert' className='text-destructive text-xs'>
+                    {getServerErrorMessage(
+                      checkout.error,
+                      t('USDT recharge is unavailable')
+                    )}
+                  </p>
+                )}
               </TabsContent>
 
               <TabsContent
@@ -185,13 +198,12 @@ export function MyWallet(props: MyWalletProps) {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
-      {(!!wallet.topupInfo?.enable_usdt_topup || !!props.previewUSDT) && (
+      {checkout.order && (
         <ChainPaymentDialog
-          open={chainOpen}
-          onOpenChange={setChainOpen}
-          creditAmount={wallet.topupAmount}
+          order={checkout.order}
+          onClose={checkout.reset}
           onPaid={wallet.refreshUser}
-          preview={props.previewUSDT}
+          preview={checkout.preview}
         />
       )}
       <PaymentConfirmDialog

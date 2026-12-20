@@ -31,10 +31,12 @@ var bepusdtTradeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9]{18}$`)
 
 const BEpusdtNotifyPath = "/chain-usdt/bepusdt/notify"
 
-// BEpusdt monitors addresses supplied by New API. The blockchain scanner
-// remains the authority for settlement.
+// BEpusdt allocates a USDT payment instruction for a CNY recharge. A status
+// response alone is insufficient to credit a wallet.
 type BEpusdt struct {
 	endpoint    string
+	infoURL     string
+	cancelURL   string
 	token       string
 	notifyURL   string
 	redirectURL string
@@ -58,7 +60,15 @@ func NewBEpusdt(endpoint, token, siteURL string) (*BEpusdt, error) {
 	if !ok || (site.Path != "" && site.Path != "/") {
 		return nil, errors.New("invalid BEpusdt notification origin")
 	}
+	var infoURL string
+	// The legacy proxy exposes only order creation. New orders also need
+	// the native status endpoint on the same trusted gateway origin.
+	if gateway.Path == "" || gateway.Path == "/" {
+		infoURL = gateway.JoinPath("api/v1/pay/info").String()
+	}
 	return &BEpusdt{
+		infoURL:     infoURL,
+		cancelURL:   gateway.JoinPath("api/v1/order/cancel-transaction").String(),
 		endpoint:    gateway.JoinPath("api/v1/order/create-transaction").String(),
 		token:       token,
 		notifyURL:   site.JoinPath("api" + BEpusdtNotifyPath).String(),
@@ -70,105 +80,82 @@ func NewBEpusdt(endpoint, token, siteURL string) (*BEpusdt, error) {
 	}, nil
 }
 
-func (b *BEpusdt) RegisterOrder(ctx context.Context, orderID, address string, amount decimal.Decimal, seconds int64) (string, error) {
-	return b.RegisterOrderForNetwork(ctx, orderID, address, amount, seconds, NetworkBSC)
+// The gateway sends decimal values as both JSON numbers and strings. Reject
+// exponents and oversized representations before any monetary arithmetic.
+type gatewayAmount struct{ decimal.Decimal }
+
+var gatewayAmountPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6})?$`)
+
+func (n *gatewayAmount) UnmarshalJSON(raw []byte) error {
+	value := string(raw)
+	if len(raw) > 0 && raw[0] == '"' {
+		if err := common.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+	}
+	if !gatewayAmountPattern.MatchString(value) {
+		return errors.New("invalid BEpusdt amount")
+	}
+	parsed, err := decimal.NewFromString(value)
+	if err == nil {
+		n.Decimal = parsed
+	}
+	return err
 }
 
-// RegisterOrderForNetwork requires an exact quote in [0.001, 1000] with at most
-// three decimal places. Configure the gateway's USDT amount precision to 3;
-// a rounded or otherwise changed payment instruction is rejected.
-func (b *BEpusdt) RegisterOrderForNetwork(ctx context.Context, orderID, address string, amount decimal.Decimal, seconds int64, network string) (string, error) {
-	return b.RegisterAssetOrder(ctx, orderID, address, amount, seconds, network, AssetUSDT, decimal.NewFromInt(1))
+type bepusdtOrder struct {
+	TradeID     string        `json:"trade_id"`
+	OrderID     string        `json:"order_id"`
+	Address     string        `json:"token"`
+	TradeType   string        `json:"trade_type"`
+	Fiat        string        `json:"fiat"`
+	Amount      gatewayAmount `json:"amount"`
+	Money       gatewayAmount `json:"money"`
+	Actual      gatewayAmount `json:"actual_amount"`
+	ExpiresIn   int64         `json:"expiration_time"`
+	OrderStatus int           `json:"status"`
+	TradeURL    string        `json:"trade_url"`
 }
 
-// RegisterAssetOrder registers an exact stablecoin amount in [0.001,1000]
-// with at most three decimal places. fiatRate must be 1; zero defaults to 1.
-// The gateway must return the original fiat and coin amounts without rounding.
-func (b *BEpusdt) RegisterAssetOrder(ctx context.Context, orderID, address string, amount decimal.Decimal, seconds int64, network, asset string, fiatRate decimal.Decimal) (string, error) {
-	spec, err := assetDefinition(network, asset)
-	if err != nil {
-		return "", err
-	}
-	network, tradeType := spec.network, spec.tradeType
-	if fiatRate.IsZero() {
-		fiatRate = decimal.NewFromInt(1)
-	}
-	if !validNetworkAddress(address, network) || amount.Exponent() < -3 || amount.Exponent() > 3 ||
-		amount.LessThan(decimal.New(1, -3)) || amount.GreaterThan(decimal.NewFromInt(1000)) ||
-		fiatRate.Exponent() < -12 || fiatRate.Exponent() > 3 || !fiatRate.Equal(decimal.NewFromInt(1)) ||
-		orderID == "" || len(orderID) > 64 || strings.ContainsAny(orderID, "&=") {
-		return "", errors.New("invalid stablecoin payment instruction")
-	}
-	wireAmount := amount.InexactFloat64()
-	if !decimal.NewFromFloat(wireAmount).Equal(amount) {
-		return "", errors.New("stablecoin payment amount loses gateway precision")
-	}
-	if seconds < 1 || seconds > 3600 {
-		return "", errors.New("USDT order has insufficient time for BEpusdt registration")
-	}
-	params := map[string]any{
-		"order_id": orderID, "address": address, "amount": wireAmount,
-		"rate": fiatRate.String(), "fiat": "USD", "trade_type": tradeType, "timeout": max(seconds, 180),
-		"notify_url": b.notifyURL, "redirect_url": b.redirectURL,
-	}
-	params["signature"] = bepUSDTSignature(params, b.token)
+func (b *BEpusdt) post(ctx context.Context, endpoint string, params map[string]any) (*bepusdtOrder, error) {
 	body, err := common.Marshal(params)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("invalid BEpusdt registration request")
+		return nil, errors.New("invalid BEpusdt request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.http.Do(req)
 	if err != nil {
-		return "", errors.New("BEpusdt registration request failed")
+		return nil, errors.New("BEpusdt request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("BEpusdt registration HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("BEpusdt HTTP %d", resp.StatusCode)
 	}
 	var result struct {
-		StatusCode int `json:"status_code"`
-		Data       struct {
-			TradeID     string          `json:"trade_id"`
-			OrderID     string          `json:"order_id"`
-			Address     string          `json:"token"`
-			TradeType   string          `json:"trade_type"`
-			Fiat        string          `json:"fiat"`
-			Amount      decimal.Decimal `json:"amount"`
-			Actual      decimal.Decimal `json:"actual_amount"`
-			ExpiresIn   int64           `json:"expiration_time"`
-			OrderStatus int             `json:"status"`
-		} `json:"data"`
+		StatusCode int          `json:"status_code"`
+		Data       bepusdtOrder `json:"data"`
 	}
 	const maxResponse = 16 << 10
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil || len(responseBody) > maxResponse || common.Unmarshal(responseBody, &result) != nil || result.StatusCode != 200 {
-		return "", errors.New("BEpusdt rejected the order or returned an invalid response")
+		return nil, errors.New("BEpusdt rejected the order or returned an invalid response")
 	}
-	data := result.Data
-	addressMatches := strings.EqualFold(data.Address, address)
-	if network == NetworkTRON {
-		addressMatches = data.Address == address
-	}
-	if !bepusdtTradeIDPattern.MatchString(data.TradeID) || data.OrderID != orderID || !addressMatches ||
-		data.Amount.Exponent() < -18 || data.Amount.Exponent() > 18 || data.Actual.Exponent() < -18 || data.Actual.Exponent() > 18 ||
-		data.TradeType != tradeType || data.Fiat != "USD" || !data.Amount.Equal(amount) || !data.Actual.Equal(amount) ||
-		data.OrderStatus != 1 || data.ExpiresIn < 1 {
-		return "", errors.New("BEpusdt returned a different payment instruction")
-	}
-	return data.TradeID, nil
+	return &result.Data, nil
 }
 
 type BEpusdtNotification struct {
-	TradeType string `json:"trade_type"`
-	OrderID   string `json:"order_id"`
-	TradeID   string `json:"trade_id"`
-	Address   string `json:"token"`
-	TxHash    string `json:"block_transaction_id"`
-	Status    int    `json:"status"`
+	TradeType string  `json:"trade_type"`
+	OrderID   string  `json:"order_id"`
+	TradeID   string  `json:"trade_id"`
+	Address   string  `json:"token"`
+	TxHash    string  `json:"block_transaction_id"`
+	Amount    float64 `json:"amount"`
+	Actual    string  `json:"actual_amount"`
+	Status    int     `json:"status"`
 }
 
 func (b *BEpusdt) VerifyNotification(body []byte) (BEpusdtNotification, error) {
@@ -230,14 +217,19 @@ func (b *BEpusdt) verifyNotification(body []byte, expectedNetwork string) (BEpus
 	event.TradeID, _ = fields["trade_id"].(string)
 	event.Address, _ = fields["token"].(string)
 	event.TxHash, _ = fields["block_transaction_id"].(string)
+	event.Amount, _ = fields["amount"].(float64)
+	event.Actual, _ = fields["actual_amount"].(string)
 	// Without trade_type this chooses only the address/hash encoding to check;
-	// it does not assign a payment network or distinguish the two EVM chains.
+	// it does not assign a payment network or distinguish the EVM chains.
 	if network == "" {
 		if validNetworkAddress(event.Address, NetworkTRON) {
 			network = NetworkTRON
 		} else {
 			network = NetworkBSC
 		}
+	}
+	if network != NetworkTRON && len(event.TxHash) == 64 {
+		event.TxHash = "0x" + event.TxHash
 	}
 	status, _ := fields["status"].(float64)
 	if event.OrderID == "" || len(event.OrderID) > 64 || !bepusdtTradeIDPattern.MatchString(event.TradeID) || !validNetworkAddress(event.Address, network) ||
@@ -264,6 +256,6 @@ func bepUSDTSignature(fields map[string]any, token string) string {
 		fmt.Fprintf(&joined, "%s=%v", key, fields[key])
 	}
 	// MD5 is mandated by the BEpusdt wire protocol. Payment still requires
-	// independent chain evidence for the original, unique deposit address.
+	// independent chain evidence for the original deposit address and amount.
 	return fmt.Sprintf("%x", md5.Sum([]byte(joined.String()+token)))
 }

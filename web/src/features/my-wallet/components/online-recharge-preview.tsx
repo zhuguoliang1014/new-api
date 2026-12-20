@@ -23,7 +23,9 @@ import {
   AlipayServiceFee,
   CheckoutConfirmButton,
 } from '@/features/wallet/components/payment-checkout-controls'
+import { USDTCreditDetails } from '@/features/wallet/components/usdt-credit-details'
 import { useChainCheckoutQuote } from '@/features/wallet/hooks/use-chain-checkout-quote'
+import type { USDTCheckoutNetwork } from '@/features/wallet/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCnyCurrencyAmount } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
@@ -40,6 +42,8 @@ interface OnlineRechargePreviewProps {
   onConfirm: () => void
   paymentMethodLabel?: string
   chainPayment?: boolean
+  formId?: string
+  network?: USDTCheckoutNetwork
 }
 
 export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
@@ -49,13 +53,13 @@ export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
 
 function ChainRechargePreview(props: OnlineRechargePreviewProps) {
   const quote = useChainCheckoutQuote(
-    { network: 'bep20', asset: 'USDT', creditAmount: props.topupAmount },
+    { network: props.network ?? 'bep20', amountCNY: props.topupAmount },
     !props.disabled && props.topupAmount > 0
   )
   return (
     <RechargePreviewContent
       {...props}
-      chainAmount={quote.isError ? undefined : quote.data?.base_amount}
+      credit={quote.isError ? undefined : quote.data}
       quoteError={
         quote.isError ? getServerErrorMessage(quote.error) : undefined
       }
@@ -69,7 +73,7 @@ function ChainRechargePreview(props: OnlineRechargePreviewProps) {
 
 function RechargePreviewContent(
   props: OnlineRechargePreviewProps & {
-    chainAmount?: string
+    credit?: { credit_usd: string; bonus_usd: string; amount_cny: string }
     quoteError?: string
   }
 ) {
@@ -82,13 +86,13 @@ function RechargePreviewContent(
     abbreviate: false,
     locale,
   }
-  const quoted = Number.isFinite(props.paymentAmount) && props.paymentAmount > 0
-  let amountLabel = quoted
-    ? formatCnyCurrencyAmount(props.paymentAmount, moneyOptions)
+  const payment = props.chainPayment
+    ? Number(props.credit?.amount_cny)
+    : props.paymentAmount
+  const quoted = Number.isFinite(payment) && payment > 0
+  const amountLabel = quoted
+    ? formatCnyCurrencyAmount(payment, moneyOptions)
     : '—'
-  if (props.chainPayment) {
-    amountLabel = props.chainAmount ? `${props.chainAmount} USDT` : '—'
-  }
   const pending = (!props.chainPayment && props.calculating) || props.processing
 
   return (
@@ -117,7 +121,7 @@ function RechargePreviewContent(
       </div>
       <div className='bg-muted/25 border-b p-4'>
         <p className='text-muted-foreground text-xs'>
-          {props.chainPayment ? t('Estimated payment') : t('Actual payment')}
+          {props.chainPayment ? t('Payment Amount') : t('Actual payment')}
         </p>
         {props.calculating ? (
           <Skeleton
@@ -139,16 +143,26 @@ function RechargePreviewContent(
           <dd className='text-right font-medium'>
             {props.paymentMethodLabel ?? t('Alipay')}
           </dd>
-          <dt className='text-muted-foreground'>{t('Balance credit')}</dt>
-          <dd className='text-right font-medium tabular-nums'>
-            {props.topupAmount > 0
-              ? `$${formatNumber(props.topupAmount, locale)}`
-              : '—'}
-          </dd>
-          <dt className='text-muted-foreground'>{t('Payment Amount')}</dt>
-          <dd className='text-right tabular-nums'>
-            {props.calculating ? '—' : amountLabel}
-          </dd>
+          {props.chainPayment ? (
+            <USDTCreditDetails credit={props.credit} />
+          ) : (
+            <>
+              <dt className='text-muted-foreground'>{t('Balance credit')}</dt>
+              <dd className='text-right font-medium tabular-nums'>
+                {props.topupAmount > 0
+                  ? `$${formatNumber(props.topupAmount, locale)}`
+                  : '—'}
+              </dd>
+            </>
+          )}
+          {!props.chainPayment && (
+            <>
+              <dt className='text-muted-foreground'>{t('Payment Amount')}</dt>
+              <dd className='text-right tabular-nums'>
+                {props.calculating ? '—' : amountLabel}
+              </dd>
+            </>
+          )}
         </dl>
         {props.quoteError && (
           <p role='alert' className='text-destructive text-xs'>
@@ -162,14 +176,11 @@ function RechargePreviewContent(
           />
         )}
         <CheckoutConfirmButton
+          formId={props.formId}
           onClick={props.onConfirm}
           loading={pending}
-          disabled={props.disabled || (!quoted && !props.chainPayment)}
-          amountLabel={
-            !props.calculating && (quoted || !!props.chainAmount)
-              ? amountLabel
-              : undefined
-          }
+          disabled={props.disabled || !quoted}
+          amountLabel={!props.calculating && quoted ? amountLabel : undefined}
         />
       </div>
     </aside>

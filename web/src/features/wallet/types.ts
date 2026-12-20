@@ -29,36 +29,20 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
-export type USDTNetworkId = 'bep20' | 'erc20' | 'polygon' | 'trc20'
+export type USDTCheckoutNetwork = 'bep20' | 'erc20' | 'polygon' | 'arbitrum'
+// Historical orders can still link to their original asset and explorer.
+export type USDTNetworkId = USDTCheckoutNetwork | 'trc20'
 export type CryptoAssetId = 'USDT' | 'USDC'
 
-export interface CryptoAsset {
-  id: CryptoAssetId
-  symbol: string
-  enabled: boolean
-  precision: number
-  min: number
-  max: number
-}
-
-export interface ChainNetworkHealth {
-  id: USDTNetworkId
-  configured: boolean
-  healthy: boolean
-  accepting_orders: boolean
-  checked_at: number
-  status: 'healthy' | 'paused' | 'not_configured' | 'rpc_unavailable'
-}
-
 export interface USDTNetwork {
-  id: USDTNetworkId
+  id: USDTCheckoutNetwork
   name: string
   label: string
   enabled: boolean
-  health?: ChainNetworkHealth
 }
 
 export interface USDTOrder {
+  pay_url?: string
   trade_no: string
   // Older orders without a network belong to BEP20.
   network?: USDTNetworkId
@@ -70,7 +54,9 @@ export interface USDTOrder {
   adjustment_amount?: string
   plan_id?: number
   credit_usd: string
-  status: 'pending' | 'success' | 'expired' | 'canceled'
+  bonus_usd?: string
+  amount_cny?: string
+  status: 'pending' | 'success' | 'expired' | 'canceled' | 'failed'
   expires_at: number
   tx_hash: string
   review_required: boolean
@@ -83,7 +69,6 @@ export interface USDTRechargeInfo {
   min: number
   max: number
   networks?: USDTNetwork[]
-  assets?: CryptoAsset[]
   asset?: CryptoAssetId
   precision?: number
   asset_cny?: string
@@ -189,6 +174,8 @@ export interface TopupInfo {
   /** Whether online topup is enabled */
   enable_online_topup: boolean
   enable_usdt_topup?: boolean
+  usdt_networks?: USDTCheckoutNetwork[]
+  usdt_recharge_bonus_percent?: number
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
   /** Available payment methods */
@@ -326,6 +313,8 @@ export type TopupStatus = 'success' | 'pending' | 'expired' | 'canceled'
  */
 export interface TopupRecord {
   payment_exception?: boolean
+  chain_amount_cny?: number
+  chain_bonus_usd?: number
   chain_review_required?: boolean
   chain_tx_hash?: string
   chain_network?: USDTNetworkId

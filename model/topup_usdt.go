@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +21,7 @@ const (
 )
 
 // ChainUSDTOrder holds the exact quote and the durable scanner cursor. The
-// legacy per-order addresses remain tracked; new orders share a merchant stream.
+// legacy address scanners remain active for orders without a CNY snapshot.
 type ChainUSDTOrder struct {
 	TopUpID          int    `gorm:"primaryKey;autoIncrement:false"`
 	MerchantStreamID int64  `gorm:"not null;default:0;index"`
@@ -36,7 +35,9 @@ type ChainUSDTOrder struct {
 	PayCents         int64  `gorm:"not null"`
 	PayMillis        int64  `gorm:"not null;default:0"`
 	PayAmount        string `gorm:"size:80;not null;default:''"`
-	Quota            int    `gorm:"type:bigint;not null"`
+	Quota            int    `gorm:"type:bigint;not null"` // Total wallet credit, including the locked bonus.
+	FiatCents        int64  `gorm:"not null;default:0"`   // Positive only for gateway-allocated USDT recharges.
+	BonusCents       int64  `gorm:"not null;default:0"`
 	NextBlock        int64  `gorm:"not null"`
 	NextCheck        int64  `gorm:"not null;index"`
 	ReviewRequired   bool   `gorm:"not null;default:false"`
@@ -78,16 +79,17 @@ func (o ChainUSDTOrder) PaymentNetwork() string {
 // uncredited ones. Event identity is scoped to the network.
 type ChainUSDTReceipt struct {
 	ID               int64
-	MerchantStreamID int64  `gorm:"not null;default:0;index"`
-	UserID           int    `gorm:"not null;default:0;index"`
-	TopUpID          int    `gorm:"not null;index"`
-	Network          string `gorm:"size:8;not null;default:'bep20';uniqueIndex:idx_chain_usdt_network_event,priority:1"`
-	Asset            string `gorm:"size:8;not null;default:'USDT'"`
-	TxHash           string `gorm:"size:66;not null;uniqueIndex:idx_chain_usdt_network_event,priority:2"`
-	LogIndex         int64  `gorm:"not null;uniqueIndex:idx_chain_usdt_network_event,priority:3"`
-	BlockNumber      int64  `gorm:"not null"`
-	Amount           string `gorm:"size:80;not null"`
-	Disposition      string `gorm:"size:24;not null"`
+	MerchantStreamID int64   `gorm:"not null;default:0;index"`
+	UserID           int     `gorm:"not null;default:0;index"`
+	TopUpID          int     `gorm:"not null;index"`
+	Network          string  `gorm:"size:8;not null;default:'bep20';uniqueIndex:idx_chain_usdt_network_event,priority:1"`
+	Asset            string  `gorm:"size:8;not null;default:'USDT'"`
+	TxHash           string  `gorm:"size:66;not null;uniqueIndex:idx_chain_usdt_network_event,priority:2"`
+	LogIndex         int64   `gorm:"not null;uniqueIndex:idx_chain_usdt_network_event,priority:3"`
+	BlockNumber      int64   `gorm:"not null"`
+	Amount           string  `gorm:"size:80;not null"`
+	GatewayClaim     *string `gorm:"size:80;uniqueIndex"` // One transaction per network, even across different log indices.
+	Disposition      string  `gorm:"size:24;not null"`
 }
 
 // MigrateChainUSDTNetwork runs after AutoMigrate has added network, asset, and
@@ -127,7 +129,7 @@ func chainUSDTNetwork(network string) (string, error) {
 		return "bep20", nil
 	}
 	switch network {
-	case "bep20", "erc20", "trc20", "polygon":
+	case "bep20", "erc20", "trc20", "polygon", "arbitrum":
 		return network, nil
 	default:
 		return "", ErrPaymentMethodMismatch
@@ -142,7 +144,7 @@ func chainPaymentAsset(network, asset string) (string, error) {
 	switch {
 	case asset == "USDT":
 		return asset, nil
-	case asset == "USDC" && network != "trc20":
+	case asset == "USDC" && network != "trc20" && network != "arbitrum":
 		return asset, nil
 	default:
 		return "", ErrPaymentMethodMismatch
@@ -196,94 +198,9 @@ func latestChainAssetOrder(db *gorm.DB, userID int, network, asset string) (*Top
 	return &topUp, &order, nil
 }
 
-func CreateChainUSDTOrder(ctx context.Context, userID int, payCents, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool) (*TopUp, *ChainUSDTOrder, error) {
-	if payCents < 1 || payCents > 100000 {
-		return nil, nil, ErrInvalidTopUpQuota
-	}
-	return CreateChainUSDTOrderForNetwork(ctx, userID, payCents*10, creditCents, quota, firstBlock, xpub, useBEpusdt, "bep20")
-}
-
-func CreateChainUSDTOrderForNetwork(ctx context.Context, userID int, payMillis, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool, network string) (*TopUp, *ChainUSDTOrder, error) {
-	return CreateChainAssetOrder(ctx, userID, decimal.New(payMillis, -3), creditCents, quota, firstBlock, xpub, useBEpusdt, network, "USDT")
-}
-
-func CreateChainAssetOrder(ctx context.Context, userID int, payAmount decimal.Decimal, creditCents int64, quota int, firstBlock int64, xpub string, useBEpusdt bool, network, asset string) (*TopUp, *ChainUSDTOrder, error) {
-	network, err := chainUSDTNetwork(network)
-	if err != nil {
-		return nil, nil, err
-	}
-	asset, err = chainPaymentAsset(network, asset)
-	if err != nil {
-		return nil, nil, err
-	}
-	if payAmount.LessThan(decimal.New(1, -3)) || payAmount.GreaterThan(decimal.NewFromInt(1000)) || !payAmount.Equal(payAmount.Truncate(3)) || creditCents < 0 {
-		return nil, nil, ErrInvalidTopUpQuota
-	}
-	now := common.GetTimestamp()
-	topUp := &TopUp{
-		UserId: userID, Amount: creditCents, Money: payAmount.InexactFloat64(),
-		TradeNo: asset + common.GetUUID(), PaymentMethod: strings.ToLower(asset), PaymentProvider: PaymentProviderChainUSDT,
-		CreateTime: now, Status: common.TopUpStatusPending,
-	}
-	order := &ChainUSDTOrder{Network: network, Asset: asset, PayAmount: payAmount.String(), PayCents: payAmount.Shift(2).IntPart(), PayMillis: payAmount.Shift(3).IntPart(), Quota: quota, NextBlock: firstBlock, NextCheck: now, WalletBranchID: fmt.Sprintf("%x", sha256.Sum256([]byte(xpub)))}
-	if useBEpusdt {
-		order.BEpusdtTradeID = ChainUSDTBEpusdtPending
-	}
-	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx).Select("id", "quota", "status").Take(&user, userID).Error; err != nil {
-			return err
-		}
-		if user.Status != common.UserStatusEnabled {
-			return ErrTopUpStatusInvalid
-		}
-		previous, previousOrder, err := latestChainAssetOrder(tx, userID, network, asset)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if previous != nil && previous.Status == common.TopUpStatusPending && previous.CreateTime+SubscriptionPendingOrderTTLSeconds > now {
-			topUp, order = previous, previousOrder
-			return nil
-		}
-		maxQuota, err := topUpQuotaMaxCurrent(quota)
-		if err != nil {
-			return err
-		}
-		if user.Quota > maxQuota {
-			return ErrWalletQuotaLimitExceeded
-		}
-		if err := tx.Create(topUp).Error; err != nil {
-			return err
-		}
-		if topUp.Id <= 0 || topUp.Id >= 1<<31 {
-			return errors.New("USDT address index exhausted")
-		}
-		address, err := chainpay.DepositAddressForNetwork(xpub, uint32(topUp.Id), network)
-		if err != nil {
-			return err
-		}
-		order.TopUpID, order.Address = topUp.Id, address
-
-		return tx.Create(order).Error
-	})
-	return topUp, order, err
-}
-
-// RegisterChainUSDTBEpusdtOrder persists the gateway binding before publishing a QR code.
-func RegisterChainUSDTBEpusdtOrder(ctx context.Context, topUpID int, tradeID string) error {
-	db := DB.WithContext(ctx)
-	updated := db.Model(&ChainUSDTOrder{}).Where("top_up_id = ? AND bepusdt_trade_id = ?", topUpID, ChainUSDTBEpusdtPending).
-		Update("bepusdt_trade_id", tradeID)
-	if updated.Error != nil || updated.RowsAffected == 1 {
-		return updated.Error
-	}
-	// Another request can complete the same idempotent registration first.
-	return db.Where("top_up_id = ? AND bepusdt_trade_id = ?", topUpID, tradeID).Take(&ChainUSDTOrder{}).Error
-}
-
 // QueueChainUSDTBEpusdtScan only moves the next scan forward. A notification
 // cannot credit quota, advance the block cursor, or restart a retired scan.
-func QueueChainUSDTBEpusdtScan(ctx context.Context, event chainpay.BEpusdtNotification) error {
+func QueueChainUSDTBEpusdtScan(ctx context.Context, confirm func(context.Context, chainpay.USDTCheckout, chainpay.BEpusdtNotification) error, event chainpay.BEpusdtNotification) error {
 	db := DB.WithContext(ctx)
 	var topUp TopUp
 	if err := db.Select("id", "trade_no").Where("trade_no = ? AND payment_provider = ?", event.OrderID, PaymentProviderChainUSDT).Take(&topUp).Error; err != nil {
@@ -317,13 +234,19 @@ func QueueChainUSDTBEpusdtScan(ctx context.Context, event chainpay.BEpusdtNotifi
 	if !addressMatches {
 		return gorm.ErrRecordNotFound
 	}
-	now := common.GetTimestamp()
-	return func() error {
-		if order.MerchantStreamID > 0 {
-			return db.Model(&ChainMerchantStream{}).Where("id = ? AND next_check > ?", order.MerchantStreamID, now).Update("next_check", now).Error
+	if order.FiatCents > 0 && order.NextCheck > 0 {
+		if confirm == nil {
+			return ErrPaymentMethodMismatch
 		}
-		return db.Model(&ChainUSDTOrder{}).Where("top_up_id = ? AND next_check > ?", topUp.Id, now).Update("next_check", now).Error
-	}()
+		if err := confirm(ctx, order.USDTCheckout(topUp.TradeNo), event); err != nil {
+			return err
+		}
+	}
+	now := common.GetTimestamp()
+	if order.MerchantStreamID > 0 {
+		return db.Model(&ChainMerchantStream{}).Where("id = ? AND next_check > ?", order.MerchantStreamID, now).Update("next_check", now).Error
+	}
+	return db.Model(&ChainUSDTOrder{}).Where("top_up_id = ? AND next_check > ?", topUp.Id, now).Update("next_check", now).Error
 }
 
 func DueChainUSDTOrders(ctx context.Context, now int64, limit int) ([]ChainUSDTOrder, error) {
@@ -347,7 +270,7 @@ type chainUSDTScanEffect struct {
 	reviews                              []ChainUSDTReceipt
 }
 
-// ApplyChainUSDTScan retains settlement for legacy per-order addresses.
+// ApplyChainUSDTScan settles a verified gateway transaction or a legacy per-order scan.
 func ApplyChainUSDTScan(ctx context.Context, scanned ChainUSDTOrder, through, head int64, transfers []chainpay.Transfer) error {
 	now := common.GetTimestamp()
 	var effect chainUSDTScanEffect
@@ -379,7 +302,7 @@ func applyChainUSDTScanTx(tx *gorm.DB, scanned ChainUSDTOrder, through, head int
 		return effect, err
 	}
 	scannedNetwork, err := chainUSDTNetwork(scanned.Network)
-	if err != nil || scannedNetwork != network || scanned.PaymentAsset() != asset || scanned.Address != order.Address || scanned.WalletBranchID != order.WalletBranchID {
+	if err != nil || scannedNetwork != network || scanned.PaymentAsset() != asset || scanned.Address != order.Address || scanned.WalletBranchID != order.WalletBranchID || scanned.FiatCents != order.FiatCents {
 		return effect, ErrPaymentMethodMismatch
 	}
 	order.Network = network
@@ -397,9 +320,16 @@ func applyChainUSDTScanTx(tx *gorm.DB, scanned ChainUSDTOrder, through, head int
 	if !quoted.IsPositive() {
 		return effect, ErrInvalidTopUpQuota
 	}
+	if order.FiatCents > 0 && (asset != chainpay.AssetUSDT || order.PlanID != 0 || order.MerchantStreamID != 0 || order.BEpusdtTradeID == ChainUSDTBEpusdtPending || order.BEpusdtTradeID == "" || order.BEpusdtTradeID != scanned.BEpusdtTradeID || order.PayAmount != scanned.PayAmount || len(transfers) != 1 || transfers[0].Timestamp <= 0 || transfers[0].Hash == "" || !transfers[0].Amount.Equal(quoted)) {
+		return effect, ErrPaymentMethodMismatch
+	}
 	expiryObserved := false
 	for _, transfer := range transfers {
 		receipt := ChainUSDTReceipt{TopUpID: effect.topUp.Id, UserID: effect.topUp.UserId, Network: network, Asset: asset, TxHash: transfer.Hash, LogIndex: transfer.Index, BlockNumber: transfer.Block, Amount: transfer.Amount.String(), Disposition: "amount_mismatch"}
+		if order.FiatCents > 0 {
+			claim := network + ":" + strings.ToLower(transfer.Hash)
+			receipt.GatewayClaim = &claim
+		}
 		if effect.topUp.Status == common.TopUpStatusSuccess {
 			receipt.Disposition = "extra_payment"
 		} else {
@@ -467,7 +397,7 @@ func applyChainUSDTScanTx(tx *gorm.DB, scanned ChainUSDTOrder, through, head int
 					effect.credited = order.Quota
 				}
 				effect.creditedAsset = asset
-				effect.creditedAmount = quoted.StringFixed(3)
+				effect.creditedAmount = quoted.String()
 				order.PaidTx = transfer.Hash
 			}
 		}
@@ -487,7 +417,7 @@ func applyChainUSDTScanTx(tx *gorm.DB, scanned ChainUSDTOrder, through, head int
 		order.NextBlock = through + 1
 	}
 	switch {
-	case now >= effect.topUp.CreateTime+chainUSDTWatchSeconds && through >= head:
+	case order.FiatCents > 0, now >= effect.topUp.CreateTime+chainUSDTWatchSeconds && through >= head:
 		order.NextCheck = 0
 	case through < head:
 		order.NextCheck = now

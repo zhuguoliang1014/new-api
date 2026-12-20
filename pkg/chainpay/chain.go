@@ -15,6 +15,7 @@ const (
 	NetworkEthereum = "ethereum"
 	NetworkTRON     = "tron"
 	NetworkPolygon  = "polygon"
+	NetworkArbitrum = "arbitrum"
 	// MaxTRONScanBlocks bounds the two HTTP requests needed per scanned block.
 	MaxTRONScanBlocks int64 = 12
 	MaxEVMScanBlocks  int64 = 500
@@ -42,7 +43,9 @@ func normalizeNetwork(network string) (string, error) {
 		return NetworkEthereum, nil
 	case NetworkTRON, "trc20", "usdt.trc20":
 		return NetworkTRON, nil
-	case NetworkPolygon:
+	case NetworkArbitrum, "usdt.arbitrum":
+		return NetworkArbitrum, nil
+	case NetworkPolygon, "usdt.polygon":
 		return NetworkPolygon, nil
 	default:
 		return "", errors.New("unsupported payment network")

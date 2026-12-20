@@ -239,6 +239,11 @@ export function BillingHistoryList({
                 const status = getStatusConfig(record.status)
                 const isSubscription = record.order_type === 'subscription'
                 const isCrypto = record.payment_provider === 'chain_usdt'
+                const activeUSDT =
+                  isCrypto &&
+                  !!record.chain_amount_cny &&
+                  !record.chain_review_required &&
+                  record.status === 'pending'
                 const orderTitle =
                   record.order_title?.trim() ||
                   (isSubscription ? t('Subscription') : t('Quota Top-up'))
@@ -365,6 +370,17 @@ export function BillingHistoryList({
                             abbreviate: false,
                             locale,
                           })}
+                          {!!record.chain_bonus_usd && (
+                            <p className='text-success text-xs'>
+                              {t('Recharge bonus')} +
+                              {formatCurrencyFromUSD(record.chain_bonus_usd, {
+                                digitsLarge: 2,
+                                digitsSmall: 2,
+                                locale,
+                                abbreviate: false,
+                              })}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className='space-y-1'>
@@ -374,7 +390,7 @@ export function BillingHistoryList({
                         <div className='text-sm font-semibold'>
                           {isCrypto
                             ? record.money.toLocaleString(locale, {
-                                maximumFractionDigits: 3,
+                                maximumFractionDigits: 6,
                               })
                             : formatNumber(record.money)}
                           {record.payment_currency
@@ -387,7 +403,8 @@ export function BillingHistoryList({
                       (isAdmin && record.status === 'expired') ||
                       (isAdmin && record.status === 'canceled')) &&
                       (record.payment_provider === 'hupijiao' ||
-                        record.payment_provider === 'epay') && (
+                        record.payment_provider === 'epay' ||
+                        activeUSDT) && (
                         <div className='mt-4 flex flex-wrap justify-end gap-2'>
                           {isAdmin ? (
                             <Button
@@ -406,17 +423,19 @@ export function BillingHistoryList({
                                 : t('Verify and settle')}
                             </Button>
                           ) : (
-                            <Button
-                              size='sm'
-                              disabled={completing}
-                              onClick={() => {
-                                void pay(record)
-                              }}
-                            >
-                              {busyOrder === record.trade_no
-                                ? t('Processing...')
-                                : t('Pay now')}
-                            </Button>
+                            !isCrypto && (
+                              <Button
+                                size='sm'
+                                disabled={completing}
+                                onClick={() => {
+                                  void pay(record)
+                                }}
+                              >
+                                {busyOrder === record.trade_no
+                                  ? t('Processing...')
+                                  : t('Pay now')}
+                              </Button>
+                            )
                           )}
                           {record.status === 'pending' && (
                             <Button

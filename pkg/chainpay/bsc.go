@@ -150,6 +150,7 @@ func (b *BSC) Finalized(ctx context.Context) (int64, error) {
 		return 0, errors.New("USDT RPC is not the configured EVM mainnet")
 	}
 	var block struct {
+		Hash      string `json:"hash"`
 		Number    string `json:"number"`
 		Timestamp string `json:"timestamp"`
 	}
@@ -159,7 +160,7 @@ func (b *BSC) Finalized(ctx context.Context) (int64, error) {
 	number, numberErr := quantity(block.Number)
 	timestamp, timestampErr := quantity(block.Timestamp)
 	age := time.Now().Unix() - timestamp
-	if numberErr != nil || timestampErr != nil || number <= 0 || age > maxAge || age < -15 {
+	if numberErr != nil || timestampErr != nil || number <= 0 || !fixedHex(block.Hash, 32) || age > maxAge || age < -30 {
 		return 0, errors.New("invalid or stale finalized EVM block")
 	}
 	return number, nil
@@ -268,4 +269,70 @@ func fixedHex(value string, size int) bool {
 	}
 	_, err := hex.DecodeString(value[2:])
 	return err == nil
+}
+
+// VerifiedUSDTTransfer requires one exact Transfer in a successful transaction
+// anchored to the canonical finalized chain. Settlement checks the block time
+// against the locked local order window, even if finality arrived later.
+func (b *BSC) VerifiedUSDTTransfer(ctx context.Context, address, hash string, amount decimal.Decimal) (Transfer, error) {
+	spec, err := assetDefinition(b.spec.network, AssetUSDT)
+	if err != nil || b.spec != spec || !fixedHex(address, 20) || !fixedHex(hash, 32) || !amount.IsPositive() {
+		return Transfer{}, errors.New("invalid USDT transfer request")
+	}
+	head, err := b.Finalized(ctx)
+	if err != nil {
+		return Transfer{}, err
+	}
+	var receipt struct {
+		Hash      string `json:"transactionHash"`
+		BlockHash string `json:"blockHash"`
+		Number    string `json:"blockNumber"`
+		Status    string `json:"status"`
+		Logs      []struct {
+			Address string   `json:"address"`
+			Topics  []string `json:"topics"`
+			Data    string   `json:"data"`
+			Index   string   `json:"logIndex"`
+			Removed bool     `json:"removed"`
+		} `json:"logs"`
+	}
+	if err := b.call(ctx, "eth_getTransactionReceipt", []any{hash}, &receipt); err != nil {
+		return Transfer{}, err
+	}
+	height, err := quantity(receipt.Number)
+	if err != nil || height <= 0 || height > head || !strings.EqualFold(receipt.Hash, hash) || receipt.Status != "0x1" || !fixedHex(receipt.BlockHash, 32) {
+		return Transfer{}, errors.New("USDT transaction is not finalized")
+	}
+	var block struct {
+		Number string `json:"number"`
+		Hash   string `json:"hash"`
+		Time   string `json:"timestamp"`
+	}
+	if err := b.call(ctx, "eth_getBlockByNumber", []any{receipt.Number, false}, &block); err != nil {
+		return Transfer{}, err
+	}
+	timestamp, err := quantity(block.Time)
+	if err != nil || timestamp <= 0 || timestamp > time.Now().Unix()+15 || block.Number != receipt.Number || !strings.EqualFold(block.Hash, receipt.BlockHash) {
+		return Transfer{}, errors.New("invalid USDT transaction block")
+	}
+	recipient := "0x" + strings.Repeat("0", 24) + address[2:]
+	var match Transfer
+	for _, event := range receipt.Logs {
+		if event.Removed || !strings.EqualFold(event.Address, spec.contract) || len(event.Topics) != 3 || !strings.EqualFold(event.Topics[0], transferTopic) || !fixedHex(event.Topics[1], 32) || !strings.EqualFold(event.Topics[2], recipient) || !fixedHex(event.Data, 32) {
+			continue
+		}
+		units, _ := new(big.Int).SetString(event.Data[2:], 16)
+		if !amount.Equal(decimal.NewFromBigInt(units, -spec.decimals)) {
+			continue
+		}
+		index, err := quantity(event.Index)
+		if err != nil || match.Hash != "" {
+			return Transfer{}, errors.New("invalid or ambiguous USDT transfer")
+		}
+		match = Transfer{Hash: strings.ToLower(hash), Index: index, Block: height, Timestamp: timestamp, Amount: amount}
+	}
+	if match.Hash == "" {
+		return Transfer{}, errors.New("missing USDT transfer")
+	}
+	return match, nil
 }

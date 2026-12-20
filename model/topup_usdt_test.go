@@ -63,6 +63,20 @@ func TestChainUSDTSettlement(t *testing.T) {
 				require.NoError(t, db.AutoMigrate(tables...))
 				require.NoError(t, MigrateChainUSDTNetwork(db))
 			}
+			// Upgrade the previous merchant schema with an unsettled order. Neither
+			// repeated startup nor the new promotion may change its original credit.
+			require.NoError(t, db.Migrator().DropColumn(&ChainUSDTOrder{}, "bonus_cents"))
+			require.NoError(t, db.Migrator().DropColumn(&ChainUSDTOrder{}, "fiat_cents"))
+			old := ChainUSDTOrder{TopUpID: 7999, MerchantStreamID: 100, Network: "bep20", Asset: "USDT", Address: "0x" + strings.Repeat("e", 40), PayAmount: "25.01", Quota: 12500000}
+			require.NoError(t, db.Omit("BonusCents", "FiatCents").Create(&old).Error)
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(tables...))
+				require.NoError(t, MigrateChainUSDTNetwork(db))
+			}
+			var upgraded ChainUSDTOrder
+			require.NoError(t, db.Where("top_up_id = ?", old.TopUpID).Take(&upgraded).Error)
+			assert.Equal(t, old, upgraded)
+			require.NoError(t, db.Delete(&old).Error)
 			require.NoError(t, db.Exec("CREATE UNIQUE INDEX idx_chain_usdt_orders_address ON chain_usdt_orders (address)").Error)
 			require.NoError(t, db.Migrator().DropIndex(&ChainUSDTReceipt{}, "idx_chain_usdt_network_event"))
 			require.NoError(t, db.Migrator().DropColumn(&ChainUSDTReceipt{}, "network"))
@@ -185,10 +199,10 @@ func TestChainUSDTSettlement(t *testing.T) {
 			require.NoError(t, RegisterChainUSDTBEpusdtOrder(ctx, second.Id, secondGatewayID))
 			require.NoError(t, db.Model(order).Update("next_check", common.GetTimestamp()+300).Error)
 			event := chainpay.BEpusdtNotification{OrderID: topUp.TradeNo, TradeID: gatewayID, Address: secondOrder.Address, Status: 2}
-			require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, event), gorm.ErrRecordNotFound)
+			require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, nil, event), gorm.ErrRecordNotFound)
 			event.Address = order.Address
 			for range 2 {
-				require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, event))
+				require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, event))
 			}
 			_, order, err = LatestChainUSDTOrder(ctx, user.Id)
 			require.NoError(t, err)
@@ -229,7 +243,7 @@ func TestChainUSDTSettlement(t *testing.T) {
 			require.NoError(t, db.Take(&secondUser, secondUser.Id).Error)
 			require.Equal(t, 500, secondUser.Quota)
 			require.NoError(t, db.Model(after).Update("next_check", 0).Error)
-			require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, event))
+			require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, event))
 			require.NoError(t, db.Take(after, topUp.Id).Error)
 			require.Zero(t, after.NextCheck)
 			other, otherChain, err := CreateChainUSDTOrder(ctx, user.Id, 250, 325, 1625000, 101, pub.String(), true)
@@ -239,7 +253,7 @@ func TestChainUSDTSettlement(t *testing.T) {
 			late := chainpay.Transfer{Hash: fmt.Sprintf("0x%064x", 123), Block: 101, Amount: decimal.New(250, -2)}
 			const lateGatewayID = "GatewayTrade000003"
 			require.NoError(t, RegisterChainUSDTBEpusdtOrder(ctx, other.Id, lateGatewayID))
-			require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, chainpay.BEpusdtNotification{
+			require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, chainpay.BEpusdtNotification{
 				OrderID: other.TradeNo, TradeID: lateGatewayID, Address: otherChain.Address, TxHash: late.Hash, Status: 2,
 			}))
 			require.NoError(t, ApplyChainUSDTScan(ctx, *otherChain, 101, 101, []chainpay.Transfer{late}))
@@ -543,20 +557,20 @@ func TestChainUSDTSettlement(t *testing.T) {
 					if network == "erc20" {
 						wrongNetwork.TradeType = "usdt.bep20"
 					}
-					require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, wrongNetwork), gorm.ErrRecordNotFound)
+					require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, nil, wrongNetwork), gorm.ErrRecordNotFound)
 					legacyNotification := notification
 					legacyNotification.TradeType = ""
-					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, legacyNotification))
+					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, legacyNotification))
 					if network == "trc20" {
 						wrongCase := notification
 						wrongCase.Address = strings.ToLower(order.Address)
-						require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, wrongCase), gorm.ErrRecordNotFound)
+						require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, nil, wrongCase), gorm.ErrRecordNotFound)
 					} else {
 						mixedCase := notification
 						mixedCase.Address = "0x" + strings.ToUpper(order.Address[2:])
-						require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, mixedCase))
+						require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, mixedCase))
 					}
-					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, notification))
+					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, notification))
 					_, order, err = LatestChainUSDTOrderForNetwork(ctx, multi.Id, network)
 					require.NoError(t, err)
 					transfer := chainpay.Transfer{Hash: sharedHash, Index: 0, Block: 200, Amount: decimal.New(1, -3)}
@@ -676,10 +690,10 @@ func TestChainUSDTSettlement(t *testing.T) {
 					if pair.asset == "USDC" {
 						wrongAsset.TradeType = "usdt." + pair.network
 					}
-					require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, wrongAsset), gorm.ErrRecordNotFound)
-					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, notification))
+					require.ErrorIs(t, QueueChainUSDTBEpusdtScan(ctx, nil, wrongAsset), gorm.ErrRecordNotFound)
+					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, notification))
 					notification.TradeType = ""
-					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, notification))
+					require.NoError(t, QueueChainUSDTBEpusdtScan(ctx, nil, notification))
 					_, order, err = LatestChainAssetOrder(ctx, assetsUser.Id, pair.network, pair.asset)
 					require.NoError(t, err)
 					transfer := chainpay.Transfer{Hash: sharedHash, Index: index, Block: 400, Amount: amount}
@@ -719,6 +733,96 @@ func TestChainUSDTSettlement(t *testing.T) {
 					require.NoError(t, err)
 					_, _, err = CreateChainAssetOrder(ctx, assetsUser.Id, amount, 0, 5, 400, pub.String(), false, tc.network, tc.asset)
 					require.Error(t, err)
+				}
+			})
+
+			t.Run("gateway recharge locks credit and claims a network transaction once", func(t *testing.T) {
+				buyer := User{Username: "usdt-gateway", AffCode: "gate1", Status: common.UserStatusEnabled, Quota: 100}
+				require.NoError(t, db.Create(&buyer).Error)
+				checkout := chainpay.USDTCheckout{Network: "arbitrum", Address: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", CNY: decimal.NewFromInt(25)}
+				credit := ChainRechargeCredit{TotalCents: 2538, BonusCents: 38, Quota: 12690000}
+				base := decimal.New(3205128, -6)
+				type reserved struct {
+					top     *TopUp
+					order   *ChainUSDTOrder
+					created bool
+					err     error
+				}
+				reservations := make(chan reserved, 2)
+				for range 2 {
+					go func() {
+						top, order, created, err := ReserveUSDTRecharge(ctx, buyer.Id, checkout, base, credit)
+						reservations <- reserved{top, order, created, err}
+					}()
+				}
+				first, second := <-reservations, <-reservations
+				require.NoError(t, first.err)
+				require.NoError(t, second.err)
+				require.NotEqual(t, first.created, second.created)
+				require.Equal(t, first.top.TradeNo, second.top.TradeNo)
+				top, order := first.top, first.order
+				assert.Equal(t, ChainUSDTBEpusdtPending, order.BEpusdtTradeID)
+				assert.Zero(t, top.Money)
+				checkout.OrderID, checkout.TradeID, checkout.Amount = top.TradeNo, "GatewayTrade000001", decimal.New(3215128, -6)
+				require.NoError(t, BindUSDTRecharge(ctx, top, order, checkout))
+				require.Error(t, BindUSDTRecharge(ctx, top, order, checkout))
+				require.NoError(t, CloseUSDTRecharge(ctx, *second.order, common.TopUpStatusFailed), "a stale registration failure cannot close a bound checkout")
+				_, retry, created, err := ReserveUSDTRecharge(ctx, buyer.Id, checkout, decimal.NewFromInt(4), credit)
+				require.NoError(t, err)
+				require.False(t, created)
+				require.Equal(t, *order, *retry)
+				require.EqualValues(t, 2538, top.Amount)
+				require.Equal(t, 3.215128, top.Money)
+				transfer := chainpay.Transfer{Hash: "0x" + strings.Repeat("8", 64), Block: 3700, Index: 40, Timestamp: top.CreateTime, Amount: checkout.Amount}
+				mismatch := *order
+				mismatch.BEpusdtTradeID = "GatewayTrade000002"
+				require.ErrorIs(t, ApplyChainUSDTScan(ctx, mismatch, 3700, 3700, []chainpay.Transfer{transfer}), ErrPaymentMethodMismatch)
+				scans := make(chan error, 2)
+				for range 2 {
+					go func() { scans <- ApplyChainUSDTScan(ctx, *order, 3700, 3700, []chainpay.Transfer{transfer}) }()
+				}
+				for range 2 {
+					require.NoError(t, <-scans)
+				}
+				require.NoError(t, CloseUSDTRecharge(ctx, *order, common.TopUpStatusExpired))
+				require.NoError(t, db.Take(top, top.Id).Error)
+				require.Equal(t, common.TopUpStatusSuccess, top.Status)
+				require.NoError(t, db.Take(order, top.Id).Error)
+				require.Zero(t, order.NextCheck)
+				require.Equal(t, transfer.Hash, order.PaidTx)
+				require.EqualValues(t, 38, order.BonusCents)
+				var count int64
+				require.NoError(t, db.Model(&ChainUSDTReceipt{}).Where("gateway_claim = ?", "arbitrum:"+transfer.Hash).Count(&count).Error)
+				require.EqualValues(t, 1, count)
+				// A second order cannot consume a different log in the same transaction.
+				next, again, created, err := ReserveUSDTRecharge(ctx, buyer.Id, checkout, base, credit)
+				require.NoError(t, err)
+				require.True(t, created)
+				checkout.OrderID, checkout.TradeID = next.TradeNo, "GatewayTrade000002"
+				require.NoError(t, BindUSDTRecharge(ctx, next, again, checkout))
+				transfer.Index++
+				transfer.Timestamp = next.CreateTime
+				require.Error(t, ApplyChainUSDTScan(ctx, *again, 3700, 3700, []chainpay.Transfer{transfer}))
+				require.NoError(t, db.Take(&buyer, buyer.Id).Error)
+				require.Equal(t, 100+credit.Quota, buyer.Quota)
+				// The original deadline is exclusive, irrespective of polling time.
+				transfer.Hash = "0x" + strings.Repeat("9", 64)
+				transfer.Timestamp = next.CreateTime + SubscriptionPendingOrderTTLSeconds
+				require.NoError(t, ApplyChainUSDTScan(ctx, *again, 3700, 3700, []chainpay.Transfer{transfer}))
+				require.NoError(t, db.Take(next, next.Id).Error)
+				require.Equal(t, common.TopUpStatusExpired, next.Status)
+				require.NoError(t, db.Take(&buyer, buyer.Id).Error)
+				require.Equal(t, 100+credit.Quota, buyer.Quota)
+				for i, network := range chainpay.USDTNetworks() {
+					checkout.Network = network
+					_, _, created, err := ReserveUSDTRecharge(ctx, buyer.Id, checkout, base, credit)
+					if i == 3 {
+						require.ErrorIs(t, err, ErrChainPaymentPending)
+						require.False(t, created)
+					} else {
+						require.NoError(t, err)
+						require.True(t, created)
+					}
 				}
 			})
 

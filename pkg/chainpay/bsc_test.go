@@ -138,50 +138,20 @@ func TestFinalizedBSCRPCVerifiesTransferIdentity(t *testing.T) {
 	}
 }
 
-func TestBEpusdtRegistersExactQuoteAndVerifiesNotifications(t *testing.T) {
+func TestBEpusdtVerifiesNotifications(t *testing.T) {
 	const token = "local-bepusdt-test-token-not-a-secret"
 	const address = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
 	const orderID = "USDTfixture0001"
 	const tradeID = "GatewayTrade000001"
-	const quote = "10.25"
-	var wrongAddress atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/order/create-transaction" || r.Method != http.MethodPost {
-			t.Errorf("unexpected gateway request: %s %s", r.Method, r.URL.Path)
-		}
-		var fields map[string]any
-		if err := common.DecodeJsonBody(r.Body, &fields); err != nil {
-			t.Error(err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		expected := "address=" + address + "&amount=10.25&fiat=USD&notify_url=https://site.example/api/chain-usdt/bepusdt/notify&order_id=" + orderID + "&rate=1&redirect_url=https://site.example/my-wallet&timeout=1800&trade_type=usdt.bep20"
-		if fields["signature"] != fmt.Sprintf("%x", md5.Sum([]byte(expected+token))) {
-			t.Errorf("gateway received incorrectly signed quote: %v", fields)
-		}
-		returnedAddress := address
-		if wrongAddress.Load() {
-			returnedAddress = USDTContract
-		}
-		fmt.Fprintf(w, `{"status_code":200,"data":{"order_id":%q,"trade_id":%q,"token":%q,"trade_type":"usdt.bep20","fiat":"USD","amount":"10.25","actual_amount":"10.25","status":1,"expiration_time":1799}}`, orderID, tradeID, returnedAddress)
-	}))
-	defer server.Close()
-	gateway, err := NewBEpusdt(server.URL, token, "https://site.example/")
+	gateway, err := NewBEpusdt("https://gateway.example", token, "https://site.example")
 	require.NoError(t, err)
-	id, err := gateway.RegisterOrder(context.Background(), orderID, address, decimal.RequireFromString(quote), 1800)
-	require.NoError(t, err)
-	require.Equal(t, tradeID, id)
-	wrongAddress.Store(true)
-	_, err = gateway.RegisterOrder(context.Background(), orderID, address, decimal.RequireFromString(quote), 1800)
-	require.Error(t, err)
-
 	tx := "0x" + strings.Repeat("1", 64)
 	canonical := "actual_amount=10.25&amount=10.25&block_transaction_id=" + tx + "&order_id=" + orderID + "&status=2&token=" + address + "&trade_id=" + tradeID
 	sig := fmt.Sprintf("%x", md5.Sum([]byte(canonical+token)))
 	notification := fmt.Sprintf(`{"trade_id":%q,"order_id":%q,"amount":10.25,"actual_amount":"10.25","token":%q,"block_transaction_id":%q,"status":2,"signature":%q}`, tradeID, orderID, address, tx, sig)
 	event, err := gateway.VerifyNotification([]byte(notification))
 	require.NoError(t, err)
-	require.Equal(t, BEpusdtNotification{OrderID: orderID, TradeID: tradeID, Address: address, TxHash: tx, Status: 2}, event)
+	require.Equal(t, BEpusdtNotification{OrderID: orderID, TradeID: tradeID, Address: address, TxHash: tx, Status: 2, Amount: 10.25, Actual: "10.25"}, event)
 	_, err = gateway.VerifyNotification([]byte(strings.Replace(notification, address, USDTContract, 1)))
 	require.Error(t, err)
 	_, err = gateway.VerifyNotification([]byte(strings.Replace(notification, `"actual_amount":"10.25"`, `"actual_amount":[]`, 1)))
@@ -504,7 +474,7 @@ func TestTRONScansSolidBlocksAndSuccessfulReceipts(t *testing.T) {
 	}
 }
 
-func TestBEpusdtNetworkQuotesAndSignedNotifications(t *testing.T) {
+func TestBEpusdtNetworkSignedNotifications(t *testing.T) {
 	const token = "network-fixture-token-32-characters-long"
 	const evm = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
 	const tron = "TLEaY8XoqpBmndLsjcfThgdKLN1ssNuUcF"
@@ -514,64 +484,8 @@ func TestBEpusdtNetworkQuotesAndSignedNotifications(t *testing.T) {
 		{NetworkTRON, TradeTypeTRC20, tron, strings.Repeat("a", 64)},
 	} {
 		t.Run(tc.network, func(t *testing.T) {
-			var rounding atomic.Bool
-			var wrongNetwork atomic.Bool
-			var wrongCase atomic.Bool
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				var fields map[string]any
-				assert.NoError(t, common.DecodeJsonBody(r.Body, &fields))
-				assert.Equal(t, tc.tradeType, fields["trade_type"])
-				assert.Equal(t, tc.address, fields["address"])
-				assert.Equal(t, bepUSDTSignature(fields, token), fields["signature"])
-				amount := fields["amount"]
-				if rounding.Load() {
-					amount = 0.01
-				}
-				tradeType := tc.tradeType
-				if wrongNetwork.Load() {
-					tradeType = "usdt.other"
-				}
-				address := tc.address
-				if wrongCase.Load() {
-					address = strings.ToLower(address)
-				}
-				body, err := common.Marshal(map[string]any{"status_code": 200, "data": map[string]any{
-					"order_id": fields["order_id"], "trade_id": "GatewayTrade000001", "token": address,
-					"trade_type": tradeType, "fiat": "USD", "amount": amount, "actual_amount": amount, "status": 1, "expiration_time": 1700,
-				}})
-				assert.NoError(t, err)
-				_, _ = w.Write(body)
-			}))
-			defer server.Close()
-			gateway, err := NewBEpusdt(server.URL, token, "https://site.example")
+			gateway, err := NewBEpusdt("https://gateway.example", token, "https://site.example")
 			require.NoError(t, err)
-			for _, amount := range []string{"0.001", "1.125", "1000"} {
-				id, err := gateway.RegisterOrderForNetwork(context.Background(), "Order0001", tc.address, decimal.RequireFromString(amount), 1800, tc.network)
-				require.NoError(t, err)
-				assert.Equal(t, "GatewayTrade000001", id)
-			}
-			before := calls.Load()
-			for _, amount := range []string{"0", "0.0009", "0.0011", "1000.001", "-1", "1e999999999"} {
-				_, err = gateway.RegisterOrderForNetwork(context.Background(), "Order0001", tc.address, decimal.RequireFromString(amount), 1800, tc.network)
-				require.Error(t, err)
-			}
-			assert.Equal(t, before, calls.Load())
-			rounding.Store(true)
-			_, err = gateway.RegisterOrderForNetwork(context.Background(), "Order0001", tc.address, decimal.New(1, -3), 1800, tc.network)
-			require.Error(t, err, "rounded minimum quote must be rejected")
-			rounding.Store(false)
-			wrongNetwork.Store(true)
-			_, err = gateway.RegisterOrderForNetwork(context.Background(), "Order0001", tc.address, decimal.New(1, -3), 1800, tc.network)
-			require.Error(t, err)
-			wrongNetwork.Store(false)
-			if tc.network == NetworkTRON {
-				wrongCase.Store(true)
-				_, err = gateway.RegisterOrderForNetwork(context.Background(), "Order0001", tc.address, decimal.New(1, -3), 1800, tc.network)
-				require.Error(t, err, "TRON instructions are case-sensitive")
-			}
-
 			fields := map[string]any{"trade_type": tc.tradeType, "order_id": "Order0001", "trade_id": "GatewayTrade000001", "token": tc.address, "status": 2, "block_transaction_id": tc.hash}
 			fields["signature"] = bepUSDTSignature(fields, token)
 			body, err := common.Marshal(fields)
@@ -590,6 +504,15 @@ func TestBEpusdtNetworkQuotesAndSignedNotifications(t *testing.T) {
 				_, err = gateway.VerifyNotificationForNetwork(body, other)
 				require.Error(t, err, "signed network must match the original order")
 			}
+			if tc.network != NetworkTRON {
+				fields["block_transaction_id"] = tc.hash[2:]
+				fields["signature"] = bepUSDTSignature(fields, token)
+				body, err = common.Marshal(fields)
+				require.NoError(t, err)
+				unprefixed, err := gateway.VerifyNotificationForNetwork(body, tc.network)
+				require.NoError(t, err)
+				assert.Equal(t, event, unprefixed)
+			}
 			for _, malformed := range []string{"bad_address", "bad_hash", "empty_hash", "null_type", "empty_type", "non_string_type"} {
 				fields["token"], fields["block_transaction_id"], fields["trade_type"] = tc.address, tc.hash, tc.tradeType
 				switch malformed {
@@ -599,7 +522,7 @@ func TestBEpusdtNetworkQuotesAndSignedNotifications(t *testing.T) {
 					if tc.network == NetworkTRON {
 						fields["block_transaction_id"] = "0x" + tc.hash
 					} else {
-						fields["block_transaction_id"] = tc.hash[2:]
+						fields["block_transaction_id"] = tc.hash[3:]
 					}
 				case "empty_hash":
 					fields["block_transaction_id"] = ""
@@ -829,7 +752,7 @@ func TestAssetScannerTokenMatrixAndIsolation(t *testing.T) {
 	assert.IsType(t, &TRON{}, scanner)
 }
 
-func TestAssetRegistrationPreservesCoinQuoteAndNotificationType(t *testing.T) {
+func TestHistoricAssetNotificationType(t *testing.T) {
 	const address = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
 	const token = "local-asset-contract-token-not-a-secret"
 	for _, tc := range []struct{ network, asset, tradeType string }{
@@ -838,50 +761,8 @@ func TestAssetRegistrationPreservesCoinQuoteAndNotificationType(t *testing.T) {
 		{"polygon", "USDT", "usdt.polygon"}, {"polygon", "USDC", "usdc.polygon"},
 	} {
 		t.Run(tc.network+"_"+tc.asset, func(t *testing.T) {
-			var wrongFiat, wrongCoin atomic.Bool
-			rate := decimal.NewFromInt(1)
-			precision := int32(3)
-			amounts := []string{"0.001", "1000"}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var fields map[string]any
-				assert.NoError(t, common.DecodeJsonBody(r.Body, &fields))
-				assert.Equal(t, tc.tradeType, fields["trade_type"])
-				assert.Equal(t, rate.String(), fields["rate"])
-				assert.Equal(t, bepUSDTSignature(fields, token), fields["signature"])
-				fiat := decimal.NewFromFloat(fields["amount"].(float64))
-				coin := fiat.DivRound(rate, precision)
-				if wrongFiat.Load() {
-					fiat = fiat.Round(2)
-				}
-				if wrongCoin.Load() {
-					coin = coin.Add(decimal.New(1, -precision))
-				}
-				body, err := common.Marshal(map[string]any{"status_code": 200, "data": map[string]any{"trade_id": "GatewayTrade000001", "order_id": fields["order_id"], "token": address, "trade_type": tc.tradeType, "fiat": "USD", "amount": fiat.String(), "actual_amount": coin.String(), "status": 1, "expiration_time": 1700}})
-				assert.NoError(t, err)
-				_, _ = w.Write(body)
-			}))
-			defer server.Close()
-			gateway, err := NewBEpusdt(server.URL, token, "https://site.example")
+			gateway, err := NewBEpusdt("https://gateway.example", token, "https://site.example")
 			require.NoError(t, err)
-			for _, raw := range amounts {
-				amount := decimal.RequireFromString(raw)
-				_, err = gateway.RegisterAssetOrder(context.Background(), "AssetOrder0001", address, amount, 1800, tc.network, tc.asset, rate)
-				require.NoError(t, err, raw)
-			}
-			wrongFiat.Store(true)
-			_, err = gateway.RegisterAssetOrder(context.Background(), "AssetOrder0001", address, decimal.RequireFromString(amounts[0]), 1800, tc.network, tc.asset, rate)
-			require.Error(t, err, "gateway may not round fiat payment to cents")
-			wrongFiat.Store(false)
-			wrongCoin.Store(true)
-			_, err = gateway.RegisterAssetOrder(context.Background(), "AssetOrder0001", address, decimal.RequireFromString(amounts[0]), 1800, tc.network, tc.asset, rate)
-			require.Error(t, err, "gateway may not change the payable coin amount")
-			wrongCoin.Store(false)
-			_, err = gateway.RegisterAssetOrder(context.Background(), "AssetOrder0001", address, decimal.New(1, -3), 1800, tc.network, tc.asset, decimal.Zero)
-			require.NoError(t, err, "stablecoin rate defaults to one")
-			for _, invalidRate := range []string{"0.99", "1.01", "-1", "1e999999999"} {
-				_, err = gateway.RegisterAssetOrder(context.Background(), "AssetOrder0001", address, decimal.New(1, -3), 1800, tc.network, tc.asset, decimal.RequireFromString(invalidRate))
-				require.Error(t, err, "stablecoin fiat rate must be one")
-			}
 			fields := map[string]any{"trade_type": tc.tradeType, "order_id": "AssetOrder0001", "trade_id": "GatewayTrade000001", "token": address, "status": 2, "block_transaction_id": "0x" + strings.Repeat("a", 64)}
 			fields["signature"] = bepUSDTSignature(fields, token)
 			body, err := common.Marshal(fields)
@@ -907,9 +788,8 @@ func TestAssetCNYQuotesSelectCoinAndValidateBounds(t *testing.T) {
 		valid                    bool
 	}{
 		{"USDT", "tether", "6.67", "6.67", true},
-		{"USDC", "usd-coin", "6.66", "6.66", true},
-		{"USDC", "usd-coin", "20.001", "", false},
-		{"USDC", "usd-coin", "0.99", "", false},
+		{"USDT", "tether", "20.001", "", false},
+		{"USDT", "tether", "0.99", "", false},
 	} {
 		t.Run(tc.asset+"_"+tc.raw, func(t *testing.T) {
 			var calls atomic.Int32
@@ -943,8 +823,154 @@ func TestAssetCNYQuotesSelectCoinAndValidateBounds(t *testing.T) {
 			assert.Equal(t, int32(1), calls.Load())
 		})
 	}
-	for _, asset := range []string{"ETH", "BNB"} {
+	for _, asset := range []string{"USDC", "ETH", "BNB"} {
 		_, err := NewAssetCNYQuoteClient(asset, "")
 		require.Error(t, err)
 	}
+}
+
+func TestUSDTRechargeGatewayContract(t *testing.T) {
+	const address = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
+	const token = "fixture-gateway-token-at-least-32-characters"
+	for _, tc := range []struct {
+		name, field string
+		value       any
+		valid       bool
+	}{
+		{"exact", "actual_amount", "4.000000", true}, {"round down", "actual_amount", "3.999", true}, {"adjusted", "actual_amount", "4.101", true},
+		{"underpaid", "actual_amount", "3.998999", false}, {"overpaid", "actual_amount", "4.101001", false}, {"precision", "actual_amount", "4.0000001", false}, {"exponent", "actual_amount", "4e0", false},
+		{"network", "trade_type", "usdt.bep20", false}, {"asset", "trade_type", "usdc.arbitrum", false}, {"address", "token", "0x" + strings.Repeat("0", 40), false},
+		{"trade", "trade_id", "invalid", false}, {"principal", "amount", 26, false}, {"currency", "fiat", "USD", false}, {"deadline", "expiration_time", 1801, false}, {"order", "order_id", "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req map[string]any
+				assert.NoError(t, common.DecodeJson(r.Body, &req))
+				assert.Equal(t, "/api/v1/order/create-transaction", r.URL.Path)
+				assert.NotContains(t, req, "address")
+				assert.Equal(t, "CNY", req["fiat"])
+				assert.Equal(t, "6.25", req["rate"])
+				assert.Equal(t, "usdt.arbitrum", req["trade_type"])
+				assert.Equal(t, 25.0, req["amount"])
+				assert.Equal(t, bepUSDTSignature(req, token), req["signature"])
+				data := map[string]any{"order_id": "order1", "token": address, "trade_id": "GatewayTrade000001", "fiat": "CNY", "trade_type": "usdt.arbitrum", "amount": 25, "actual_amount": 4, "status": 1, "expiration_time": 1800}
+				data[tc.field] = tc.value
+				raw, err := common.Marshal(map[string]any{"status_code": 200, "data": data})
+				assert.NoError(t, err)
+				_, _ = w.Write(raw)
+			}))
+			defer server.Close()
+			gateway, err := NewBEpusdt(server.URL, token, server.URL)
+			require.NoError(t, err)
+			checkout := USDTCheckout{OrderID: "order1", Address: address, Network: "arbitrum", CNY: decimal.NewFromInt(25)}
+			got, err := gateway.CreateUSDTRecharge(context.Background(), checkout, decimal.New(625, -2), 1800)
+			if !tc.valid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, got.Amount.Equal(decimal.RequireFromString(tc.value.(string))))
+		})
+	}
+	legacy, err := NewBEpusdt("https://gateway.example/_payments/bepusdt", token, "https://wallet.example")
+	require.NoError(t, err)
+	require.False(t, legacy.SupportsRecharge())
+}
+
+func TestVerifiedUSDTTransfer(t *testing.T) {
+	address := "0x" + strings.Repeat("7", 40)
+	hash, blockHash := "0x"+strings.Repeat("a", 64), "0x"+strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		network, chain, contract string
+		decimals                 int32
+	}{
+		{"arbitrum", "0xa4b1", "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", 6},
+		{"bep20", "0x38", USDTContract, 18}, {"erc20", "0x1", EthereumUSDTContract, 6}, {"polygon", "0x89", PolygonUSDTContract, 6},
+	} {
+		t.Run(tc.network, func(t *testing.T) {
+			for _, variant := range []string{"valid", "pending", "failed", "wrong_chain", "wrong_contract", "wrong_recipient", "wrong_amount", "wrong_hash", "reorg", "duplicate", "removed"} {
+				t.Run(variant, func(t *testing.T) {
+					amount := decimal.New(132481, -6)
+					server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						var req struct {
+							Method string `json:"method"`
+							Params []any  `json:"params"`
+						}
+						assert.NoError(t, common.DecodeJson(r.Body, &req))
+						var result any
+						switch req.Method {
+						case "eth_chainId":
+							result = tc.chain
+							if variant == "wrong_chain" {
+								result = "0x9999"
+							}
+						case "eth_getBlockByNumber":
+							header := map[string]any{"number": "0x64", "hash": blockHash, "timestamp": fmt.Sprintf("0x%x", time.Now().Unix()-30)}
+							if req.Params[0] == "finalized" && variant == "pending" {
+								header["number"] = "0x63"
+							}
+							if req.Params[0] == "0x64" && variant == "reorg" {
+								header["hash"] = hash
+							}
+							result = header
+						case "eth_getTransactionReceipt":
+							assert.Equal(t, hash, req.Params[0])
+							topics := []string{transferTopic, blockHash, "0x" + strings.Repeat("0", 24) + address[2:]}
+							log := map[string]any{"address": tc.contract, "topics": topics, "data": fmt.Sprintf("0x%064x", amount.Shift(tc.decimals).BigInt()), "logIndex": "0x3", "removed": variant == "removed"}
+							receipt := map[string]any{"transactionHash": hash, "blockHash": blockHash, "blockNumber": "0x64", "status": "0x1", "logs": []any{log}}
+							switch variant {
+							case "failed":
+								receipt["status"] = "0x0"
+							case "wrong_contract":
+								log["address"] = address
+							case "wrong_recipient":
+								topics[2] = blockHash
+							case "wrong_amount":
+								log["data"] = blockHash
+							case "wrong_hash":
+								receipt["transactionHash"] = blockHash
+							case "duplicate":
+								receipt["logs"] = []any{log, log}
+							}
+							result = receipt
+						default:
+							t.Errorf("unexpected RPC method %s", req.Method)
+						}
+						raw, err := common.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+						assert.NoError(t, err)
+						_, _ = w.Write(raw)
+					}))
+					defer server.Close()
+					scanner, err := NewAssetScanner(server.URL, tc.network, AssetUSDT)
+					require.NoError(t, err)
+					evm := scanner.(*BSC)
+					evm.http = server.Client()
+					transfer, err := evm.VerifiedUSDTTransfer(context.Background(), address, hash, amount)
+					if variant != "valid" {
+						require.Error(t, err)
+						return
+					}
+					require.NoError(t, err)
+					assert.EqualValues(t, 3, transfer.Index)
+					assert.EqualValues(t, 100, transfer.Block)
+					assert.True(t, transfer.Amount.Equal(amount))
+				})
+			}
+		})
+	}
+}
+
+func TestCNYQuoteFallsBackOnlyWhileFresh(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer server.Close()
+	client := NewCNYQuoteClient("")
+	client.endpoint = server.URL
+	client.quote = CNYQuote{Rate: decimal.New(654, -2), UpdatedAt: time.Now().Unix() - 120}
+	client.fetchedAt = time.Now().Add(-2 * time.Minute)
+	quote, err := client.Quote(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "6.54", quote.Rate.String())
+	client.quote.UpdatedAt = time.Now().Unix() - 301
+	_, err = client.Quote(context.Background())
+	require.Error(t, err)
 }

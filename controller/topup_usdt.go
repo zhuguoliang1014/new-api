@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,24 +21,8 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	minUSDTPayment = 0.001
-	maxUSDTPayment = 1000
-)
-
-var usdtAmountPattern = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,8})?$`)
 var chainUSDTMarket = chainpay.NewCNYQuoteClient(strings.TrimSpace(os.Getenv("CHAIN_USDT_COINGECKO_API_KEY")))
 
-var chainAssetMarkets = func() map[string]*chainpay.CNYQuoteClient {
-	clients := map[string]*chainpay.CNYQuoteClient{}
-	for _, asset := range []string{"USDC"} {
-		client, err := chainpay.NewAssetCNYQuoteClient(asset, strings.TrimSpace(os.Getenv("CHAIN_USDT_COINGECKO_API_KEY")))
-		if err == nil {
-			clients[asset] = client
-		}
-	}
-	return clients
-}()
 var chainUSDTConfig = sync.OnceValue(loadChainUSDTSettings)
 
 func loadChainUSDTSettings() chainUSDTSettings {
@@ -56,40 +39,37 @@ func loadChainUSDTSettings() chainUSDTSettings {
 		}
 	}
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("CHAIN_USDT_ENABLED")), "true")
-	evmBranch := strings.TrimSpace(os.Getenv("CHAIN_USDT_BSC_XPUB"))
-	for _, id := range []string{"bep20", "erc20", "polygon", "trc20"} {
+	for _, id := range append(chainpay.USDTNetworks(), "trc20") {
 		network := chainUSDTNetwork{}
 		var endpoint string
 		network.assets = map[string]chainpay.Scanner{}
 		switch id {
 		case "bep20":
-			network.name, network.label, network.xpub = "BSC", "BEP20", evmBranch
+			network.name, network.label = "BSC", "BEP20"
 			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_BSC_RPC_URL"))
 		case "erc20":
 			network.name, network.label = "Ethereum", "ERC20"
 			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
-			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_ETH_XPUB"))
-			if network.xpub == "" {
-				network.xpub = evmBranch
-			}
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_ETH_RPC_URL"))
 		case "polygon":
 			network.name, network.label = "Polygon", "PoS"
 			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
-			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_POLYGON_XPUB"))
-			if network.xpub == "" {
-				network.xpub = evmBranch
-			}
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_POLYGON_RPC_URL"))
+		case "arbitrum":
+			network.name, network.label = "Arbitrum One", "Arbitrum"
+			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_EVM_ADDRESS"))
+			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_ARBITRUM_RPC_URL"))
 		case "trc20":
 			network.name, network.label = "TRON", "TRC20"
 			network.address = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_ADDRESS"))
-			network.xpub = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_XPUB"))
 			endpoint = strings.TrimSpace(os.Getenv("CHAIN_USDT_TRON_RPC_URL"))
 		}
 		if endpoint != "" {
 			for _, asset := range []string{"USDT", "USDC"} {
+				if id == "arbitrum" && asset != chainpay.AssetUSDT {
+					continue
+				}
 				var scanner chainpay.Scanner
 				var err error
 				if id == "trc20" {
@@ -112,7 +92,7 @@ func loadChainUSDTSettings() chainUSDTSettings {
 			}
 		}
 		network.chain = network.assets["USDT"]
-		if network.chain != nil && enabled && config.bepusdt != nil && chainpay.ValidDepositAddress(id, network.address) {
+		if id != "trc20" && network.chain != nil && enabled && config.bepusdt.SupportsRecharge() && chainpay.ValidDepositAddress(id, network.address) {
 			network.createEnabled = true
 		}
 
@@ -122,10 +102,10 @@ func loadChainUSDTSettings() chainUSDTSettings {
 }
 
 type chainUSDTNetwork struct {
-	name, label, xpub, address string
-	chain                      chainpay.Scanner
-	assets                     map[string]chainpay.Scanner
-	createEnabled              bool
+	name, label, address string
+	chain                chainpay.Scanner
+	assets               map[string]chainpay.Scanner
+	createEnabled        bool
 }
 
 type chainUSDTSettings struct {
@@ -143,16 +123,11 @@ func (n chainUSDTNetwork) scanner(asset string) chainpay.Scanner {
 	return nil
 }
 
-func chainUSDTPaymentEnabled() bool {
-	if !operation_setting.IsPaymentComplianceConfirmed() {
-		return false
+func chainCreditUSD(quota int) string {
+	if quota == 0 || common.QuotaPerUnit <= 0 {
+		return "0"
 	}
-	for _, network := range chainUSDTConfig().networks {
-		if network.createEnabled {
-			return true
-		}
-	}
-	return false
+	return decimal.NewFromInt(int64(quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String()
 }
 
 func chainUSDTOrderView(topUp *model.TopUp, order *model.ChainUSDTOrder) gin.H {
@@ -167,61 +142,45 @@ func chainUSDTOrderView(topUp *model.TopUp, order *model.ChainUSDTOrder) gin.H {
 	scope := "order"
 	adjustment := "0"
 	if base, err := decimal.NewFromString(order.BasePayAmount); err == nil {
-		adjustment = order.PaymentAmount().Sub(base).StringFixed(3)
+		adjustment = order.PaymentAmount().Sub(base).String()
 	}
-	if order.MerchantStreamID > 0 {
+	if order.MerchantStreamID > 0 || order.FiatCents > 0 {
 		scope = "merchant"
 	}
-	return gin.H{
+	view := gin.H{
 		"plan_id": order.PlanID, "base_amount": order.BasePayAmount, "adjustment_amount": adjustment, "trade_no": topUp.TradeNo, "address": order.Address, "amount": order.PaymentAmount().String(), "asset": order.PaymentAsset(),
-		"network": order.PaymentNetwork(), "address_scope": scope, "credit_usd": decimal.NewFromInt(int64(order.Quota)).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String(), "status": status, "expires_at": expiresAt,
+		"network": order.PaymentNetwork(), "address_scope": scope, "credit_usd": chainCreditUSD(order.Quota), "bonus_usd": decimal.New(order.BonusCents, -2).StringFixed(2), "status": status, "expires_at": expiresAt,
 		"tx_hash": order.PaidTx, "review_required": order.ReviewRequired, "review_tx": order.ReviewTx,
 	}
+	if order.FiatCents > 0 {
+		if status == common.TopUpStatusPending && !order.ReviewRequired {
+			view["pay_url"] = chainUSDTConfig().bepusdt.CheckoutURL(order.BEpusdtTradeID)
+		}
+		view["amount_cny"] = decimal.New(order.FiatCents, -2).StringFixed(2)
+		view["credit_usd"] = decimal.New(topUp.Amount, -2).String()
+	}
+	return view
 }
 
-// chainUSDTQuote converts a provider USDT/CNY price using the site's current online recharge price.
-func chainUSDTQuote(ctx context.Context, userID int) (gin.H, decimal.Decimal, error) {
-	return chainAssetQuote(ctx, userID, "USDT")
-}
-
-func chainAssetQuote(ctx context.Context, userID int, asset string) (gin.H, decimal.Decimal, error) {
-	client := chainUSDTMarket
-	if asset != "USDT" {
-		client = chainAssetMarkets[asset]
-	}
-	if client == nil {
-		return nil, decimal.Zero, errors.New("unsupported crypto asset")
-	}
-	quote, err := client.Quote(ctx)
+func chainUSDTQuote(ctx context.Context) (gin.H, decimal.Decimal, error) {
+	quote, err := chainUSDTMarket.Quote(ctx)
 	if err != nil {
 		return nil, decimal.Zero, err
 	}
-	group, err := model.GetUserGroup(userID, true)
-	if err != nil {
-		return nil, decimal.Zero, err
-	}
-	ratio := common.GetTopupGroupRatio(group)
-	if ratio == 0 {
-		ratio = 1
-	}
-	price := operation_setting.Price
-	if math.IsNaN(price) || math.IsInf(price, 0) || price <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 {
-		return nil, decimal.Zero, errors.New("invalid USDT recharge pricing")
-	}
-	unitPrice := decimal.NewFromFloat(price).Mul(decimal.NewFromFloat(ratio))
-	creditRate := quote.Rate.DivRound(unitPrice, 12)
-	result := gin.H{"asset": asset, "rate": creditRate.String(), "asset_cny": quote.Rate.String(), "cny_per_credit": unitPrice.String(), "quote_source": "CoinGecko", "quote_updated_at": quote.UpdatedAt, "precision": 3, "min": minUSDTPayment, "max": float64(maxUSDTPayment), "gateway_rate": "1"}
-	if asset == "USDT" {
-		result["usdt_cny"] = quote.Rate.String()
-	}
-
-	return result, creditRate, nil
+	rate := quote.Rate.String()
+	return gin.H{"asset": chainpay.AssetUSDT, "rate": rate, "asset_cny": rate, "usdt_cny": rate, "cny_per_credit": "1", "quote_source": "CoinGecko", "quote_updated_at": quote.UpdatedAt, "precision": 6, "min": 1, "max": 999999.99, "gateway_rate": rate, "recharge_bonus_percent": usdtRechargeBonusPercent}, quote.Rate, nil
 }
 
 func GetChainUSDTQuote(c *gin.Context) {
+	networks := enabledUSDTNetworks(chainUSDTConfig())
+	network := c.Query("network")
+	if c.DefaultQuery("asset", chainpay.AssetUSDT) != chainpay.AssetUSDT || len(networks) == 0 || (network != "" && !slices.Contains(networks, network)) {
+		common.ApiErrorT(c, "USDT recharge is unavailable")
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
 	defer cancel()
-	quote, _, err := chainAssetQuote(ctx, c.GetInt("id"), c.DefaultQuery("asset", "USDT"))
+	quote, _, err := chainUSDTQuote(ctx)
 	if err != nil {
 		common.ApiErrorT(c, "Could not load USDT exchange rate")
 		return
@@ -234,7 +193,7 @@ func GetChainUSDTOrder(c *gin.Context) {
 	asset := c.DefaultQuery("asset", "USDT")
 	config := chainUSDTConfig()
 	selected, valid := config.networks[networkID]
-	if !valid || (asset != "USDT" && asset != "USDC") {
+	if !valid || !slices.Contains(chainpay.USDTNetworks(), networkID) || asset != chainpay.AssetUSDT {
 		common.ApiErrorT(c, "USDT recharge is unavailable")
 		return
 	}
@@ -243,27 +202,18 @@ func GetChainUSDTOrder(c *gin.Context) {
 		common.ApiErrorT(c, "Could not load USDT recharge")
 		return
 	}
-	result := gin.H{"enabled": false, "rate": "0", "min": minUSDTPayment, "max": maxUSDTPayment, "order": chainUSDTOrderView(topUp, order)}
+	result := gin.H{"enabled": false, "rate": "0", "min": 1, "max": 999999.99, "order": chainUSDTOrderView(topUp, order)}
 	networks := make([]gin.H, 0, 4)
-	for _, id := range []string{"bep20", "erc20", "polygon", "trc20"} {
+	for _, id := range chainpay.USDTNetworks() {
 		n := config.networks[id]
 		networks = append(networks, gin.H{"id": id, "name": n.name, "label": n.label, "enabled": operation_setting.IsPaymentComplianceConfirmed() && n.createEnabled})
 	}
 	result["networks"] = networks
-	assets := make([]gin.H, 0, 3)
-	for _, symbol := range []string{"USDT", "USDC"} {
-		if selected.scanner(symbol) == nil {
-			continue
-		}
-		precision := 3
-		assets = append(assets, gin.H{"id": symbol, "symbol": symbol, "enabled": operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled, "precision": precision, "min": minUSDTPayment, "max": maxUSDTPayment})
-	}
-	result["assets"], result["asset"], result["precision"] = assets, asset, 3
-
+	result["assets"], result["asset"], result["precision"] = []gin.H{{"id": asset, "symbol": asset, "enabled": operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled, "precision": 6, "min": 1, "max": 999999.99}}, asset, 6
 	if operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled && selected.scanner(asset) != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
 		defer cancel()
-		quote, _, err := chainAssetQuote(ctx, c.GetInt("id"), asset)
+		quote, _, err := chainUSDTQuote(ctx)
 		if err == nil {
 			for key, value := range quote {
 				result[key] = value
@@ -295,7 +245,7 @@ func BEpusdtUSDTNotify(c *gin.Context) {
 		return
 	}
 	if event.Status == 2 {
-		err = model.QueueChainUSDTBEpusdtScan(c.Request.Context(), event)
+		err = model.QueueChainUSDTBEpusdtScan(c.Request.Context(), gateway.ConfirmUSDTNotification, event)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				c.Status(http.StatusNotFound)
@@ -352,25 +302,29 @@ func reconcileChainUSDT(ctx context.Context, networks map[string]chainUSDTNetwor
 		network, ok := networks[id]
 		scanner := network.scanner(order.PaymentAsset())
 		var scanErr error
-		head, knownHead := heads[id]
-		if !ok || scanner == nil {
-			scanErr = fmt.Errorf("USDT %s scanner is not configured", id)
-		} else if !knownHead {
-			head, scanErr = scanner.Finalized(ctx)
-			if scanErr == nil {
-				heads[id] = head
+		if order.FiatCents > 0 {
+			scanErr = reconcileUSDTRecharge(ctx, order, scanner, false)
+		} else {
+			head, knownHead := heads[id]
+			if !ok || scanner == nil {
+				scanErr = fmt.Errorf("USDT %s scanner is not configured", id)
+			} else if !knownHead {
+				head, scanErr = scanner.Finalized(ctx)
+				if scanErr == nil {
+					heads[id] = head
+				}
 			}
-		}
-		through := min(head, order.NextBlock+499)
-		if id == "trc20" {
-			through = min(head, order.NextBlock+chainpay.MaxTRONScanBlocks-1)
-		}
-		var transfers []chainpay.Transfer
-		if scanErr == nil && through >= order.NextBlock {
-			transfers, scanErr = scanner.Transfers(ctx, order.Address, order.NextBlock, through)
-		}
-		if scanErr == nil {
-			scanErr = model.ApplyChainUSDTScan(ctx, order, through, head, transfers)
+			through := min(head, order.NextBlock+499)
+			if id == "trc20" {
+				through = min(head, order.NextBlock+chainpay.MaxTRONScanBlocks-1)
+			}
+			var transfers []chainpay.Transfer
+			if scanErr == nil && through >= order.NextBlock {
+				transfers, scanErr = scanner.Transfers(ctx, order.Address, order.NextBlock, through)
+			}
+			if scanErr == nil {
+				scanErr = model.ApplyChainUSDTScan(ctx, order, through, head, transfers)
+			}
 		}
 		if scanErr != nil {
 			// Persist backoff even when this scan exhausted the shared deadline,

@@ -43,7 +43,6 @@ import { SubscriptionPlanCard } from './subscription-plan-card'
 
 interface AvailablePlansCardProps {
   topupInfo: MyWalletTopupInfo | null
-  previewChain?: boolean
   planSavings?: Map<number, PlanSavings>
   pricingContext?: PlanPricingContext
   comparisonGroup?: string
@@ -69,8 +68,7 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
   const epayEnabled =
     !!props.topupInfo?.enable_online_topup &&
     !!props.topupInfo.pay_methods?.some((method) => method.type === 'alipay')
-  const chainEnabled = !!props.topupInfo?.enable_usdt_topup
-  const onlinePaymentEnabled = epayEnabled || hupijiaoEnabled || chainEnabled
+  const onlinePaymentEnabled = epayEnabled || hupijiaoEnabled
 
   const fetchPlans = useCallback(async () => {
     const [planRes, subRes] = await Promise.all([
@@ -229,9 +227,6 @@ export function AvailablePlansCard(props: AvailablePlansCardProps) {
         selectableGroups={props.pricingContext?.groups}
         enableHupijiao={hupijiaoEnabled}
         enableEpay={epayEnabled}
-        enableChain={chainEnabled}
-        previewChain={props.previewChain}
-        onChainPaid={props.onPurchaseComplete}
         purchaseLimit={
           selectedPlan?.plan?.max_purchase_per_user
             ? Number(selectedPlan.plan.max_purchase_per_user)

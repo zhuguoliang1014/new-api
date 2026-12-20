@@ -282,13 +282,15 @@ it.each([
   }
 )
 
-it('shows the estimated USDT payment in the recharge preview before creating an order', async () => {
+it('shows the CNY principal and two-decimal credit, with the network inline before checkout', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({
     data: {
       success: true,
       data: {
         base_amount: '104.948',
-        credit_usd: '100',
+        credit_usd: '101.5',
+        bonus_usd: '1.50',
+        amount_cny: '100.00',
         market: { asset_cny: '6.67' },
       },
     },
@@ -302,6 +304,8 @@ it('shows the estimated USDT payment in the recharge preview before creating an 
       <RechargeTab
         {...rechargeProps}
         chainPaymentEnabled
+        networks={['bep20', 'erc20', 'polygon', 'arbitrum']}
+        bonusPercent={1.5}
         onChainClick={vi.fn()}
       />
     </QueryClientProvider>
@@ -310,18 +314,30 @@ it('shows the estimated USDT payment in the recharge preview before creating an 
   const preview = screen.getByRole('complementary', {
     name: 'Recharge preview',
   })
-  expect((await within(preview).findAllByText('104.948 USDT'))[0]).toBeVisible()
+  expect(await within(preview).findByText('$101.50')).toBeVisible()
+  expect(within(preview).queryByText(/104\.948/)).not.toBeInTheDocument()
+  expect(screen.getByText('1.5% bonus')).toBeVisible()
+  expect(screen.queryByText(/USDC/)).not.toBeInTheDocument()
+  expect(within(preview).getByText('+$1.50')).toBeVisible()
+  expect(screen.getByRole('radio', { name: 'BSC (BEP20)' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: 'Arbitrum One' })).toBeVisible()
+  expect(screen.queryByText('Refresh network status')).not.toBeInTheDocument()
+  expect(screen.queryByText('Node available')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('spinbutton', { name: 'Custom amount (CNY)' })
+  ).toHaveAttribute('min', '1')
+  expect(screen.getByRole('button', { name: '¥1,000' })).toBeVisible()
   expect(
     within(preview).queryByText('Quoted at checkout')
   ).not.toBeInTheDocument()
   expect(
     within(preview).getByRole('button', {
-      name: /Confirm Payment.*104.948 USDT/,
+      name: /Confirm Payment.*¥100\.00/,
     })
   ).toBeEnabled()
   expect(post).toHaveBeenCalledWith(
     '/api/user/chain-payment/quote',
-    { network: 'bep20', asset: 'USDT', credit_amount: '100' },
+    { network: 'bep20', asset: 'USDT', amount_cny: '100' },
     expect.objectContaining({ signal: expect.any(AbortSignal) })
   )
   expect(
@@ -332,11 +348,16 @@ it('shows the estimated USDT payment in the recharge preview before creating an 
 it('replaces the estimate when the recharge amount changes and blocks checkout while the new quote is pending', async () => {
   let completeQuote: ((value: unknown) => void) | undefined
   vi.spyOn(api, 'post').mockImplementation(async (_url, request) => {
-    if ((request as { credit_amount: string }).credit_amount === '100') {
+    if ((request as { amount_cny: string }).amount_cny === '100') {
       return {
         data: {
           success: true,
-          data: { base_amount: '104.948', credit_usd: '100' },
+          data: {
+            base_amount: '104.948',
+            credit_usd: '101.5',
+            bonus_usd: '1.50',
+            amount_cny: '100.00',
+          },
         },
       }
     }
@@ -354,6 +375,8 @@ it('replaces the estimate when the recharge amount changes and blocks checkout w
         {...rechargeProps}
         topupAmount={amount}
         chainPaymentEnabled
+        networks={['bep20', 'erc20', 'polygon', 'arbitrum']}
+        bonusPercent={1.5}
         onChainClick={onConfirm}
       />
     </QueryClientProvider>
@@ -363,10 +386,11 @@ it('replaces the estimate when the recharge amount changes and blocks checkout w
   const preview = screen.getByRole('complementary', {
     name: 'Recharge preview',
   })
-  expect((await within(preview).findAllByText('104.948 USDT'))[0]).toBeVisible()
+  expect(await within(preview).findByText('$101.50')).toBeVisible()
+  expect(within(preview).queryByText(/104\.948/)).not.toBeInTheDocument()
   result.rerender(view(50))
   await waitFor(() => expect(completeQuote).toBeTypeOf('function'))
-  expect(within(preview).queryByText('104.948 USDT')).not.toBeInTheDocument()
+  expect(within(preview).queryByText('$101.50')).not.toBeInTheDocument()
   expect(
     within(preview).getByRole('button', { name: /Confirm Payment/ })
   ).toBeDisabled()
@@ -374,16 +398,21 @@ it('replaces the estimate when the recharge amount changes and blocks checkout w
     completeQuote?.({
       data: {
         success: true,
-        data: { base_amount: '52.474', credit_usd: '50' },
+        data: {
+          base_amount: '52.474',
+          credit_usd: '50.75',
+          bonus_usd: '0.75',
+          amount_cny: '50.00',
+        },
       },
     })
   })
   const confirm = await within(preview).findByRole('button', {
-    name: /Confirm Payment.*52.474 USDT/,
+    name: /Confirm Payment.*¥50\.00/,
   })
   expect(confirm).toBeEnabled()
   await userEvent.click(confirm)
-  expect(onConfirm).toHaveBeenCalledOnce()
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith(50, 'bep20')
 })
 
 it('shows quote failures and prevents checkout rather than displaying a stale numeric estimate', async () => {
@@ -399,6 +428,8 @@ it('shows quote failures and prevents checkout rather than displaying a stale nu
       <RechargeTab
         {...rechargeProps}
         chainPaymentEnabled
+        networks={['bep20', 'erc20', 'polygon', 'arbitrum']}
+        bonusPercent={1.5}
         onChainClick={vi.fn()}
       />
     </QueryClientProvider>

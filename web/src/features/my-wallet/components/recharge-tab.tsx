@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
 import {
@@ -31,12 +32,17 @@ import {
   type CheckoutPaymentMethod,
 } from '@/features/wallet/components/payment-checkout-controls'
 import { getDiscountLabel } from '@/features/wallet/lib'
+import { getUSDTNetworks } from '@/features/wallet/lib/usdt'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import type { PresetAmount } from '../types'
+import type { PresetAmount, USDTCheckoutNetwork } from '../types'
 import { OnlineRechargePreview } from './online-recharge-preview'
+
+const usdtPresets: PresetAmount[] = [10, 20, 50, 100, 200, 500, 1000].map(
+  (value) => ({ value })
+)
 
 interface RechargeTabProps {
   onlinePaymentEnabled: boolean
@@ -53,7 +59,9 @@ interface RechargeTabProps {
   balanceLoading?: boolean
   paymentLoading: string | null
   onAlipayClick: () => void
-  onChainClick?: () => void
+  onChainClick?: (amount: number, network: USDTCheckoutNetwork) => void
+  bonusPercent?: number
+  networks?: USDTCheckoutNetwork[]
   chainPaymentEnabled?: boolean
   loading?: boolean
 }
@@ -73,19 +81,40 @@ export function RechargeTab(props: RechargeTabProps) {
     selectedAvailable && selectedPaymentMethod
       ? selectedPaymentMethod
       : defaultPaymentMethod
-  const onConfirm = () =>
-    paymentMethod === 'chain' ? props.onChainClick?.() : props.onAlipayClick()
+  const isUSDT = paymentMethod === 'chain'
+  const formId = useId()
+  const networks = getUSDTNetworks(props.networks ?? ['bep20'])
+  const [selectedNetwork, setSelectedNetwork] = useState<string>()
+  const network =
+    networks.find((n) => n.id === selectedNetwork)?.id ?? networks[0]?.id
   const [localAmount, setLocalAmount] = useState(
     props.topupAmount > 0 ? String(props.topupAmount) : ''
   )
-  const step = paymentMethod === 'chain' ? 0.01 : (props.amountStep ?? 1)
-  const belowMin = props.topupAmount > 0 && props.topupAmount < props.minTopup
-  const invalidFraction = step === 1 && !Number.isInteger(props.topupAmount)
+  // The CNY input must not request a discounted Alipay quote or overwrite
+  // the amount when the buyer switches payment methods.
+  const [cnyInput, setCnyInput] = useState<string | null>(null)
+  const cnyText = cnyInput ?? String(props.topupAmount || usdtPresets[0].value)
+  const amount = isUSDT ? Number(cnyText) : props.topupAmount
+  const presets = isUSDT ? usdtPresets : props.presetAmounts
+  const currency = isUSDT ? '¥' : '$'
+  const minTopup = isUSDT ? 1 : props.minTopup
+  const step = isUSDT ? 0.01 : (props.amountStep ?? 1)
+  const belowMin = amount > 0 && amount < minTopup
+  const invalidFraction = isUSDT
+    ? amount > 0 && !/^\d{1,6}(?:\.\d{1,2})?$/.test(cnyText)
+    : step === 1 && !Number.isInteger(amount)
   const disabled =
+    (isUSDT && !network) ||
     belowMin ||
     invalidFraction ||
-    props.topupAmount <= 0 ||
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
     !!props.paymentLoading
+  const onConfirm = () => {
+    if (disabled) return
+    if (!isUSDT) props.onAlipayClick()
+    else if (network) props.onChainClick?.(amount, network)
+  }
 
   useEffect(() => {
     setLocalAmount(props.topupAmount > 0 ? String(props.topupAmount) : '')
@@ -116,20 +145,25 @@ export function RechargeTab(props: RechargeTabProps) {
       <TitledCard
         title={t('Topup Amount')}
         description={
-          paymentMethod === 'chain'
-            ? t('U payment')
-            : t('Pay in CNY (¥), receive USD ($) credit')
+          isUSDT ? undefined : t('Pay in CNY (¥), receive USD ($) credit')
         }
         disableHoverEffect
       >
         <form
+          id={formId}
           onSubmit={(event) => {
             event.preventDefault()
-            if (
-              !disabled &&
-              (!props.calculating || paymentMethod === 'chain') &&
-              (props.paymentAmount > 0 || paymentMethod === 'chain')
-            ) {
+            if (isUSDT) {
+              const submitter = (event.nativeEvent as SubmitEvent).submitter
+              if (
+                submitter instanceof HTMLButtonElement &&
+                !submitter.disabled
+              ) {
+                onConfirm()
+              }
+              return
+            }
+            if (!disabled && !props.calculating && props.paymentAmount > 0) {
               onConfirm()
             }
           }}
@@ -137,29 +171,34 @@ export function RechargeTab(props: RechargeTabProps) {
         >
           <div className='flex flex-col gap-2'>
             <Label htmlFor='topup-amount' className='text-xs'>
-              {t('Custom Amount (USD)')}
+              {isUSDT ? t('Custom amount (CNY)') : t('Custom Amount (USD)')}
             </Label>
             <div className='relative'>
               <span className='text-muted-foreground pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs font-medium'>
-                USD
+                {isUSDT ? 'CNY' : 'USD'}
               </span>
               <Input
                 id='topup-amount'
                 type='number'
                 inputMode='decimal'
                 step={step}
-                min={props.minTopup}
-                value={localAmount}
+                min={minTopup}
+                max={isUSDT ? 999999.99 : undefined}
+                value={isUSDT ? cnyText : localAmount}
                 disabled={!!props.paymentLoading}
                 onChange={(event) => {
                   const value = event.target.value
+                  if (isUSDT) {
+                    setCnyInput(value)
+                    return
+                  }
                   setLocalAmount(value)
                   const amount = Number(value)
                   props.onTopupAmountChange(
                     Number.isFinite(amount) && amount >= 0 ? amount : 0
                   )
                 }}
-                placeholder={String(props.minTopup)}
+                placeholder={String(minTopup)}
                 aria-invalid={belowMin || invalidFraction}
                 className='h-12 pl-12 text-xl font-semibold tabular-nums md:text-xl'
               />
@@ -167,25 +206,30 @@ export function RechargeTab(props: RechargeTabProps) {
             {belowMin && (
               <p className='text-destructive text-xs'>
                 {t('Minimum topup amount: {{amount}}', {
-                  amount: `$${formatNumber(props.minTopup, locale)}`,
+                  amount: `${currency}${formatNumber(minTopup, locale)}`,
                 })}
               </p>
             )}
             {invalidFraction && (
               <p className='text-destructive text-xs'>
-                {t('Enter a whole USD amount.')}
+                {isUSDT
+                  ? t(
+                      'Enter a CNY amount from 1 to 999999.99 with up to two decimal places.'
+                    )
+                  : t('Enter a whole USD amount.')}
               </p>
             )}
           </div>
 
-          {props.presetAmounts.length > 0 && (
+          {presets.length > 0 && (
             <div className='flex flex-col gap-2.5'>
               <span className='text-muted-foreground text-xs font-medium'>
                 {t('Quick amounts')}
               </span>
               <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
-                {props.presetAmounts.map((preset) => {
-                  const selected = props.selectedPreset === preset.value
+                {presets.map((preset) => {
+                  const selected =
+                    (isUSDT ? amount : props.selectedPreset) === preset.value
                   return (
                     <Button
                       key={preset.value}
@@ -193,14 +237,19 @@ export function RechargeTab(props: RechargeTabProps) {
                       variant='outline'
                       aria-pressed={selected}
                       disabled={!!props.paymentLoading}
-                      onClick={() => props.onSelectPreset(preset)}
+                      onClick={() =>
+                        isUSDT
+                          ? setCnyInput(String(preset.value))
+                          : props.onSelectPreset(preset)
+                      }
                       className={cn(
                         'h-12 min-w-0 gap-1.5 rounded-md px-2 text-sm font-semibold tabular-nums',
                         selected &&
                           'border-primary bg-primary/5 hover:bg-primary/5 dark:border-primary dark:bg-primary/10 dark:hover:bg-primary/10'
                       )}
                     >
-                      ${formatNumber(preset.value, locale)}
+                      {currency}
+                      {formatNumber(preset.value, locale)}
                       {(preset.discount ?? 1) < 1 && (
                         <Badge
                           variant='secondary'
@@ -222,15 +271,55 @@ export function RechargeTab(props: RechargeTabProps) {
               onChange={setPaymentMethod}
               alipayEnabled={props.onlinePaymentEnabled}
               chainEnabled={!!props.chainPaymentEnabled}
+              bonusPercent={props.bonusPercent}
               disabled={!!props.paymentLoading}
             />
           </div>
+          {isUSDT && (
+            <div className='space-y-3 border-t pt-4'>
+              <Label>{t('Transfer network')}</Label>
+              <RadioGroup
+                value={network ?? ''}
+                onValueChange={setSelectedNetwork}
+                disabled={!!props.paymentLoading}
+                aria-label={t('Transfer network')}
+                className='grid grid-cols-2 gap-2 lg:grid-cols-2 xl:grid-cols-4'
+              >
+                {networks.map((n) => (
+                  <Label
+                    key={n.id}
+                    className={cn(
+                      'flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-xs',
+                      network === n.id &&
+                        'border-primary bg-primary/5 text-primary'
+                    )}
+                  >
+                    <RadioGroupItem value={n.id} />
+                    <span>
+                      {n.name}
+                      {(n.id === 'bep20' || n.id === 'erc20') &&
+                        ` (${n.label})`}
+                    </span>
+                  </Label>
+                ))}
+              </RadioGroup>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {network
+                  ? t(
+                      'Pay in USDT at the current exchange rate. Use the selected network and send the exact amount shown at checkout.'
+                    )
+                  : t('Recharge paused')}
+              </p>
+            </div>
+          )}
         </form>
       </TitledCard>
       <OnlineRechargePreview
         currentBalance={props.currentBalance}
         balanceLoading={props.balanceLoading}
-        topupAmount={props.topupAmount}
+        topupAmount={amount}
+        network={network}
+        formId={isUSDT ? formId : undefined}
         paymentAmount={props.paymentAmount}
         calculating={props.calculating}
         processing={!!props.paymentLoading}

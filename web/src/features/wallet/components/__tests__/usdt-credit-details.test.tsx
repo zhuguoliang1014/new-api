@@ -23,68 +23,52 @@ import { expect, it } from 'vitest'
 
 import { USDTCreditDetails } from '../usdt-credit-details'
 
-it.each([
-  ['zhCN', '0.001', '$0.006658'],
-  ['zhTW', '0.001', '$0.006658'],
-  ['en', '0.001', '$0.006658'],
-  ['fr', '0,001', '0,006658'],
-  ['ja', '0.001', '$0.006658'],
-  ['ru', '0,001', '0,006658'],
-  ['vi', '0,001', '0,006658'],
-  ['invalid_locale!', '0.001', '$0.006658'],
-])(
-  'preserves USDT minimum and six decimal credit for locale %s',
-  async (language, minimum, credit) => {
+const credit = { amount_cny: '25.01', credit_usd: '25.39', bonus_usd: '0.38' }
+
+it.each(['zhCN', 'zhTW', 'en', 'fr', 'ja', 'ru', 'vi', 'invalid_locale!'])(
+  'displays the locked CNY principal, USD bonus and total in %s',
+  async (language) => {
     const i18n = createInstance()
     await i18n
       .use(initReactI18next)
       .init({ lng: language, fallbackLng: false, resources: {} })
     render(
       <I18nextProvider i18n={i18n}>
-        <USDTCreditDetails
-          rate={6.658}
-          min={0.001}
-          max={1000}
-          estimate={0.006658}
-          updatedAt={0}
-          locked
-          preview={false}
-        />
+        <dl>
+          <USDTCreditDetails credit={credit} />
+        </dl>
       </I18nextProvider>
     )
-    expect(screen.getByText(minimum, { selector: 'dd' })).toBeVisible()
+    const sep = ['fr', 'ru', 'vi'].includes(language) ? ',' : '.'
     expect(
       screen.getByText(
-        new RegExp(credit.replaceAll('$', '\\$').replaceAll('.', '\\.')),
-        { selector: 'dd' }
+        (_, el) =>
+          el?.tagName === 'DD' && !!el.textContent?.includes(`25${sep}01`)
       )
     ).toBeVisible()
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'DD' && !!el.textContent?.includes(`0${sep}38`)
+      )
+    ).toHaveTextContent(/^\+/)
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'DD' && !!el.textContent?.includes(`25${sep}39`)
+      )
+    ).toBeVisible()
+    await act(() => i18n.changeLanguage('fr'))
+    expect(screen.getByText(/25,39/)).toBeVisible()
   }
 )
 
-it('updates deposit and credit decimal separators when the language changes', async () => {
-  const i18n = createInstance()
-  await i18n.use(initReactI18next).init({
-    lng: 'en',
-    fallbackLng: false,
-    resources: { en: { translation: {} }, fr: { translation: {} } },
-  })
+it('does not invent a bonus for historical orders', () => {
   render(
-    <I18nextProvider i18n={i18n}>
-      <USDTCreditDetails
-        rate={6.658}
-        min={0.001}
-        max={1000}
-        estimate={0.006658}
-        updatedAt={0}
-        locked
-        preview={false}
-      />
-    </I18nextProvider>
+    <dl>
+      <USDTCreditDetails credit={{ credit_usd: '100' }} />
+    </dl>
   )
-  expect(screen.getByText('0.001', { selector: 'dd' })).toBeVisible()
-  expect(screen.getByText('$0.006658')).toBeVisible()
-  await act(() => i18n.changeLanguage('fr'))
-  expect(screen.getByText('0,001', { selector: 'dd' })).toBeVisible()
-  expect(screen.getByText(/0,006658/, { selector: 'dd' })).toBeVisible()
+  expect(screen.getByText(/100/)).toBeVisible()
+  expect(screen.queryByText(/1.5/)).not.toBeInTheDocument()
 })
