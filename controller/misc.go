@@ -53,7 +53,7 @@ func GetStatus(c *gin.Context) {
 	data := gin.H{
 		"version":               common.Version,
 		"desktop_authorization": true,
-		"desktop_version":       "0.1.6",
+		"desktop_version":       "0.1.7",
 		"desktop_endpoint_ratios": gin.H{
 			"direct":    endpoint_setting.Resolve("us.aiproxycode.com", now).Multiplier(),
 			"optimized": endpoint_setting.Resolve("api.aiproxycode.com", now).Multiplier(),
