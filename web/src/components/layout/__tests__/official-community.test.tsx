@@ -53,9 +53,11 @@ it('opens a centered community dialog from the keyboard with the official QQ gro
   expect(dialog).toHaveClass('left-1/2', '-translate-x-1/2', '-translate-y-1/2')
   expect(dialog).toHaveClass('max-w-[calc(100%-2rem)]', 'sm:max-w-[480px]')
   const qq = within(dialog).getByRole('region', { name: 'QQ Group' })
-  expect(
-    within(qq).getByRole('img', { name: 'QQ group QR code' })
-  ).toBeVisible()
+  const qr = within(qq).getByRole('img', { name: 'QQ group QR code' })
+  expect(qr).toBeVisible()
+  expect(qr.getAttribute('src')).toMatch(
+    /^\/assets\/community\/qq-group-qr-[a-f0-9]{12}\.png$/
+  )
   expect(within(qq).getByText('1077497090')).toBeVisible()
   expect(
     within(qq).getByText('Scan with QQ or search for the group number.')

@@ -20,11 +20,12 @@ import { Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { IconWeChat } from '@/assets/brand-icons/icon-wechat'
-import qqGroupQr from '@/assets/community/qq-group-qr.png'
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 
+// Serve community images through the site's public /assets route.
+const QQ_GROUP_QR = '/assets/community/qq-group-qr-7b6efafaa4aa.png'
 const QQ_GROUP_NUMBER = '1077497090'
 const WECHAT_ID = 'ls587657'
 const WECHAT_NOTE = 'aiproxy'
@@ -84,7 +85,7 @@ export function OfficialCommunity() {
         <div className='relative size-40 max-w-full overflow-hidden rounded-xl border border-sky-100 bg-white sm:size-44 dark:border-sky-800'>
           {/* Show the square scan area from the original QQ invite poster. */}
           <img
-            src={qqGroupQr}
+            src={QQ_GROUP_QR}
             alt={t('QQ group QR code')}
             width={1284}
             height={2289}
