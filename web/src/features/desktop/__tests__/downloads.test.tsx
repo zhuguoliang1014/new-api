@@ -21,6 +21,8 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { ThemeProvider } from '@/context/theme-provider'
+
 import { DesktopDownloads } from '..'
 
 const state = vi.hoisted(() => ({
@@ -210,3 +212,26 @@ it('copies the complete Codex example with its skill prefix, without running it'
   expect(await navigator.clipboard.readText()).toBe(example.textContent)
   expect(screen.getByRole('button', { name: 'Copied' })).toBeVisible()
 })
+
+it.each(['light', 'dark'] as const)(
+  'serves both %s previews from the public assets route, not the external static directory',
+  async (mode) => {
+    const user = userEvent.setup()
+    render(
+      <ThemeProvider defaultTheme={mode}>
+        <DesktopDownloads />
+      </ThemeProvider>
+    )
+    const models = within(screen.getByRole('tabpanel', { name: 'Model setup' }))
+    expect(models.getByRole('img').getAttribute('src')).toMatch(
+      new RegExp(`^/assets/desktop/models-${mode}-[a-f0-9]{12}\\.webp$`)
+    )
+    await user.click(screen.getByRole('tab', { name: 'Skills library' }))
+    const skills = within(
+      screen.getByRole('tabpanel', { name: 'Skills library' })
+    )
+    expect(skills.getByRole('img').getAttribute('src')).toMatch(
+      new RegExp(`^/assets/desktop/skills-${mode}-[a-f0-9]{12}\\.webp$`)
+    )
+  }
+)

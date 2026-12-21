@@ -23,10 +23,12 @@ import { Mockup } from '@/components/layout/components/mockup'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTheme } from '@/context/theme-provider'
 
-import modelsDark from './assets/models-dark.webp'
-import modelsLight from './assets/models-light.webp'
-import skillsDark from './assets/skills-dark.webp'
-import skillsLight from './assets/skills-light.webp'
+// The public site reserves /static/image for separately hosted files.
+// Use the app-served /assets route with content hashes for immutable previews.
+const modelsDark = '/assets/desktop/models-dark-7a125ecbea84.webp'
+const modelsLight = '/assets/desktop/models-light-9aac8d39f028.webp'
+const skillsDark = '/assets/desktop/skills-dark-d3a543337257.webp'
+const skillsLight = '/assets/desktop/skills-light-4b352c16bd83.webp'
 
 export function DesktopPreview() {
   const { t } = useTranslation()
