@@ -302,6 +302,13 @@ func TestHupijiaoSubscriptionPollingRecoversLivePayment(t *testing.T) {
 		assert.Equal(t, http.StatusOK, recorder.Code)
 		assert.Contains(t, recorder.Body.String(), `"paid":true`)
 	}
+	var settled model.SubscriptionOrder
+	require.NoError(t, db.Where("trade_no = ?", order.TradeNo).First(&settled).Error)
+	var receipt struct {
+		TotalFee string `json:"total_fee"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(settled.ProviderPayload, &receipt))
+	require.Equal(t, "20", receipt.TotalFee)
 	var count int64
 	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", user.Id).Count(&count).Error)
 	assert.EqualValues(t, 1, count)

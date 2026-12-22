@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { Finance } from '@/features/finance'
 import { hasPermission } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -27,6 +26,9 @@ export const Route = createFileRoute('/_authenticated/finance/')({
     if (!hasPermission(useAuthStore.getState().auth.user, 'finance', 'read')) {
       throw redirect({ to: '/403' })
     }
+    throw redirect({
+      href: 'https://hub.aiproxycode.com/',
+      reloadDocument: true,
+    })
   },
-  component: Finance,
 })

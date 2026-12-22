@@ -17,14 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
-import {
-  Megaphone,
-  Receipt,
-  ScrollText,
-  Wallet,
-  Landmark,
-  Users,
-} from 'lucide-react'
+import { Megaphone, Receipt, ScrollText, Wallet, Users } from 'lucide-react'
 
 import type { NavItem, SidebarData } from '@/components/layout/types'
 import { LOCAL_CONFIG } from '@/lib/local-config'
@@ -59,11 +52,6 @@ function getLocalAdminItems(t: TFunction): NavItem[] {
       title: t('Order History'),
       url: '/all-orders',
       icon: ScrollText,
-    },
-    {
-      title: t('Financial management'),
-      url: '/finance',
-      icon: Landmark,
     },
   ]
 }

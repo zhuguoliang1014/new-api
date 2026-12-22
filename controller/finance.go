@@ -1,17 +1,11 @@
 package controller
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,71 +16,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	sub2FinanceWebhookSecretEnv  = "SUB2API_FINANCE_WEBHOOK_SECRET"
-	sub2FinanceWebhookSecretFile = "/data/.payment-secrets/sub2-finance"
-	sub2FinanceWebhookMaxSkew    = 5 * time.Minute
-	sub2FinanceWebhookMaxBody    = 16 << 10
-)
-
-type sub2FinancePaymentRequest struct {
-	OrderID         string `json:"order_id"`
-	ProviderTradeNo string `json:"provider_trade_no"`
-	Business        string `json:"business"`
-	AmountCents     int64  `json:"amount_cents"`
-	PaidAt          int64  `json:"paid_at"`
-}
-
-// ReceiveSub2FinancePayment accepts a timestamped HMAC-signed payment event.
-// POST /api/finance/external/sub2api
-func ReceiveSub2FinancePayment(c *gin.Context) {
-	secret, override := os.LookupEnv(sub2FinanceWebhookSecretEnv)
-	if !override {
-		// Both the web and maintenance containers mount this private data directory.
-		if data, err := os.ReadFile(sub2FinanceWebhookSecretFile); err == nil {
-			secret = string(data)
-		}
-	}
-	secret = strings.TrimSpace(secret)
-	if len(secret) < 32 {
-		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Sub2API finance callback is not configured"))
-		return
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sub2FinanceWebhookMaxBody)
-	body, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid payment notification"))
-		return
-	}
-	timestamp, err := strconv.ParseInt(c.GetHeader("X-Sub2-Timestamp"), 10, 64)
-	now := time.Now().Unix()
-	skew := int64(sub2FinanceWebhookMaxSkew / time.Second)
-	if err != nil || timestamp < now-skew || timestamp > now+skew ||
-		len(c.Request.Header.Values("X-Sub2-Timestamp")) != 1 || len(c.Request.Header.Values("X-Sub2-Signature")) != 1 {
-		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Invalid payment notification signature"))
-		return
-	}
-	provided, err := hex.DecodeString(strings.TrimSpace(c.GetHeader("X-Sub2-Signature")))
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = fmt.Fprintf(mac, "%d\n", timestamp)
-	_, _ = mac.Write(body)
-	if err != nil || !hmac.Equal(provided, mac.Sum(nil)) {
-		common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage("Invalid payment notification signature"))
-		return
-	}
-	var request sub2FinancePaymentRequest
-	if err := common.Unmarshal(body, &request); err != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid payment notification"))
-		return
-	}
-	added, err := model.RecordSub2FinancePayment(request.OrderID, request.ProviderTradeNo, request.Business, request.AmountCents, request.PaidAt)
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"added": added})
-}
-
 func financeFailure(c *gin.Context, err error) {
 	var invalid model.FinanceValidationError
 	if errors.As(err, &invalid) {
@@ -96,15 +25,6 @@ func financeFailure(c *gin.Context, err error) {
 	} else {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Unable to process financial records"))
 	}
-}
-
-func financeDecode(c *gin.Context, input any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-	if err := common.DecodeJson(c.Request.Body, input); err != nil {
-		common.ApiErrorStatus(c, 400, common.NewMessage("Invalid financial request"))
-		return false
-	}
-	return true
 }
 
 func financeID(c *gin.Context) (int, bool) {
@@ -160,128 +80,6 @@ func ListFinanceEntries(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"items": rows, "total": total, "page": f.Page, "page_size": f.PageSize})
 }
 
-func SyncFinanceIncome(c *gin.Context) {
-	added, err := model.SyncFinanceIncome(c.GetInt("id"))
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"added": added})
-}
-
-func SaveFinanceEntry(c *gin.Context) {
-	var input model.FinanceInput
-	if !financeDecode(c, &input) {
-		return
-	}
-	id := 0
-	if c.Param("id") != "" {
-		var ok bool
-		id, ok = financeID(c)
-		if !ok {
-			return
-		}
-	}
-	entry, err := model.SaveFinanceEntry(id, c.GetInt("id"), input)
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, entry)
-}
-
-func VoidFinanceEntry(c *gin.Context) {
-	id, ok := financeID(c)
-	if !ok {
-		return
-	}
-	var input struct {
-		Version int    `json:"version"`
-		Reason  string `json:"reason"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	if err := model.VoidFinanceEntry(id, c.GetInt("id"), input.Version, input.Reason); err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
-func ReconcileFinanceEntry(c *gin.Context) {
-	id, ok := financeID(c)
-	if !ok {
-		return
-	}
-	var input struct {
-		Version int    `json:"version"`
-		Amount  int64  `json:"amount_cents"`
-		Fee     int64  `json:"fee_cents"`
-		Date    string `json:"date"`
-		Reason  string `json:"reason"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	if err := model.ReconcileFinanceEntry(id, c.GetInt("id"), input.Version, input.Amount, input.Fee, input.Date, input.Reason); err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
-func AddFinanceRule(c *gin.Context) {
-	var input model.FinanceRule
-	if !financeDecode(c, &input) {
-		return
-	}
-	if err := model.AddFinanceRule(input, c.GetInt("id")); err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
-func SaveFinanceCategory(c *gin.Context) {
-	var input struct {
-		Name    string `json:"name"`
-		Enabled bool   `json:"enabled"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	id := 0
-	if c.Param("id") != "" {
-		var ok bool
-		id, ok = financeID(c)
-		if !ok {
-			return
-		}
-	}
-	if err := model.SaveFinanceCategory(id, c.GetInt("id"), input.Name, input.Enabled); err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
-func SetFinancePeriod(c *gin.Context) {
-	var input struct {
-		Month  string `json:"month"`
-		Locked bool   `json:"locked"`
-		Reason string `json:"reason"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	if err := model.SetFinancePeriod(input.Month, input.Locked, c.GetInt("id"), input.Reason); err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
 func GetFinanceEntryDetails(c *gin.Context) {
 	id, ok := financeID(c)
 	if !ok {
@@ -305,41 +103,6 @@ func GetFinanceEntryDetails(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"entry": entry, "audits": audits, "attachments": attachments})
 }
 
-func UploadFinanceAttachment(c *gin.Context) {
-	id, ok := financeID(c)
-	if !ok {
-		return
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, (3<<20)+8192)
-	file, header, err := c.Request.FormFile("file")
-	if err != nil {
-		common.ApiErrorStatus(c, 400, common.NewMessage("Select a receipt image or PDF under 3 MB"))
-		return
-	}
-	defer file.Close()
-	if c.Request.MultipartForm != nil {
-		defer c.Request.MultipartForm.RemoveAll()
-	}
-	data, err := io.ReadAll(io.LimitReader(file, (3<<20)+1))
-	if err != nil || len(data) > 3<<20 {
-		common.ApiErrorStatus(c, 400, common.NewMessage("Select a receipt image or PDF under 3 MB"))
-		return
-	}
-	contentType := http.DetectContentType(data)
-	switch contentType {
-	case "image/png", "image/jpeg", "image/webp", "application/pdf":
-	default:
-		common.ApiErrorStatus(c, 400, common.NewMessage("Select a receipt image or PDF under 3 MB"))
-		return
-	}
-	attachment, err := model.AddFinanceAttachment(id, c.GetInt("id"), filepath.Base(header.Filename), contentType, data)
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, attachment)
-}
-
 func DownloadFinanceAttachment(c *gin.Context) {
 	id, ok := financeID(c)
 	if !ok {
@@ -353,37 +116,6 @@ func DownloadFinanceAttachment(c *gin.Context) {
 	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": attachment.Name}))
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Data(200, attachment.MIME, attachment.Content)
-}
-
-func PreviewFinanceImport(c *gin.Context) {
-	var input struct {
-		Rows []model.FinanceInput `json:"rows"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	preview, err := model.PreviewFinanceImport(input.Rows)
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, preview)
-}
-
-func CommitFinanceImport(c *gin.Context) {
-	var input struct {
-		Rows []model.FinanceInput `json:"rows"`
-		Hash string               `json:"hash"`
-	}
-	if !financeDecode(c, &input) {
-		return
-	}
-	added, err := model.CommitFinanceImport(input.Rows, input.Hash, c.GetInt("id"))
-	if err != nil {
-		financeFailure(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"added": added})
 }
 
 // Prefix text which spreadsheet programs might interpret as formulas.

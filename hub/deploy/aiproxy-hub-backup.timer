@@ -1,0 +1,7 @@
+[Unit]
+Description=Hourly AiProxy Hub ledger backup
+[Timer]
+OnCalendar=*-*-* *:17:00
+Persistent=true
+[Install]
+WantedBy=timers.target

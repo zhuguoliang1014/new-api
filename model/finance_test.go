@@ -1,8 +1,10 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -345,4 +347,63 @@ func TestFinanceCentsRejectsLossyValues(t *testing.T) {
 	got, err := FinanceCents("10.06")
 	require.NoError(t, err)
 	assert.Equal(t, int64(1006), got)
+}
+
+// Test-only writer to exercise archived pre-Hub receipts. No production callback accepts these.
+var sub2FinanceIdentifier = regexp.MustCompile("^[a-zA-Z0-9_.-]+$")
+
+// RecordSub2FinancePayment records one income entry for a signed Sub2API receipt.
+func RecordSub2FinancePayment(orderID, providerTradeNo, business string, amountCents, paidAt int64) (bool, error) {
+	if len(orderID) > 64 || !sub2FinanceIdentifier.MatchString(orderID) ||
+		len(providerTradeNo) > 128 || !sub2FinanceIdentifier.MatchString(providerTradeNo) ||
+		amountCents <= 0 || amountCents > financeMaxCents || paidAt <= 0 ||
+		(business != "topup" && business != "subscription") {
+		return false, financeInvalid("Invalid Sub2API payment notification")
+	}
+	now := time.Now()
+	date := time.Unix(paidAt, 0).In(financeZone)
+	month := date.Format("2006-01")
+	if month < FinanceStartMonth || paidAt > now.Add(5*time.Minute).Unix() {
+		return false, financeInvalid("Invalid Sub2API payment date")
+	}
+	sourceRef := "sub2api:" + orderID
+	entryKey := financePaymentKey("sub2api:hupijiao:" + providerTradeNo)
+	const provider = "sub2api_hupijiao"
+	added := false
+	err := financeWrite(func(tx *gorm.DB) error {
+		var existing FinanceEntry
+		switch err := tx.Where("entry_key = ? OR source_ref = ?", entryKey, sourceRef).Take(&existing).Error; {
+		case err == nil:
+			// Reconciliation can change the ledger date and fee; a retry must not undo those edits.
+			if existing.EntryKey == entryKey && existing.SourceRef == sourceRef &&
+				existing.Source == "payment" && existing.Provider == provider &&
+				existing.Business == business && existing.AmountCents == amountCents {
+				return nil
+			}
+			return financeInvalid("Sub2API payment reference was already recorded with different data")
+		case !errors.Is(err, gorm.ErrRecordNotFound):
+			return err
+		}
+		if err := financeOpen(tx, month); err != nil {
+			return err
+		}
+		var rules []FinanceRule
+		if err := tx.Order("effective ASC, id ASC").Find(&rules).Error; err != nil {
+			return err
+		}
+		entry := FinanceEntry{
+			EntryKey: entryKey, Kind: "income", Month: month, Date: date.Format("2006-01-02"),
+			AmountCents: amountCents, Currency: "CNY", Method: PaymentMethodAlipay, Provider: provider,
+			Business: business, Source: "payment", SourceRef: sourceRef, Version: 1,
+			Note:      "Sub2API Hupijiao order " + orderID + "; provider trade " + providerTradeNo,
+			CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+		}
+		entry.estimatePaymentFee(rules)
+		if err := tx.Create(&entry).Error; err != nil {
+			return err
+		}
+		added = true
+		return nil
+	})
+	return added, err
 }

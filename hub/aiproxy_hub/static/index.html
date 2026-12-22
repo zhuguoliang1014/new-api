@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>AiProxy Hub · 经营概览</title>
+    <link rel="icon" href="/assets/mark.svg" />
+    <link rel="stylesheet" href="/assets/hub.css" />
+    <script type="module" src="/assets/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="shell top">
+        <a class="brand" href="#home"
+          ><img width="34" height="34" alt="" src="/assets/mark.svg" />AiProxy<span>Hub</span></a
+        >
+        <nav aria-label="工作区"></nav>
+        <div class="profile"><span id="mode"></span><span class="avatar" id="avatar"></span><button class="link" id="logout" hidden>退出</button></div>
+      </div>
+    </header>
+    <main class="shell">
+      <div class="heading">
+        <div>
+          <h1>经营概览</h1>
+          <div id="sync" class="sub" aria-live="polite">正在读取账本…</div>
+        </div>
+        <div class="bar">
+          <div class="tabs range">
+            <button data-range="1">今日</button
+            ><button data-range="7" class="active">近 7 天</button
+            ><button data-range="30">近 30 天</button><button data-range="month">本月</button>
+          </div>
+          <button id="dates"></button
+          ><button id="refresh" title="刷新页面数据" aria-label="刷新页面数据"></button
+          ><button id="export"></button>
+        </div>
+      </div>
+      <div id="content" aria-live="polite"><div class="card empty">正在核对两端消耗…</div></div>
+    </main>
+    <dialog aria-labelledby="modalTitle">
+      <form id="modal">
+        <div class="between">
+          <h2 id="modalTitle"></h2>
+          <button id="close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="fields"></div>
+        <div role="alert" id="error"></div>
+        <div class="actions">
+          <button type="button" id="cancel">取消</button
+          ><button class="primary" type="submit" id="submit">确定</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

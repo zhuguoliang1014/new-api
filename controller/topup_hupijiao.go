@@ -616,7 +616,7 @@ func reconcileHupijiaoOrder(ctx context.Context, topUp *model.TopUp, source stri
 	if !status.Paid {
 		return false, nil
 	}
-	payload, err := common.Marshal(map[string]string{"source": source, "open_order_id": status.OpenOrderId})
+	payload, err := common.Marshal(map[string]string{"source": source, "open_order_id": status.OpenOrderId, "total_fee": strconv.FormatFloat(status.Amount, 'f', -1, 64)})
 	if err != nil {
 		return false, err
 	}

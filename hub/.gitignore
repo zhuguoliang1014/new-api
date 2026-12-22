@@ -1,0 +1,13 @@
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.db*
+*.sqlite*
+*.env*
+*.pem
+*.key
+.DS_Store
+*.token
+operators.json
+admin.hash

@@ -21,8 +21,12 @@ import (
 // accessTokenExemptRoutes are /api routes that never reach dashboard
 // authentication, so a personal access token has no rule to satisfy there.
 var accessTokenExemptRoutes = []string{
-	// Machine-to-machine, authenticated only by a dedicated payment HMAC.
-	"POST /api/finance/external/sub2api",
+	// Dedicated read-only Hub machine credential. Dashboard tokens are not accepted.
+	"GET /api/finance/feed/usage",
+	"GET /api/finance/feed/payments",
+	"GET /api/finance/feed/report",
+	"GET /api/finance/feed/entries",
+
 	// Anonymous pages and setup.
 	"GET /api/setup",
 	"POST /api/setup",
@@ -119,6 +123,14 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		if !exempt[key] {
 			panel[key] = true
 		}
+	}
+	for route := range registered {
+		if strings.Contains(route, " /api/finance/") {
+			require.True(t, strings.HasPrefix(route, "GET "), route)
+		}
+	}
+	for _, path := range []string{"usage", "payments"} {
+		require.True(t, registered["GET /api/finance/hub/"+path])
 	}
 	for _, key := range accessTokenExemptRoutes {
 		assert.True(t, registered[key], "exempt route %s is no longer registered", key)
