@@ -128,7 +128,11 @@ def sub_days(rows, start, end):
             )
         # Trend may be cached or truncated. Never present an unverified subtotal as the daily total.
         delta = number(summary["actual"]) - sum((number(i["amount"]) for i in items), ZERO)
-        matched = sum(i["requests"] for i in items) == summary["requests"] and delta == 0
+        matched = (
+            len({i["uid"] for i in items}) == len(items)
+            and sum(i["requests"] for i in items) == summary["requests"]
+            and delta == 0
+        )
         if not matched:
             for item in items:
                 item.update(quality="unknown", reason="mismatch")
@@ -137,6 +141,7 @@ def sub_days(rows, start, end):
             matched=matched,
             requests=summary["requests"],
             actual=str(summary["actual"]),
+            account_requests=summary.get("account_requests", summary["requests"]),
             account=None if summary["account"] is None else format(number(summary["account"]), "f"),
             admins=sorted(k for k, v in roles.items() if v["role"] == "admin"),
         )

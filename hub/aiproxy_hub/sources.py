@@ -137,23 +137,50 @@ def sub2(start=None, end=None, *, payments=True):
         return records
     for row in pages("sub2", "users", include_subscriptions="false"):
         emit("role", user_id=row["id"], role=row["role"], name=row.get("username", ""))
-    params = dict(start_date=start, end_date=end, timezone="Asia/Shanghai")
-    result = get(
-        "sub2", "dashboard/users-trend", **params, granularity="day", metric="actual_cost", limit=10000
-    )
-    if result["start_date"] != str(start) or result["end_date"] != str(end):
-        raise RuntimeError("Wrong usage date range")
-    for item in result["trend"] or []:
-        emit("usage", **{k: item[k] for k in ("date", "user_id", "actual_cost", "requests")})
+    # Historical days must agree with independent stats. For the moving day,
+    # users-ranking computes each user's cost and both full totals in one SQL
+    # snapshot, before applying LIMIT. Validate even when the ranking is capped.
+    current = today()
+    closed_end = min(end, current - timedelta(days=1))
+    if start <= closed_end:
+        params = dict(start_date=start, end_date=closed_end, timezone="Asia/Shanghai")
+        result = get(
+            "sub2",
+            "dashboard/users-trend",
+            **params,
+            granularity="day",
+            metric="actual_cost",
+            limit=10000,
+        )
+        if result["start_date"] != str(start) or result["end_date"] != str(closed_end):
+            raise RuntimeError("Wrong usage date range")
+        for item in result["trend"] or []:
+            if not str(start) <= item["date"] <= str(closed_end):
+                raise RuntimeError("Unexpected date in historical usage")
+            emit("usage", **{k: item[k] for k in ("date", "user_id", "actual_cost", "requests")})
     day = start
     while day <= end:
-        stats = get("sub2", "usage/stats", start_date=day, end_date=day, timezone="Asia/Shanghai")
+        params = dict(start_date=day, end_date=day, timezone="Asia/Shanghai")
+        if day == current:
+            totals = get("sub2", "dashboard/users-ranking", **params, limit=50)
+            if totals["start_date"] != str(day) or totals["end_date"] != str(day):
+                raise RuntimeError("Wrong ranking day")
+            for item in totals["ranking"] or []:
+                emit(
+                    "usage",
+                    date=str(day),
+                    **{k: item[k] for k in ("user_id", "actual_cost", "requests")},
+                )
+            stats = get("sub2", "usage/stats", **params, nocache="true")
+        else:
+            stats = totals = get("sub2", "usage/stats", **params, nocache="true")
         emit(
             "stats",
             day=str(day),
-            requests=stats["total_requests"],
-            actual=stats["total_actual_cost"],
+            requests=totals["total_requests"],
+            actual=totals["total_actual_cost"],
             account=stats.get("total_account_cost"),
+            account_requests=stats["total_requests"],
         )
         day += timedelta(days=1)
         time.sleep(0.18)

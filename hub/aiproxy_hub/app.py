@@ -187,6 +187,8 @@ def create_app(engine, keys, *, port=None, operators=None, password_hash=None):
                     sub_at=sub_at,
                     admins=(sub or {}).get("admins", []),
                     sub_actual=(sub or {}).get("actual"),
+                    sub_requests=(sub or {}).get("requests"),
+                    account_requests=(sub or {}).get("account_requests"),
                     unit=(new or {}).get("unit"),
                 )
             )

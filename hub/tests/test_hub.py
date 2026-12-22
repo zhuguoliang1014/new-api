@@ -560,3 +560,44 @@ def test_browser_operator_session(tmp_path, monkeypatch):
         assert client.get("/", base_url=HOST).status_code == 200
     clock += 30
     assert client.get("/api/report", base_url=HOST).status_code == 401
+
+
+def test_live_usage_uses_one_snapshot_and_rejects_truncation(monkeypatch):
+    day = today()
+    rank = [
+        dict(user_id=1, actual_cost=Decimal("2.001"), requests=2),
+        dict(user_id=7, actual_cost=Decimal("3.01"), requests=1),
+    ]
+
+    def api(src, path, **kwargs):
+        assert src == "sub2"
+        if path == "dashboard/stats":
+            return {}
+        if path == "users":
+            return {"total": 2, "items": [dict(id=1, role="admin"), dict(id=7, role="user")]}
+        if path == "dashboard/users-ranking":
+            return dict(
+                start_date=str(day),
+                end_date=str(day),
+                ranking=rank,
+                total_requests=3,
+                total_actual_cost=Decimal("5.011"),
+            )
+        assert path == "usage/stats" and kwargs["nocache"] == "true"
+        return dict(
+            total_requests=4, total_actual_cost=Decimal("9.011"), total_account_cost=Decimal("0.5")
+        )
+
+    monkeypatch.setattr(sources, "get", api)
+    monkeypatch.setattr(sources.time, "sleep", lambda _: None)
+
+    def snapshot():
+        return sub_days(sources.sub2(day, day, payments=False), day, day)[str(day)]
+
+    record = snapshot()
+    assert record["matched"] and record["requests"] == 3 and record["account_requests"] == 4
+    assert Decimal(usage_summary(None, record)["direct"]) == Decimal("3.01")
+    rank.pop()
+    assert not snapshot()["matched"]
+    rank.append(dict(user_id=1, actual_cost=Decimal("3.01"), requests=1))
+    assert not snapshot()["matched"]

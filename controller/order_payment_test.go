@@ -71,6 +71,15 @@ func TestOrderActionsAdminRequiresProviderProof(t *testing.T) {
 			} else {
 				assert.Equal(t, common.TopUpStatusSuccess, saved.Status)
 				if tc.subscription {
+					settled := model.GetSubscriptionOrderByTradeNo(order.TradeNo)
+					require.NotNil(t, settled)
+					var proof struct {
+						Fee    string `json:"total_fee"`
+						OpenID string `json:"open_order_id"`
+					}
+					require.NoError(t, common.UnmarshalJsonStr(settled.ProviderPayload, &proof))
+					require.Equal(t, tc.amount, proof.Fee)
+					require.Equal(t, order.OpenOrderId, proof.OpenID)
 					var count int64
 					require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", user.Id).Count(&count).Error)
 					assert.EqualValues(t, 1, count)

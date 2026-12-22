@@ -39,7 +39,7 @@ func verifyOrderPayment(ctx context.Context, order *model.TopUp, source string) 
 		if math.IsNaN(order.Money) || math.IsInf(order.Money, 0) || order.Money <= 0 || math.Abs(status.Amount-order.Money) > 0.010000001 {
 			return false, fmt.Errorf("支付平台金额与订单不匹配")
 		}
-		payload, err := common.Marshal(map[string]string{"source": source, "open_order_id": status.OpenOrderId})
+		payload, err := status.receiptPayload(source)
 		if err != nil {
 			return false, err
 		}

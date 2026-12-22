@@ -514,6 +514,15 @@ type hupijiaoOrderStatusResult struct {
 	OpenOrderId string
 }
 
+// Keep provider-confirmed amounts for both automatic and operator-initiated checks.
+func (status *hupijiaoOrderStatusResult) receiptPayload(source string) ([]byte, error) {
+	return common.Marshal(map[string]string{
+		"source":        source,
+		"open_order_id": status.OpenOrderId,
+		"total_fee":     strconv.FormatFloat(status.Amount, 'f', -1, 64),
+	})
+}
+
 // queryHupijiaoOrderStatus 调用虎皮椒API查询订单状态
 // 注意：必须使用 openid (虎皮椒返回的订单ID) 而不是 trade_order_id
 func queryHupijiaoOrderStatus(ctx context.Context, openid string) (*hupijiaoOrderStatusResult, error) {
@@ -616,7 +625,7 @@ func reconcileHupijiaoOrder(ctx context.Context, topUp *model.TopUp, source stri
 	if !status.Paid {
 		return false, nil
 	}
-	payload, err := common.Marshal(map[string]string{"source": source, "open_order_id": status.OpenOrderId, "total_fee": strconv.FormatFloat(status.Amount, 'f', -1, 64)})
+	payload, err := status.receiptPayload(source)
 	if err != nil {
 		return false, err
 	}
