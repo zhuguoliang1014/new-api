@@ -24,7 +24,7 @@ import (
 // accessTokenExemptRoutes are /api routes that never reach dashboard
 // authentication, so a personal access token has no rule to satisfy there.
 var accessTokenExemptRoutes = []string{
-	// Dedicated read-only Hub machine credential. Dashboard tokens are not accepted.
+	// Dedicated read-only finance service credential. Dashboard tokens are not accepted.
 	"GET /api/finance/feed/usage",
 	"GET /api/finance/feed/payments",
 	"GET /api/finance/feed/report",
@@ -133,7 +133,7 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"usage", "payments"} {
-		require.True(t, registered["GET /api/finance/hub/"+path])
+		require.True(t, registered["GET /api/finance/"+path])
 	}
 	for _, key := range accessTokenExemptRoutes {
 		assert.True(t, registered[key], "exempt route %s is no longer registered", key)

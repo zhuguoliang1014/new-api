@@ -12,16 +12,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// HubUsage contains only aggregated settlement facts. Raw request metadata,
+// FinanceUsage contains only aggregated settlement facts. Raw request metadata,
 // prompts, credentials and provider payloads must never cross this boundary.
-type HubUsage struct {
-	// Aggregate channel counts let Hub detect settlements outside its verified upstream routes.
+type FinanceUsage struct {
+	// Per-channel counts are aggregated from the same settled requests as the usage rows.
 	ChannelRequests map[string]map[int]int `json:"channel_requests"`
 	Unit            string                 `json:"unit"`
-	Usage           []HubUsageRow          `json:"usage"`
-	Grants          []HubGrant             `json:"grants"`
+	Usage           []FinanceUsageRow      `json:"usage"`
+	Grants          []FinanceGrant         `json:"grants"`
 }
-type HubUsageRow struct {
+type FinanceUsageRow struct {
 	Day          string `json:"day"`
 	UserID       int    `json:"user_id"`
 	Name         string `json:"name"`
@@ -31,7 +31,7 @@ type HubUsageRow struct {
 	Quota        int64  `json:"quota,string"`
 	Requests     int    `json:"requests"`
 }
-type HubGrant struct {
+type FinanceGrant struct {
 	ID           int    `json:"grant_id"`
 	UserID       int    `json:"user_id"`
 	Source       string `json:"source"`
@@ -43,18 +43,18 @@ type HubGrant struct {
 	PendingOrder string `json:"pending_order,omitempty"`
 }
 
-type hubUsageKey struct {
+type financeUsageKey struct {
 	day, group   string
 	user, id     int
 	total        int64
 	subscription bool
 }
 
-func ReadHubUsage(from, to int64) (*HubUsage, error) {
+func ReadFinanceUsage(from, to int64) (*FinanceUsage, error) {
 	if !positiveFinite(common.QuotaPerUnit) || from >= to || to-from > 7*86400 {
 		return nil, errors.New("invalid usage range or denomination")
 	}
-	data := &HubUsage{ChannelRequests: make(map[string]map[int]int), Unit: decimal.NewFromFloat(common.QuotaPerUnit).String(), Usage: []HubUsageRow{}, Grants: []HubGrant{}}
+	data := &FinanceUsage{ChannelRequests: make(map[string]map[int]int), Unit: decimal.NewFromFloat(common.QuotaPerUnit).String(), Usage: []FinanceUsageRow{}, Grants: []FinanceGrant{}}
 	rows, err := LOG_DB.Model(&Log{}).
 		Select("created_at, user_id, COALESCE(channel_id, 0), COALESCE(username, ''), COALESCE("+logGroupCol+", ''), quota, CASE WHEN quota <> 0 AND other LIKE ? THEN other ELSE '' END", "%subscription%").
 		Where("type = ? AND created_at >= ? AND created_at < ?", LogTypeConsume, from, to).Rows()
@@ -62,14 +62,14 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	positions := make(map[hubUsageKey]int)
+	positions := make(map[financeUsageKey]int)
 	ids := make(map[int]bool)
 	for rows.Next() {
 		var log Log
 		if err := rows.Scan(&log.CreatedAt, &log.UserId, &log.ChannelId, &log.Username, &log.Group, &log.Quota, &log.Other); err != nil {
 			return nil, err
 		}
-		k := hubUsageKey{day: time.Unix(log.CreatedAt, 0).In(financeZone).Format(time.DateOnly), user: log.UserId, group: log.Group}
+		k := financeUsageKey{day: time.Unix(log.CreatedAt, 0).In(financeZone).Format(time.DateOnly), user: log.UserId, group: log.Group}
 		if data.ChannelRequests[k.day] == nil {
 			data.ChannelRequests[k.day] = make(map[int]int)
 		}
@@ -98,7 +98,7 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 		if !ok {
 			index = len(data.Usage)
 			positions[k] = index
-			r := HubUsageRow{Day: k.day, UserID: k.user, Name: log.Username, Group: k.group, Total: k.total}
+			r := FinanceUsageRow{Day: k.day, UserID: k.user, Name: log.Username, Group: k.group, Total: k.total}
 			if k.subscription {
 				r.Subscription = common.GetPointer(k.id)
 			}
@@ -128,7 +128,7 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 			return nil, err
 		}
 		for _, grant := range grants {
-			fact, err := verifyHubGrant(DB, &grant)
+			fact, err := verifyFinanceGrant(DB, &grant)
 			if err != nil {
 				return nil, err
 			}
@@ -140,7 +140,7 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 
 // The stored Hupijiao amount, not the current price or a possibly different
 // quoted amount, must corroborate the successful subscription order.
-func matchesHubReceipt(payload string, money float64) bool {
+func matchesFinanceReceipt(payload string, money float64) bool {
 	var receipt struct {
 		TotalFee string `json:"total_fee"`
 	}
@@ -153,8 +153,8 @@ func matchesHubReceipt(payload string, money float64) bool {
 
 // The payment handler timestamps the order and creates the entitlement in the
 // same transaction. An intervening second boundary requires independent evidence.
-func verifyHubGrant(db *gorm.DB, s *UserSubscription) (HubGrant, error) {
-	fact := HubGrant{ID: s.Id, UserID: s.UserId, Source: s.Source}
+func verifyFinanceGrant(db *gorm.DB, s *UserSubscription) (FinanceGrant, error) {
+	fact := FinanceGrant{ID: s.Id, UserID: s.UserId, Source: s.Source}
 	if s.Source == "admin" {
 		fact.Verified = "gift"
 		fact.Paid = "0"
@@ -192,7 +192,7 @@ func verifyHubGrant(db *gorm.DB, s *UserSubscription) (HubGrant, error) {
 	} else {
 		fact.Verified = "receipt"
 	}
-	if o.PaymentProvider == PaymentProviderHupijiao && !matchesHubReceipt(o.ProviderPayload, o.Money) {
+	if o.PaymentProvider == PaymentProviderHupijiao && !matchesFinanceReceipt(o.ProviderPayload, o.Money) {
 		fact.Verified = ""
 		fact.Reason = "provider_amount"
 		// Only a legacy status query without a stored fee can be checked
@@ -211,8 +211,8 @@ func verifyHubGrant(db *gorm.DB, s *UserSubscription) (HubGrant, error) {
 	return fact, nil
 }
 
-// HubPayment is shared by the signed callback and the read-only replay API.
-type HubPayment struct {
+// PaymentReceipt is shared by the signed callback and the read-only replay API.
+type PaymentReceipt struct {
 	OrderID         string `json:"order_id"`
 	ProviderTradeNo string `json:"provider_trade_no"`
 	Business        string `json:"business"`
@@ -225,11 +225,11 @@ type HubPayment struct {
 	Review          bool   `json:"review,omitempty"`
 }
 
-func ReadHubPayments(from, to int64) ([]HubPayment, error) {
+func ReadFinancePayments(from, to int64) ([]PaymentReceipt, error) {
 	if from >= to || to-from > 31*86400 {
 		return nil, errors.New("invalid payment range")
 	}
-	out := []HubPayment{}
+	out := []PaymentReceipt{}
 	// Use one statement snapshot per order type. Exclude any subscription mirror,
 	// even when the authoritative subscription was cancelled or paid by balance.
 	for _, business := range []string{"topup", "subscription"} {
@@ -250,8 +250,8 @@ func ReadHubPayments(from, to int64) ([]HubPayment, error) {
 			if order.PaymentMethod == PaymentMethodBalance || order.PaymentProvider == PaymentProviderBalance || order.PaymentProvider == "telegram_access" {
 				continue
 			}
-			p := HubPayment{OrderID: order.TradeNo, ProviderTradeNo: order.TradeNo, Business: business, UserID: order.UserId, Method: order.PaymentMethod, PaidAt: order.CompleteTime, Currency: inferPaymentCurrency(order.PaymentMethod, order.PaymentProvider)}
-			if business == "subscription" && order.PaymentProvider == PaymentProviderHupijiao && !matchesHubReceipt(order.ProviderPayload, order.Money) {
+			p := PaymentReceipt{OrderID: order.TradeNo, ProviderTradeNo: order.TradeNo, Business: business, UserID: order.UserId, Method: order.PaymentMethod, PaidAt: order.CompleteTime, Currency: inferPaymentCurrency(order.PaymentMethod, order.PaymentProvider)}
+			if business == "subscription" && order.PaymentProvider == PaymentProviderHupijiao && !matchesFinanceReceipt(order.ProviderPayload, order.Money) {
 				p.Review = true
 			}
 			if order.PaymentProvider == PaymentProviderChainUSDT && business == "topup" {

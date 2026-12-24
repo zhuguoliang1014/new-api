@@ -21,7 +21,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestHubReadOnlyAccessToken(t *testing.T) {
+func TestFinanceReadOnlyAccessToken(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	conn, err := db.DB()
@@ -64,7 +64,7 @@ func TestHubReadOnlyAccessToken(t *testing.T) {
 			token  string
 			status int
 		}{{"", 401}, {wrong, 403}, {admin, 403}, {approved, 200}} {
-			req := httptest.NewRequest(http.MethodGet, "/api/finance/hub/"+endpoint+"?from=2026-11-01&to=2026-11-01", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/finance/"+endpoint+"?from=2026-11-01&to=2026-11-01", nil)
 			if check.token != "" {
 				req.Header.Set("Authorization", "Bearer "+check.token)
 			}
@@ -89,11 +89,11 @@ func TestHubReadOnlyAccessToken(t *testing.T) {
 	}
 }
 
-func TestHubFeedScopedServiceCredential(t *testing.T) {
+func TestFinanceFeedScopedServiceCredential(t *testing.T) {
 	router := gin.New()
 	path := filepath.Join(t.TempDir(), "digest")
-	setHubFeed(router.Group("/api"), path)
-	token := "hub_" + strings.Repeat("c", 64)
+	setFinanceFeed(router.Group("/api"), path)
+	token := "finance_" + strings.Repeat("c", 64)
 	check := func(method, route string, status int, values ...string) {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/finance/feed/"+route+"?from=invalid", nil)
@@ -109,12 +109,23 @@ func TestHubFeedScopedServiceCredential(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(hex.EncodeToString(hash[:])+"\n"), 0600))
 	for _, route := range []string{"usage", "payments", "report", "entries"} {
 		check("GET", route, 401)
-		check("GET", route, 401, "hub_"+strings.Repeat("d", 64))
+		check("GET", route, 401, "finance_"+strings.Repeat("d", 64))
 		check("GET", route, 401, token, token)
 		check("GET", route, 400, token) // Handler rejects invalid dates after successful authentication.
 		check("POST", route, 404, token)
 	}
 	check("GET", "export", 404, token)
+	for _, invalid := range []string{"short", model.AccessTokenPrefix + token, token + " space", strings.Repeat("a", 257)} {
+		hash := sha256.Sum256([]byte(invalid))
+		require.NoError(t, os.WriteFile(path, []byte(hex.EncodeToString(hash[:])), 0600))
+		check("GET", "usage", 401, invalid)
+	}
+	rotated := strings.Repeat("f", 64)
+	hash = sha256.Sum256([]byte(rotated))
+	require.NoError(t, os.WriteFile(path, []byte(hex.EncodeToString(hash[:])), 0600))
+	check("GET", "usage", 401, token)
+	check("GET", "usage", 400, rotated)
 	require.NoError(t, os.Remove(path))
+	check("GET", "usage", 401, rotated)
 	check("GET", "usage", 401, token)
 }

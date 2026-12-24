@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func hubPeriod(c *gin.Context, days int) (int64, int64, bool) {
+func financeFeedPeriod(c *gin.Context, days int) (int64, int64, bool) {
 	zone := time.FixedZone("Asia/Shanghai", 8*60*60)
 	start, err := time.ParseInLocation(time.DateOnly, c.Query("from"), zone)
 	end, lastErr := time.ParseInLocation(time.DateOnly, c.Query("to"), zone)
@@ -20,24 +20,24 @@ func hubPeriod(c *gin.Context, days int) (int64, int64, bool) {
 	return start.Unix(), end.AddDate(0, 0, 1).Unix(), true
 }
 
-func GetHubUsage(c *gin.Context) {
-	from, to, ok := hubPeriod(c, 7)
+func GetFinanceUsage(c *gin.Context) {
+	from, to, ok := financeFeedPeriod(c, 7)
 	if !ok {
 		return
 	}
-	usage, err := model.ReadHubUsage(from, to)
+	usage, err := model.ReadFinanceUsage(from, to)
 	if err != nil {
 		financeFailure(c, err)
 		return
 	}
 	common.ApiSuccess(c, usage)
 }
-func GetHubPayments(c *gin.Context) {
-	from, to, ok := hubPeriod(c, 31)
+func GetFinancePayments(c *gin.Context) {
+	from, to, ok := financeFeedPeriod(c, 31)
 	if !ok {
 		return
 	}
-	receipts, err := model.ReadHubPayments(from, to)
+	receipts, err := model.ReadFinancePayments(from, to)
 	if err != nil {
 		financeFailure(c, err)
 		return

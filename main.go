@@ -195,7 +195,7 @@ func main() {
 	}
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
-	service.StartHubPayments()
+	service.StartPaymentWebhook()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true

@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestHubBillingDatabaseMatrix(t *testing.T) {
+func TestFinanceFeedBillingDatabaseMatrix(t *testing.T) {
 	for _, tc := range []struct {
 		kind, env string
 		typ       common.DatabaseType
@@ -65,15 +65,15 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 			}
 			require.NoError(t, model.LOG_DB.Create(&rows).Error)
 			query := "from=" + day + "&to=" + day
-			doc := callLogHandler(t, GetHubUsage, 1, common.RoleRootUser, query)[0]
+			doc := callLogHandler(t, GetFinanceUsage, 1, common.RoleRootUser, query)[0]
 			require.Equal(t, true, doc["success"], doc)
 			data := doc["data"].(map[string]any)
 			require.Len(t, data["usage"], 3)
 			require.Equal(t, map[string]any{day: map[string]any{"0": float64(1), "18": float64(2), "21": float64(1)}}, data["channel_requests"])
 			require.Len(t, data["grants"], 2)
-			facts, err := model.ReadHubUsage(midnight.Unix(), midnight.Unix()+86400)
+			facts, err := model.ReadFinanceUsage(midnight.Unix(), midnight.Unix()+86400)
 			require.NoError(t, err)
-			grants := map[int]model.HubGrant{}
+			grants := map[int]model.FinanceGrant{}
 			for _, g := range facts.Grants {
 				grants[g.ID] = g
 			}
@@ -88,7 +88,7 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 					require.Equal(t, "alpha", r.Group)
 				}
 			}
-			payments := callLogHandler(t, GetHubPayments, 1, common.RoleRootUser, query)[0]
+			payments := callLogHandler(t, GetFinancePayments, 1, common.RoleRootUser, query)[0]
 			require.Equal(t, true, payments["success"], payments)
 			receipts := payments["data"].([]any)
 			require.Len(t, receipts, 2)
@@ -97,7 +97,7 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 			require.Equal(t, "subscription", receipts[1].(map[string]any)["business"])
 			for _, payload := range []string{`{"source":"poll","open_order_id":"fixture"}`, `{"total_fee":"23.99"}`} {
 				require.NoError(t, db.Model(&order).Update("provider_payload", payload).Error)
-				missing, err := model.ReadHubUsage(midnight.Unix(), midnight.Unix()+86400)
+				missing, err := model.ReadFinanceUsage(midnight.Unix(), midnight.Unix()+86400)
 				require.NoError(t, err)
 				for _, grant := range missing.Grants {
 					if grant.ID == 8 {
@@ -110,7 +110,7 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 						}
 					}
 				}
-				unconfirmed, err := model.ReadHubPayments(midnight.Unix(), midnight.Unix()+86400)
+				unconfirmed, err := model.ReadFinancePayments(midnight.Unix(), midnight.Unix()+86400)
 				require.NoError(t, err)
 				require.True(t, unconfirmed[1].Review)
 			}
@@ -119,7 +119,7 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 			ent.Id = 10
 			ent.CreatedAt = stamp
 			require.NoError(t, db.Session(&gorm.Session{SkipHooks: true}).Create(&ent).Error)
-			facts, err = model.ReadHubUsage(midnight.Unix(), midnight.Unix()+86400)
+			facts, err = model.ReadFinanceUsage(midnight.Unix(), midnight.Unix()+86400)
 			require.NoError(t, err)
 			for _, g := range facts.Grants {
 				if g.ID == 8 {
@@ -127,7 +127,7 @@ func TestHubBillingDatabaseMatrix(t *testing.T) {
 					require.Empty(t, g.Paid)
 				}
 			}
-			require.Equal(t, false, callLogHandler(t, GetHubUsage, 1, common.RoleRootUser, "from=2025-01-01&to=2025-01-08")[0]["success"])
+			require.Equal(t, false, callLogHandler(t, GetFinanceUsage, 1, common.RoleRootUser, "from=2025-01-01&to=2025-01-08")[0]["success"])
 		})
 	}
 }
