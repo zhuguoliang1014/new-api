@@ -104,7 +104,6 @@ export function UserAuthForm({
   useEffect(() => () => passkeyOperation.current?.abort(), [])
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
   const loginFailedMessage = t('Login failed')
 
@@ -122,10 +121,9 @@ export function UserAuthForm({
       false) === true
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
   const { handleLoginResult } = useAuthRedirect()
 
@@ -187,13 +185,9 @@ export function UserAuthForm({
   }
 
   async function onSubmit(data: LoginFields) {
-    if (!checkLegalConsent() || !validateTurnstile()) return
-
-    const submittedTurnstileToken = turnstileToken
-    if (isTurnstileEnabled) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
-    }
+    if (!checkLegalConsent()) return
+    const submittedTurnstileToken = consumeTurnstileToken()
+    if (submittedTurnstileToken === null) return
 
     setIsLoading(true)
     try {
@@ -393,10 +387,8 @@ export function UserAuthForm({
             {isTurnstileEnabled && (
               <Turnstile
                 key={turnstileWidgetKey}
-                siteKey={turnstileSiteKey}
+                {...turnstileProps}
                 size='compact'
-                onVerify={setTurnstileToken}
-                onExpire={() => setTurnstileToken('')}
               />
             )}
           </>

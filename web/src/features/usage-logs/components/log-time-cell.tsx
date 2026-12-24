@@ -24,11 +24,16 @@ import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getLogTypeConfig } from '../lib/utils'
+import type { LogOtherData } from '../types'
 
-export function LogTimeCell(props: { timestamp: number; type: number }) {
+export function LogTimeCell(props: {
+  timestamp: number
+  type: number
+  other?: LogOtherData | null
+}) {
   const { t } = useTranslation()
   const time = dayjs.unix(props.timestamp)
-  const config = getLogTypeConfig(props.type)
+  const config = getLogTypeConfig(props.type, props.other)
   return (
     <div className='flex min-w-0 items-center gap-2.5 whitespace-nowrap'>
       <div className='flex flex-col gap-0.5'>
