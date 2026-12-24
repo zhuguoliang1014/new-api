@@ -55,6 +55,7 @@ func StartPaymentWebhook() {
 		return
 	}
 	go func() {
+		send := newPaymentWebhookSender(endpoint, secret)
 		delivered := make(map[string]int64)
 		retryAfter := make(map[string]int64)
 		for cycle := 0; ; cycle++ {
@@ -83,7 +84,7 @@ func StartPaymentWebhook() {
 					if delivered[record.OrderID] != 0 || retryAfter[record.OrderID] > now {
 						continue
 					}
-					if err := sendPaymentWebhook(context.Background(), endpoint, secret, record); err != nil {
+					if err := send(record); err != nil {
 						retryAfter[record.OrderID] = now + 300
 						failures++
 						if failures >= 5 {
@@ -101,6 +102,17 @@ func StartPaymentWebhook() {
 			time.Sleep(15 * time.Second)
 		}
 	}()
+}
+
+// The single delivery worker can replay a week of receipts at startup. Space
+// attempts without delaying the first receipt or any payment request handler.
+func newPaymentWebhookSender(endpoint, secret string) func(model.PaymentReceipt) error {
+	var next time.Time
+	return func(record model.PaymentReceipt) error {
+		time.Sleep(time.Until(next))
+		next = time.Now().Add(100 * time.Millisecond)
+		return sendPaymentWebhook(context.Background(), endpoint, secret, record)
+	}
 }
 
 func sendPaymentWebhook(ctx context.Context, endpoint, secret string, event model.PaymentReceipt) error {

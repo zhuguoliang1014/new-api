@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
@@ -77,4 +79,22 @@ func TestPaymentWebhookConfiguration(t *testing.T) {
 		_, _, err := loadPaymentWebhook(dir)
 		require.Error(t, err)
 	}
+}
+
+func TestPaymentWebhookPacesReplayIncludingRejectedAttempts(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	send := newPaymentWebhookSender(server.URL, strings.Repeat("x", 32))
+	start := time.Now()
+	require.Error(t, send(model.PaymentReceipt{OrderID: "first"}))
+	require.NoError(t, send(model.PaymentReceipt{OrderID: "second"}))
+	require.NoError(t, send(model.PaymentReceipt{OrderID: "third"}))
+	require.GreaterOrEqual(t, time.Since(start), 200*time.Millisecond)
 }
