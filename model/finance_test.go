@@ -349,7 +349,7 @@ func TestFinanceCentsRejectsLossyValues(t *testing.T) {
 	assert.Equal(t, int64(1006), got)
 }
 
-// Test-only writer to exercise archived pre-Hub receipts. No production callback accepts these.
+// Test-only writer to exercise archived receipts. No production callback accepts these.
 var sub2FinanceIdentifier = regexp.MustCompile("^[a-zA-Z0-9_.-]+$")
 
 // RecordSub2FinancePayment records one income entry for a signed Sub2API receipt.
