@@ -171,7 +171,7 @@ func DesktopModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	unpriced := acceptsUnpricedModels(c)
+	unpriced := requestModelListPolicy(c).acceptUnsetPrice
 	abilities = slices.DeleteFunc(abilities, func(a model.AbilityWithChannel) bool {
 		return common.IsImageGenerationModel(a.Model) || a.ChannelType <= 0 || (!unpriced && !helper.HasModelBillingConfig(a.Model))
 	})

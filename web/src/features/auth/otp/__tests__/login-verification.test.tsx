@@ -39,7 +39,12 @@ const bundle: AuthBundle = {
   access_token: 'completed-login',
   token_type: 'Bearer',
   access_expires_at: 9999999999,
-  user: { id: 42, username: 'verified-user', role: 1 },
+  user: {
+    id: 42,
+    username: 'verified-user',
+    email: 'verified@example.com',
+    role: 1,
+  },
   session: {
     sid: 'verified-session',
     current: true,

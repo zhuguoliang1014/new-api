@@ -27,6 +27,7 @@ import type { z } from 'zod'
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
 import { Turnstile } from '@/components/turnstile'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -67,16 +68,15 @@ export function SignUpForm({
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileReady,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
   const { redirectToLogin, handleLoginResult } = useAuthRedirect()
   const {
@@ -84,10 +84,7 @@ export function SignUpForm({
     secondsLeft,
     isActive,
     sendCode,
-  } = useEmailVerification({
-    turnstileToken,
-    validateTurnstile,
-  })
+  } = useEmailVerification(consumeTurnstileToken)
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
     resolver: zodResolver(registerFormSchema),
@@ -100,13 +97,19 @@ export function SignUpForm({
   })
 
   const emailValue = form.watch('email')
-  const emailVerificationRequired = !!status?.email_verification
+  const registrationEnabled =
+    status?.register_enabled ?? status?.data?.register_enabled ?? true
+  const passwordRegisterEnabled =
+    status?.password_register_enabled ??
+    status?.data?.password_register_enabled ??
+    true
+  const emailVerificationRequired =
+    status?.email_verification ?? status?.data?.email_verification ?? false
   const oauthRegisterEnabled =
     status?.oauth_register_enabled ??
     status?.data?.oauth_register_enabled ??
     true
   const hasWeChatLogin = Boolean(status?.wechat_login)
-  const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
 
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -130,6 +133,14 @@ export function SignUpForm({
   }, [])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
+    if (
+      !registrationEnabled ||
+      !passwordRegisterEnabled ||
+      isSendingCode ||
+      isLoading
+    ) {
+      return
+    }
     if (!agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -147,7 +158,8 @@ export function SignUpForm({
       }
     }
 
-    if (!validateTurnstile()) return
+    const turnstileToken = consumeTurnstileToken()
+    if (turnstileToken === null) return
 
     setIsLoading(true)
     try {
@@ -172,13 +184,6 @@ export function SignUpForm({
       )
     } finally {
       setIsLoading(false)
-    }
-  }
-
-  async function handleSendVerificationCode() {
-    if (await sendCode(emailValue || '')) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
     }
   }
 
@@ -225,6 +230,16 @@ export function SignUpForm({
     }
   }
 
+  if (!registrationEnabled) {
+    return (
+      <Alert>
+        <AlertDescription>
+          {t('New user registration has been disabled by administrator')}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
   let verificationCodeAction: ReactNode = t('Send code')
   if (isActive) {
     verificationCodeAction = t('Resend ({{seconds}}s)', {
@@ -234,17 +249,10 @@ export function SignUpForm({
     verificationCodeAction = <Loader2 className='h-4 w-4 animate-spin' />
   }
 
-  return (
-    <Form {...form}>
-      <form
-        id='sign-up-form'
-        name='sign-up-form'
-        method='post'
-        autoComplete='on'
-        onSubmit={form.handleSubmit(onSubmit)}
-        className={cn('paper-auth-form', className)}
-        {...props}
-      >
+  let passwordFields: ReactNode
+  if (passwordRegisterEnabled) {
+    passwordFields = (
+      <>
         {/* Username Field */}
         <FormField
           control={form.control}
@@ -357,7 +365,7 @@ export function SignUpForm({
                     !emailValue ||
                     !turnstileReady
                   }
-                  onClick={handleSendVerificationCode}
+                  onClick={() => void sendCode(emailValue || '')}
                 >
                   {verificationCodeAction}
                 </Button>
@@ -370,30 +378,56 @@ export function SignUpForm({
         {isTurnstileEnabled && (
           <Turnstile
             key={turnstileWidgetKey}
-            siteKey={turnstileSiteKey}
+            {...turnstileProps}
             size='compact'
-            onVerify={setTurnstileToken}
           />
         )}
+      </>
+    )
+  } else {
+    passwordFields = (
+      <Alert>
+        <AlertDescription>
+          {t(
+            'Password registration has been disabled by administrator, please use third-party account verification'
+          )}
+        </AlertDescription>
+      </Alert>
+    )
+  }
 
+  return (
+    <Form {...form}>
+      <form
+        id='sign-up-form'
+        name='sign-up-form'
+        method='post'
+        autoComplete='on'
+        onSubmit={form.handleSubmit(onSubmit)}
+        className={cn('paper-auth-form', className)}
+        {...props}
+      >
+        {passwordFields}
         <LegalConsent
           checked={agreedToLegal}
           onCheckedChange={setAgreedToLegal}
           className='paper-auth-consent'
         />
 
-        <PaperAuthSubmit
-          loading={isLoading}
-          disabled={(!agreedToLegal) || !turnstileReady}
-        >
-          {t('Create account')}
-        </PaperAuthSubmit>
+        {passwordRegisterEnabled && (
+          <PaperAuthSubmit
+            loading={isLoading}
+            disabled={isSendingCode || !agreedToLegal || !turnstileReady}
+          >
+            {t('Create account')}
+          </PaperAuthSubmit>
+        )}
 
         {oauthRegisterEnabled && (
           <OAuthProviders
             showDivider
             status={status}
-            disabled={isLoading || (!agreedToLegal)}
+            disabled={isLoading || !agreedToLegal}
             onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
             isWeChatLoading={isWeChatSubmitting}
           />
@@ -426,9 +460,7 @@ export function SignUpForm({
                 type='button'
                 onClick={handleWeChatLogin}
                 disabled={
-                  isWeChatSubmitting ||
-                  !wechatCode.trim() ||
-                  (!agreedToLegal)
+                  isWeChatSubmitting || !wechatCode.trim() || !agreedToLegal
                 }
                 className='gap-2'
               >
