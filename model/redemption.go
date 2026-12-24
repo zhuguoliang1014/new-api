@@ -10,7 +10,10 @@ import (
 	"gorm.io/gorm"
 )
 
+var ErrRedemptionBatchClaimed = errors.New("redemption batch already claimed")
+
 type Redemption struct {
+	BatchID      string         `json:"batch_id,omitempty" gorm:"size:32;index"`
 	Id           int            `json:"id"`
 	UserId       int            `json:"user_id"`
 	Key          string         `json:"key" gorm:"type:char(32);uniqueIndex"`
@@ -142,17 +145,43 @@ func Redeem(key string, userId int) (quota int, err error) {
 	}
 	redemption := &Redemption{}
 
-	keyCol := "`key`"
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		keyCol = `"key"`
-	}
 	common.RandomSleep()
-	err = DB.Transaction(func(tx *gorm.DB) error {
-		err := lockForUpdate(tx).Where(keyCol+" = ?", key).First(redemption).Error
+	err = redemption.claim(key, userId)
+	if errors.Is(err, ErrRedemptionBatchClaimed) {
+		return 0, err
+	}
+	if err != nil {
+		common.SysError(common.LogText("redemption failed: %s", err.Error()))
+		return 0, ErrRedeemFailed
+	}
+	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
+	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
+	return redemption.Quota, nil
+}
+
+func (redemption *Redemption) claim(key string, userId int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		err := lockForUpdate(tx).Where(map[string]any{"key": key}).First(redemption).Error
 		if err != nil {
 			return errors.New("invalid redemption code")
 		}
-		if redemption.Status != common.RedemptionCodeStatusEnabled {
+		if redemption.BatchID != "" {
+			// Lock the account before the first non-locking snapshot read (MySQL
+			// REPEATABLE READ). SQLite serializes writers instead. Count claims
+			// even after the admin has soft-deleted redeemed codes.
+			var user User
+			if err := lockForUpdate(tx).Select("id").First(&user, userId).Error; err != nil {
+				return err
+			}
+			var claimed int64
+			if err := tx.Unscoped().Model(&Redemption{}).Where("batch_id = ? AND used_user_id = ?", redemption.BatchID, userId).Count(&claimed).Error; err != nil {
+				return err
+			}
+			if claimed > 0 {
+				return ErrRedemptionBatchClaimed
+			}
+		}
+		if redemption.Status != common.RedemptionCodeStatusEnabled || redemption.UsedUserId != 0 {
 			return errors.New("redemption code already used")
 		}
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
@@ -176,13 +205,6 @@ func Redeem(key string, userId int) (quota int, err error) {
 		}
 		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
 	})
-	if err != nil {
-		common.SysError(common.LogText("redemption failed: %s", err.Error()))
-		return 0, ErrRedeemFailed
-	}
-	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
-	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
-	return redemption.Quota, nil
 }
 
 func (redemption *Redemption) Insert() error {

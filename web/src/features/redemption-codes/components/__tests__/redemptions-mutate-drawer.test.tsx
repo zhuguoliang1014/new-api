@@ -93,7 +93,7 @@ function deferred<T>() {
   return { promise, reject, resolve }
 }
 
-function drawerTree(currentRow: Redemption, open = true) {
+function drawerTree(currentRow: Redemption | undefined, open = true) {
   return (
     <I18nextProvider i18n={i18n}>
       <RedemptionsProvider>
@@ -109,7 +109,7 @@ function drawerTree(currentRow: Redemption, open = true) {
 }
 
 async function renderDrawer(
-  currentRow: Redemption,
+  currentRow: Redemption | undefined,
   currency: CurrencyFixture = {
     quotaDisplayType: 'USD',
     usdExchangeRate: 1,
@@ -190,6 +190,13 @@ afterEach(() => {
 })
 
 describe('redemption drawer', () => {
+  test('explains the batch limit when creating codes', async () => {
+    await renderDrawer(undefined)
+    expect(
+      screen.getByText('One code per account per batch')
+    ).toBeInTheDocument()
+  })
+
   test('shows the reported CNY quota without floating-point noise', async () => {
     const original = redemption(1, 13888889)
     apiClient.get = async () => ({ data: { success: true, data: original } })

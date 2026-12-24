@@ -128,7 +128,9 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                   {redemption.name}
                 </div>
                 <div className='text-muted-foreground text-[11px]'>
-                  {t('Redemption Code')}
+                  {redemption.batch_id
+                    ? `${t('Batch ID')} ${redemption.batch_id.slice(0, 8)}`
+                    : t('Redemption Code')}
                 </div>
               </div>
               {expired ? (

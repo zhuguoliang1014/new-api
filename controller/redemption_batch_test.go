@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -85,7 +86,7 @@ func TestDeleteRedemptionBatch(t *testing.T) {
 				common.SetDatabaseTypes(previousMain, previousLog)
 				common.RedisEnabled = previousRedis
 			})
-			for _, table := range []any{&model.User{}, &model.Redemption{}} {
+			for _, table := range []any{&model.User{}, &model.UserSession{}, &model.Redemption{}} {
 				require.False(t, db.Migrator().HasTable(table), "use an empty test database")
 				require.NoError(t, db.AutoMigrate(table))
 				t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(table)) })
@@ -93,9 +94,9 @@ func TestDeleteRedemptionBatch(t *testing.T) {
 			require.False(t, logDB.Migrator().HasTable(&model.AuditLog{}), "use an empty test log database")
 			require.NoError(t, logDB.AutoMigrate(&model.AuditLog{}))
 			t.Cleanup(func() { require.NoError(t, logDB.Migrator().DropTable(&model.AuditLog{})) })
-			token := "redemption-audit-test-token"
-			admin := model.User{Username: "redemption-audit-admin", Email: "redemption-audit-admin@example.com", Password: "unused", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AccessToken: &token}
+			admin := model.User{Username: "redemption-audit-admin", Email: "redemption-audit-admin@example.com", Password: "unused", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
 			require.NoError(t, db.Create(&admin).Error)
+			_, token := createAccessTokenTestSession(t, admin.Id, "redemption-test")
 			codes := make([]model.Redemption, 16)
 			for index := range codes {
 				codes[index] = model.Redemption{Name: "selected", Key: fmt.Sprintf("%032d", index+1), Quota: 100, Status: common.RedemptionCodeStatusEnabled}
@@ -196,6 +197,41 @@ func TestDeleteRedemptionBatch(t *testing.T) {
 				assert.True(t, code.DeletedAt.Valid)
 			}
 			assert.False(t, all[15].DeletedAt.Valid)
+
+			t.Run("create_batch_limits", func(t *testing.T) {
+				payment := operation_setting.GetPaymentSetting()
+				previous := *payment
+				t.Cleanup(func() { *payment = previous })
+				payment.ComplianceConfirmed = true
+				payment.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+				router.POST("/api/redemption/", middleware.AdminAuth(), AddRedemption)
+				for _, body := range []string{
+					`{"name":"promo","count":2,"quota":100}`,
+					`{"name":"promo","count":2,"quota":100,"batch_id":"forged"}`,
+					`{"name":"promo","count":2,"quota":100,"one_per_user":false}`,
+				} {
+					response := httptest.NewRecorder()
+					req := httptest.NewRequest(http.MethodPost, "/api/redemption/", bytes.NewBufferString(body))
+					req.Header.Set("Authorization", "Bearer "+token)
+					router.ServeHTTP(response, req)
+					var result struct {
+						Success bool `json:"success"`
+					}
+					require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+					require.True(t, result.Success)
+				}
+				var created []model.Redemption
+				require.NoError(t, db.Where("name = ?", "promo").Order("id").Find(&created).Error)
+				require.Len(t, created, 6)
+				assert.NotEmpty(t, created[0].BatchID)
+				assert.Equal(t, created[0].BatchID, created[1].BatchID)
+				assert.NotEqual(t, created[0].BatchID, created[2].BatchID)
+				assert.NotEmpty(t, created[2].BatchID)
+				assert.NotEqual(t, "forged", created[2].BatchID)
+				assert.Equal(t, created[2].BatchID, created[3].BatchID)
+				assert.NotEmpty(t, created[4].BatchID)
+				assert.Equal(t, created[4].BatchID, created[5].BatchID)
+			})
 		})
 	}
 }

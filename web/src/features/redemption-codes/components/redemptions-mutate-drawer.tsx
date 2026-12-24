@@ -427,6 +427,16 @@ export function RedemptionsMutateDrawer({
                       )}
                     />
                   )}
+                  {(!isUpdate || loadedRedemption?.batch_id) && (
+                    <p className='text-muted-foreground text-sm'>
+                      {t('One code per account per batch')}
+                      {isUpdate && (
+                        <span className='block font-mono break-all'>
+                          {t('Batch ID')} {loadedRedemption?.batch_id}
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </SideDrawerSection>
               </fieldset>
             </form>

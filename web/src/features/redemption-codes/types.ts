@@ -31,6 +31,7 @@ export const redemptionSchema = z.object({
   quota: z.number(),
   created_time: z.number(),
   redeemed_time: z.number(),
+  batch_id: z.string().optional(),
   expired_time: z.number(), // 0 for never expires
   used_user_id: z.number(),
 })

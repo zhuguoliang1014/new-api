@@ -77,7 +77,17 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Name'),
       meta: { mobileTitle: true },
       cell: ({ row }) => (
-        <span className='font-medium'>{row.getValue('name')}</span>
+        <div>
+          <span className='font-medium'>{row.getValue('name')}</span>
+          {row.original.batch_id && (
+            <div
+              title={row.original.batch_id}
+              className='text-muted-foreground text-xs'
+            >
+              {t('Batch ID')} {row.original.batch_id.slice(0, 8)}
+            </div>
+          )}
+        </div>
       ),
       size: 180,
     },

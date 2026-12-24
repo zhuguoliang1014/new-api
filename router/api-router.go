@@ -167,7 +167,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/chain-payment/:trade", controller.GetChainCheckoutOrder)
 				selfRoute.POST("/topup/usdt", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("chain-payment"), controller.RequestChainUSDTOrder)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
-				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
+				selfRoute.POST("/topup", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("redemption"), controller.TopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
 				selfRoute.POST("/amount", controller.RequestAmount)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
