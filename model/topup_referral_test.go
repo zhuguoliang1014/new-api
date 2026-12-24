@@ -74,7 +74,7 @@ func TestTopUpReferralSettlementDatabaseMatrix(t *testing.T) {
 			})
 			require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &Log{}, &SubscriptionOrder{}, &SubscriptionPlan{}, &UserSubscription{}))
 			// Upgrade a representative old table with an existing order and unique index.
-			for _, col := range []string{"ReferralUserId", "ReferralQuota", "ReferralPercent"} {
+			for _, col := range []string{"ReferralUserId", "ReferralQuota", "ReferralPercent", "BonusCents"} {
 				require.NoError(t, db.Migrator().DropColumn(&TopUp{}, col))
 			}
 			require.NoError(t, db.Table("referral_test_top_ups").Create(map[string]any{"id": 990, "trade_no": "legacy-success", "status": common.TopUpStatusSuccess, "money": 100}).Error)
@@ -84,6 +84,7 @@ func TestTopUpReferralSettlementDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.First(&legacy, 990).Error)
 			assert.Equal(t, common.TopUpStatusSuccess, legacy.Status)
 			assert.Zero(t, legacy.ReferralQuota)
+			assert.Zero(t, legacy.BonusCents)
 			require.Error(t, db.Create(&TopUp{TradeNo: "legacy-success"}).Error)
 			inviter := &User{Id: 8101, Username: "reward_inviter", Status: common.UserStatusEnabled, AffCode: "reward_a"}
 			invitee := &User{Id: 8102, Username: "reward_invitee", Status: common.UserStatusEnabled, InviterId: inviter.Id, AffCode: "reward_b"}
@@ -103,7 +104,9 @@ func TestTopUpReferralSettlementDatabaseMatrix(t *testing.T) {
 					if tc.provider == PaymentProviderHupijiao {
 						amount = 10000
 					}
-					order := &TopUp{UserId: invitee.Id, Amount: amount, Money: 100, TradeNo: "referral-" + tc.name, PaymentProvider: tc.provider, PaymentMethod: "alipay", Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp()}
+					var before User
+					require.NoError(t, db.First(&before, invitee.Id).Error)
+					order := &TopUp{UserId: invitee.Id, Amount: amount, BonusCents: 500, Money: 100, TradeNo: "referral-" + tc.name, PaymentProvider: tc.provider, PaymentMethod: "alipay", Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp()}
 					require.NoError(t, db.Create(order).Error)
 					var wg sync.WaitGroup
 					results := make(chan error, 2)
@@ -123,6 +126,12 @@ func TestTopUpReferralSettlementDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, inviter.Id, order.ReferralUserId)
 					assert.Equal(t, 2500000, order.ReferralQuota)
 					assert.Equal(t, float64(5), order.ReferralPercent)
+					var after User
+					require.NoError(t, db.First(&after, invitee.Id).Error)
+					assert.Equal(t, before.Quota+52500000, after.Quota)
+					assert.Equal(t, 105.0, normalizeTopUpRecordAmount(order))
+					assert.EqualValues(t, 500, order.BonusCents)
+					assert.Equal(t, 100.0, order.Money)
 				})
 			}
 			t.Run("reward uses paid amount rather than promotional quota", func(t *testing.T) {
@@ -168,6 +177,7 @@ func TestTopUpReferralSettlementDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, 2500000, receipt.ReferralQuota)
 					assert.Equal(t, inviter.Id, receipt.ReferralUserId)
 					assert.Zero(t, receipt.Amount)
+					assert.Zero(t, receipt.BonusCents)
 					var buyerAfter User
 					require.NoError(t, db.First(&buyerAfter, invitee.Id).Error)
 					assert.Equal(t, buyerBefore.Quota, buyerAfter.Quota, "subscription must not credit the wallet")

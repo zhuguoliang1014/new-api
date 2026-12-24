@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,6 +48,41 @@ func TestSubscriptionPromotionBoundariesPreserveQuota(t *testing.T) {
 	require.Error(t, plan.ValidatePromotion())
 	plan.DiscountRate = common.GetPointer(0.0)
 	require.Error(t, plan.ValidatePromotion())
+}
+
+func TestCampaignSubscriptionGiftLockedAtPurchase(t *testing.T) {
+	truncateTables(t)
+	const key = operation_setting.RechargeCampaignOptionKey
+	const offer = `{"enabled":true,"fiat":true,"starts_at":100,"ends_at":253402300799,"subscription_freeze_cards":1,"tiers":[{"min_amount":0,"bonus_percent":5}]}`
+	settings := operation_setting.GetPaymentSetting()
+	previousSettings, previousOptions := *settings, common.OptionMap
+	t.Cleanup(func() { *settings, common.OptionMap = previousSettings, previousOptions })
+	settings.ComplianceConfirmed = true
+	settings.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	common.OptionMap = map[string]string{key: offer}
+	plan := &SubscriptionPlan{Title: "Campaign", Enabled: true, PriceCNY: 100, PriceAmount: 100, TotalAmount: 50000000, DurationUnit: "month", DurationValue: 1, DiscountRate: common.GetPointer(0.8), DiscountStartsAt: 100, DiscountEndsAt: 253402300799}
+	require.NoError(t, DB.Create(plan).Error)
+	require.Zero(t, plan.PurchaseQuote(99).FreezeCards)
+	require.Equal(t, 1, plan.PurchaseQuote(100).FreezeCards)
+	require.Zero(t, plan.PurchaseQuote(253402300799).FreezeCards)
+	require.Zero(t, plan.FreezeCards)
+	user := &User{Username: "campaign_card", Status: common.UserStatusEnabled}
+	require.NoError(t, DB.Create(user).Error)
+	quote, err := GetSubscriptionPurchasePlanById(plan.Id)
+	require.NoError(t, err)
+	require.Equal(t, 80.0, quote.PriceCNY)
+	order := &SubscriptionOrder{UserId: user.Id, PlanId: plan.Id, TradeNo: "campaign-subscription-paid", Money: 80, PaymentProvider: SubscriptionPaymentProviderHupijiao, Status: common.TopUpStatusPending, QuotedPlan: quote}
+	require.NoError(t, order.Insert())
+	delete(common.OptionMap, key)
+	require.Error(t, validateSubscriptionQuote(plan, quote, common.GetTimestamp()))
+	for range 2 {
+		require.NoError(t, CompleteHupijiaoSubscriptionOrder(order.TradeNo, 80, "verified"))
+	}
+	require.NoError(t, DB.First(user, user.Id).Error)
+	require.Equal(t, 1, user.FreezeCards)
+	var sub UserSubscription
+	require.NoError(t, DB.Where("user_id = ?", user.Id).First(&sub).Error)
+	require.Equal(t, 1, sub.FreezeCardsGranted)
 }
 
 func TestOrderDeliversPurchasedSnapshotAfterPlanEditAndDeletion(t *testing.T) {

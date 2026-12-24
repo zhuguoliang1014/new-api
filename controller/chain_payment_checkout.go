@@ -22,6 +22,7 @@ const usdtRechargeBonusPercent = 1.5
 var usdtCNYPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,2})?$`)
 
 type chainCheckoutRequest struct {
+	RechargeExpectation
 	Network          string   `json:"network"`
 	Asset            string   `json:"asset"`
 	AmountCNY        string   `json:"amount_cny"`
@@ -66,7 +67,16 @@ func quoteChainCheckout(ctx context.Context, req chainCheckoutRequest) (*chainCh
 	}
 	// The USDT promotion is independent of Alipay presets, prices and groups.
 	// Round the bonus to wallet cents once, before converting the total to quota.
-	bonus := principal.Mul(decimal.NewFromFloat(usdtRechargeBonusPercent)).Shift(-2).Round(2)
+	percent := usdtRechargeBonusPercent
+	campaign := operation_setting.ActiveRechargeCampaign(common.GetTimestamp())
+	if campaign.USDT {
+		percent = campaign.Percent(principal)
+	}
+	market["recharge_bonus_percent"] = percent
+	bonus := principal.Mul(decimal.NewFromFloat(percent)).Shift(-2).Round(2)
+	if err := req.RechargeExpectation.check(principal, bonus); err != nil {
+		return nil, err
+	}
 	total := principal.Add(bonus)
 	quota, err := common.WalletQuotaFromDecimalStrict(total.Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	if err != nil || quota <= 0 {
@@ -133,6 +143,10 @@ func RequestChainCheckout(c *gin.Context) {
 	topUp, order, created, err := model.ReserveUSDTRecharge(ctx, c.GetInt("id"), q.checkout, q.base, q.credit)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if !created && order.BonusCents != q.credit.BonusCents {
+		common.ApiErrorT(c, "A pending order has a different bonus. Complete or cancel it before trying again.")
 		return
 	}
 	if created {

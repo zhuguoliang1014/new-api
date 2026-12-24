@@ -154,6 +154,8 @@ export function MyWallet(props: MyWalletProps) {
                   topupAmount={wallet.topupAmount}
                   onTopupAmountChange={wallet.handleTopupAmountChange}
                   paymentAmount={wallet.paymentAmount}
+                  fiatQuote={wallet.fiatQuote}
+                  campaign={wallet.topupInfo?.recharge_campaign}
                   calculating={wallet.calculating}
                   minTopup={wallet.minTopup}
                   amountStep={wallet.amountStep}
@@ -212,6 +214,7 @@ export function MyWallet(props: MyWalletProps) {
         onConfirm={wallet.handlePaymentConfirm}
         topupAmount={wallet.topupAmount}
         paymentAmount={wallet.paymentAmount}
+        fiatQuote={wallet.fiatQuote}
         paymentMethod={alipayMethod}
         calculating={wallet.calculating}
         processing={wallet.paymentProcessing}

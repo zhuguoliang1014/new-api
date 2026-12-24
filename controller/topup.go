@@ -170,10 +170,25 @@ func GetTopUpInfo(c *gin.Context) {
 		"discount":                     operation_setting.GetPaymentSetting().AmountDiscount,
 		"topup_link":                   common.TopUpLink,
 	}
+	campaign, refreshAfter := operation_setting.RechargeCampaignAt(common.GetTimestamp())
+	if refreshAfter > 0 {
+		data["recharge_campaign_refresh_after"] = refreshAfter
+	}
+	if campaign.Enabled {
+		data["recharge_campaign"] = campaign
+		if campaign.Fiat {
+			data["hupijiao_discount"] = map[int]float64{}
+			data["discount"] = map[int]float64{}
+		}
+		if campaign.USDT {
+			data["usdt_recharge_bonus_percent"] = 0
+		}
+	}
 	common.ApiSuccess(c, data)
 }
 
 type EpayRequest struct {
+	RechargeExpectation
 	Amount        int64  `json:"amount"`
 	PaymentMethod string `json:"payment_method"`
 }
@@ -205,6 +220,10 @@ func GetEpayClient() *epay.Client {
 }
 
 func getPayMoney(amount int64, group string) float64 {
+	return epayPrice(amount, group, false).InexactFloat64()
+}
+
+func epayPrice(amount int64, group string, campaign bool) decimal.Decimal {
 	dAmount := decimal.NewFromInt(amount)
 	// 充值金额以“展示类型”为准：
 	// - USD/CNY: 前端传 amount 为金额单位；TOKENS: 前端传 tokens，需要换成 USD 金额
@@ -222,7 +241,7 @@ func getPayMoney(amount int64, group string) float64 {
 	dPrice := decimal.NewFromFloat(operation_setting.Price)
 	// apply optional preset discount by the original request amount (if configured), default 1.0
 	discount := 1.0
-	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok {
+	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok && !campaign {
 		if ds > 0 {
 			discount = ds
 		}
@@ -231,12 +250,12 @@ func getPayMoney(amount int64, group string) float64 {
 
 	payMoney := dAmount.Mul(dPrice).Mul(dTopupGroupRatio).Mul(dDiscount)
 
-	return payMoney.InexactFloat64()
+	return payMoney
 }
 
 // hupijiaoPayYuanRawDecimal 虎皮椒实付人民币（元），未 Round 到分。实付 = 美元额度 × HupijiaoPrice × 档位折扣；不参与通用「分组充值倍率」。
 // TopUp.Money、支付宝 total_fee 仍用 Round(2)。
-func hupijiaoPayYuanRawDecimal(usdCents int64) decimal.Decimal {
+func hupijiaoPayYuanRawDecimal(usdCents int64, campaign bool) decimal.Decimal {
 	if usdCents < 1 {
 		return decimal.Zero
 	}
@@ -244,7 +263,7 @@ func hupijiaoPayYuanRawDecimal(usdCents int64) decimal.Decimal {
 	dPrice := decimal.NewFromFloat(setting.HupijiaoPrice)
 
 	discount := 1.0
-	if usdCents%100 == 0 {
+	if usdCents%100 == 0 && !campaign {
 		if ds, ok := setting.GetHupijiaoPaymentDiscount()[int(usdCents/100)]; ok {
 			if ds > 0 {
 				discount = ds
@@ -254,11 +273,6 @@ func hupijiaoPayYuanRawDecimal(usdCents int64) decimal.Decimal {
 	dDiscount := decimal.NewFromFloat(discount)
 
 	return dUsd.Mul(dPrice).Mul(dDiscount)
-}
-
-// getHupijiaoPayMoneyUsdCents 虎皮椒实付人民币，与支付渠道一致保留两位小数。
-func getHupijiaoPayMoneyUsdCents(usdCents int64) float64 {
-	return hupijiaoPayYuanRawDecimal(usdCents).Round(2).InexactFloat64()
 }
 
 // computeMinHupijiaoRechargeAmount 最低美元额度（美分）= ceil(最低人民币 / HupijiaoPrice × 100)，与档位折扣、分组倍率无关。
@@ -441,7 +455,8 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+	if _, err := validateTopUpQuota(req.Amount); err != nil {
+		paymentError(c, err)
 		return
 	}
 
@@ -450,11 +465,12 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	q, err := quoteEpayTopUp(id, req.Amount, group, req.RechargeExpectation)
+	if err != nil {
+		paymentError(c, err)
 		return
 	}
+	payMoney := q.Money
 
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
@@ -485,20 +501,15 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
-	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		dAmount := decimal.NewFromInt(int64(amount))
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		amount = dAmount.Div(dQuotaPerUnit).IntPart()
-	}
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          amount,
+		Amount:          q.Amount,
+		BonusCents:      q.BonusCents,
 		Money:           payMoney,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      q.CreatedAt,
 		Status:          common.TopUpStatusPending,
 	}
 	err = topUp.Insert()
@@ -658,7 +669,8 @@ func RequestAmount(c *gin.Context) {
 		return
 	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+	if _, err := validateTopUpQuota(req.Amount); err != nil {
+		paymentError(c, err)
 		return
 	}
 	group, err := model.GetUserGroup(id, true)
@@ -666,12 +678,12 @@ func RequestAmount(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney <= 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	q, err := quoteEpayTopUp(id, req.Amount, group, RechargeExpectation{})
+	if err != nil {
+		paymentError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(payMoney, 'f', 2, 64)})
+	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(q.Money, 'f', 2, 64), "bonus_usd": decimal.New(q.BonusCents, -2).InexactFloat64(), "credit_usd": q.CreditUSD})
 }
 
 func GetUserTopUps(c *gin.Context) {

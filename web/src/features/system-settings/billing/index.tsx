@@ -25,6 +25,7 @@ import {
 } from './section-registry.tsx'
 
 const defaultBillingSettings: BillingSettings = {
+  RechargeCampaign: '{}',
   ReferralRewardPercent: 0,
   QuotaForNewUser: 0,
   QuotaForInviter: 0,

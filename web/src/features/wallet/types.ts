@@ -85,7 +85,15 @@ export interface USDTRechargeInfo {
  */
 export type TopupInfoResponse = ApiResponse<TopupInfo>
 export type RedemptionResponse = ApiResponse<number>
-export type AmountResponse = ApiResponse<string>
+export interface RechargeExpectation {
+  expected_amount_cny?: number
+  expected_bonus_usd?: number
+}
+export interface RechargeCredit {
+  bonus_usd: number
+  credit_usd: number
+}
+export type AmountResponse = ApiResponse<string> & Partial<RechargeCredit>
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
@@ -171,6 +179,13 @@ export interface WaffoPayMethod {
  * Topup configuration information
  */
 export interface TopupInfo {
+  recharge_campaign_refresh_after?: number
+  recharge_campaign?: {
+    ends_at?: number
+    fiat: boolean
+    usdt: boolean
+    tiers: { min_amount: number; bonus_percent: number }[]
+  }
   /** Whether online topup is enabled */
   enable_online_topup: boolean
   enable_usdt_topup?: boolean
@@ -235,7 +250,7 @@ export interface RedemptionRequest {
 /**
  * Payment request parameters
  */
-export interface PaymentRequest {
+export interface PaymentRequest extends RechargeExpectation {
   /** Topup amount */
   amount: number
   /** Payment method identifier */
@@ -263,7 +278,7 @@ export interface WaffoPancakePaymentRequest {
 /**
  * Amount calculation request
  */
-export interface AmountRequest {
+export interface AmountRequest extends RechargeExpectation {
   /** Topup amount to calculate */
   amount: number
 }
@@ -315,6 +330,7 @@ export interface TopupRecord {
   payment_exception?: boolean
   chain_amount_cny?: number
   chain_bonus_usd?: number
+  bonus_usd?: number
   chain_review_required?: boolean
   chain_tx_hash?: string
   chain_network?: USDTNetworkId

@@ -15,6 +15,9 @@ import (
 )
 
 type TopUp struct {
+	// BonusCents is the additional USD credit frozen at fiat checkout. Amount
+	// retains its provider-specific principal unit. USDT has its own snapshot.
+	BonusCents                int64   `json:"bonus_cents,omitempty" gorm:"type:bigint;not null;default:0"`
 	PaymentReceivedAfterClose int64   `json:"-" gorm:"type:bigint;not null;default:0"`
 	ReferralUserId            int     `json:"-" gorm:"default:0"`
 	ReferralQuota             int     `json:"-" gorm:"type:bigint;default:0"`
@@ -35,6 +38,7 @@ type TopUp struct {
 }
 
 type TopUpRecord struct {
+	BonusUSD         float64 `json:"bonus_usd,omitempty"`
 	PaymentException bool    `json:"payment_exception"`
 	Id               int     `json:"id"`
 	UserId           int     `json:"user_id"`
@@ -102,6 +106,7 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 			Id:               topUp.Id,
 			UserId:           topUp.UserId,
 			Amount:           normalizeTopUpRecordAmount(topUp),
+			BonusUSD:         decimal.New(topUp.BonusCents, -2).InexactFloat64(),
 			Money:            topUp.Money,
 			TradeNo:          topUp.TradeNo,
 			OpenOrderId:      topUp.OpenOrderId,
@@ -253,8 +258,8 @@ func normalizeTopUpRecordAmount(topUp *TopUp) float64 {
 	if topUp == nil {
 		return 0
 	}
-	if amount, ok := normalizeHupijiaoTopUpAmount(topUp); ok {
-		return amount
+	if topUp.PaymentProvider == PaymentProviderHupijiao || topUp.PaymentProvider == PaymentProviderEpay {
+		return topUp.fiatCredit().InexactFloat64()
 	}
 
 	switch topUp.PaymentProvider {
@@ -459,9 +464,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 			topUp.PaymentMethod = actualPaymentMethod
 		}
 		var quotaErr error
-		quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
-			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-		)
+		quotaToAdd, quotaErr = topUp.FiatCreditQuota()
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}
@@ -754,10 +757,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 			)
-		} else if topUp.PaymentProvider == PaymentProviderHupijiao {
-			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
-				decimal.NewFromInt(topUp.Amount).Div(decimal.NewFromInt(100)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-			)
+		} else if topUp.PaymentProvider == PaymentProviderHupijiao || topUp.PaymentProvider == PaymentProviderEpay {
+			quotaToAdd, quotaErr = topUp.FiatCreditQuota()
 		} else {
 			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),

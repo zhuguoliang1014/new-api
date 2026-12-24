@@ -445,3 +445,52 @@ it('shows quote failures and prevents checkout rather than displaying a stale nu
     within(preview).getByRole('button', { name: /Confirm Payment/ })
   ).toBeDisabled()
 })
+
+it('shows the server bonus for each method without stacking the standard USDT incentive', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        base_amount: '13.5',
+        credit_usd: '105.00',
+        bonus_usd: '5.00',
+        amount_cny: '100.00',
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RechargeTab
+        {...rechargeProps}
+        paymentAmount={100}
+        fiatQuote={{ credit_usd: 105, bonus_usd: 5 }}
+        campaign={{
+          fiat: true,
+          usdt: true,
+          tiers: [
+            { min_amount: 0, bonus_percent: 5 },
+            { min_amount: 100.01, bonus_percent: 10 },
+            { min_amount: 2000, bonus_percent: 15 },
+          ],
+        }}
+        chainPaymentEnabled
+        bonusPercent={1.5}
+      />
+    </QueryClientProvider>
+  )
+  const preview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect(within(preview).getByText('+$5.00')).toBeVisible()
+  expect(within(preview).getByText('$105.00')).toBeVisible()
+  expect(screen.getByText('≤ ¥100 · +5%')).toBeVisible()
+  expect(screen.getByText('¥100.01 – ¥1,999.99 · +10%')).toBeVisible()
+  await userEvent.click(screen.getByRole('radio', { name: /U payment/ }))
+  expect(screen.queryByText('1.5% bonus')).not.toBeInTheDocument()
+  expect(screen.getByText(/2,000.*15%/)).toBeVisible()
+  const chainPreview = screen.getByRole('complementary', {
+    name: 'Recharge preview',
+  })
+  expect(await within(chainPreview).findByText('+$5.00')).toBeVisible()
+  expect(within(chainPreview).getByText('$105.00')).toBeVisible()
+})

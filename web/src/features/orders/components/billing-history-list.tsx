@@ -239,6 +239,7 @@ export function BillingHistoryList({
                 const status = getStatusConfig(record.status)
                 const isSubscription = record.order_type === 'subscription'
                 const isCrypto = record.payment_provider === 'chain_usdt'
+                const bonusUSD = record.chain_bonus_usd ?? record.bonus_usd
                 const activeUSDT =
                   isCrypto &&
                   !!record.chain_amount_cny &&
@@ -370,10 +371,10 @@ export function BillingHistoryList({
                             abbreviate: false,
                             locale,
                           })}
-                          {!!record.chain_bonus_usd && (
+                          {!!bonusUSD && (
                             <p className='text-success text-xs'>
                               {t('Recharge bonus')} +
-                              {formatCurrencyFromUSD(record.chain_bonus_usd, {
+                              {formatCurrencyFromUSD(bonusUSD, {
                                 digitsLarge: 2,
                                 digitsSmall: 2,
                                 locale,

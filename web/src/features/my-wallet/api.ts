@@ -1,5 +1,6 @@
-import { api } from '@/lib/api'
 import type { AmountRequest, AmountResponse } from '@/features/wallet/types'
+import { api } from '@/lib/api'
+
 import type {
   HupijiaoOrderStatusResponse,
   HupijiaoPaymentResponse,
@@ -16,6 +17,8 @@ export async function calculateHupijiaoAmount(
   const data = res.data?.data
   return {
     ...res.data,
+    bonus_usd: data?.bonus_usd,
+    credit_usd: data?.credit_usd,
     data:
       data && typeof data === 'object' && 'amount' in data
         ? String((data as { amount?: number | string }).amount ?? '')

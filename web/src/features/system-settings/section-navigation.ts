@@ -43,6 +43,7 @@ export const billingNavigation = createSectionNavigation({
     { id: 'model-pricing', titleKey: 'Model Pricing' },
     { id: 'group-pricing', titleKey: 'Group Pricing' },
     { id: 'payment', titleKey: 'Payment Gateway' },
+    { id: 'recharge-bonus', titleKey: 'Recharge bonus campaign' },
     { id: 'checkin', titleKey: 'Check-in Rewards' },
   ] as const,
   defaultSection: 'quota',

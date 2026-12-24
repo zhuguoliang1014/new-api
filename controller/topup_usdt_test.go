@@ -13,6 +13,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/chainpay"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -244,6 +246,9 @@ func (f *usdtHandlerFixture) request(t *testing.T, method, path, body string, re
 	router.POST("/usdt", RequestChainUSDTOrder)
 	router.GET("/usdt", GetChainUSDTOrder)
 	router.GET("/quote", GetChainUSDTQuote)
+	router.GET("/info", GetTopUpInfo)
+	router.POST("/hupijiao/amount", RequestHupijiaoAmount)
+	router.POST("/hupijiao/pay", RequestHupijiaoPay)
 	router.POST("/quote", GetChainCheckoutQuote)
 	router.POST("/checkout", RequestChainCheckout)
 	router.GET("/checkout/:trade", GetChainCheckoutOrder)
@@ -603,4 +608,148 @@ func TestUSDTCheckoutCancellationSettlesAlreadyPaidOrder(t *testing.T) {
 	var after model.User
 	require.NoError(t, f.db.Take(&after, f.user.Id).Error)
 	require.Equal(t, f.user.Quota+510000, after.Quota)
+}
+
+func TestRechargeCampaignQuotesAndFrozenOrders(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	const raw = `{"enabled":true,"fiat":true,"usdt":true,"tiers":[{"min_amount":0,"bonus_percent":5},{"min_amount":100.01,"bonus_percent":10},{"min_amount":2000,"bonus_percent":15}]}`
+	const key = operation_setting.RechargeCampaignOptionKey
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap
+	common.OptionMap = map[string]string{key: raw}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() { common.OptionMapRWMutex.Lock(); common.OptionMap = previous; common.OptionMapRWMutex.Unlock() })
+	campaign, err := operation_setting.ParseRechargeCampaign(raw)
+	require.NoError(t, err)
+	for _, tc := range []struct{ in, bonus, credit string }{
+		{"1.10", "0.06", "1.16"}, {"100", "5.00", "105"}, {"100.01", "10.00", "110.01"}, {"1999.99", "200.00", "2199.99"}, {"2000", "300.00", "2300"},
+	} {
+		var q usdtHandlerResponse[usdtHandlerOrder]
+		f.request(t, http.MethodPost, "/quote", `{"amount_cny":"`+tc.in+`"}`, &q)
+		require.True(t, q.Success, q.Message)
+		assert.Equal(t, tc.bonus, q.Data.BonusUSD)
+		assert.Equal(t, tc.credit, q.Data.CreditUSD)
+		amount := decimal.RequireFromString(tc.in)
+		fiat, err := quoteFiatTopUp(f.user.Id, model.PaymentProviderHupijiao, amount.Shift(2).IntPart(), amount, 5, campaign, RechargeExpectation{})
+		require.NoError(t, err)
+		assert.Equal(t, tc.bonus, decimal.New(fiat.BonusCents, -2).StringFixed(2))
+		assert.Equal(t, tc.credit, decimal.NewFromFloat(fiat.CreditUSD).String())
+	}
+	// Epay uses actual CNY to select the rate, but credits the requested principal.
+	fiat, err := quoteEpayTopUp(f.user.Id, 20, "usdt-test", RechargeExpectation{})
+	require.NoError(t, err)
+	assert.Equal(t, 120.0, fiat.Money)
+	assert.Equal(t, 22.0, fiat.CreditUSD)
+	bad := 1.5
+	_, err = quoteEpayTopUp(f.user.Id, 20, "usdt-test", RechargeExpectation{ExpectedBonusUSD: &bad})
+	require.Error(t, err)
+	var stale, order, retry, poll usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/checkout", `{"amount_cny":"100","expected_bonus_usd":1.5}`, &stale)
+	require.False(t, stale.Success)
+	assert.Zero(t, f.gatewayCreates.Load())
+	f.request(t, http.MethodPost, "/checkout", `{"amount_cny":"100","expected_bonus_usd":5}`, &order)
+	require.True(t, order.Success, order.Message)
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[key] = `{"enabled":true,"usdt":true,"starts_at":10,"ends_at":20,"tiers":[{"min_amount":0,"bonus_percent":2}]}`
+	common.OptionMapRWMutex.Unlock()
+	for _, tt := range []struct {
+		ts     int64
+		active bool
+	}{{9, false}, {10, true}, {19, true}, {20, false}} {
+		assert.Equal(t, tt.active, operation_setting.ActiveRechargeCampaign(tt.ts).Enabled)
+	}
+	f.request(t, http.MethodPost, "/checkout", `{"amount_cny":"100"}`, &retry)
+	assert.False(t, retry.Success)
+	assert.EqualValues(t, 1, f.gatewayCreates.Load())
+	f.request(t, http.MethodGet, "/checkout/"+order.Data.TradeNo, "", &poll)
+	require.True(t, poll.Success, poll.Message)
+	assert.Equal(t, "5.00", poll.Data.BonusUSD)
+	assert.Equal(t, "105", poll.Data.CreditUSD)
+	_, beforeStart := operation_setting.RechargeCampaignAt(9)
+	_, beforeEnd := operation_setting.RechargeCampaignAt(11)
+	_, ended := operation_setting.RechargeCampaignAt(20)
+	assert.EqualValues(t, 1, beforeStart)
+	assert.EqualValues(t, 9, beforeEnd)
+	assert.Zero(t, ended)
+	var restored usdtHandlerResponse[usdtHandlerOrder]
+	f.request(t, http.MethodPost, "/quote", `{"amount_cny":"100"}`, &restored)
+	require.True(t, restored.Success, restored.Message)
+	assert.Equal(t, "1.50", restored.Data.BonusUSD)
+	for _, invalid := range []string{`null`, `{"tiers":[{"bonus_percent":10}]}`, `{"tiers":[{"min_amount":0,"bonus_percent":null}]}`, `{"enabled":true}`, `{"starts_at":30,"ends_at":20}`, `{"tiers":[{"min_amount":0,"bonus_percent":1},{"min_amount":0,"bonus_percent":2}]}`, `{"tiers":[{"min_amount":0.001,"bonus_percent":5}]}`, `{"tiers":[{"min_amount":0,"bonus_percent":101}]}`, `{"tiers":[{"min_amount":0,"bonus_percent":-1}]}`} {
+		_, err := operation_setting.ParseRechargeCampaign(invalid)
+		assert.Error(t, err, invalid)
+	}
+}
+
+func TestHupijiaoCampaignPreservesPaymentAndSettlesOriginalCredit(t *testing.T) {
+	f := newUSDTHandlerFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&model.SubscriptionOrder{}))
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var charge map[string]string
+		if !assert.NoError(t, common.DecodeJson(r.Body, &charge)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		assert.Equal(t, "2000.00", charge["total_fee"])
+		_, _ = w.Write([]byte(`{"errcode":0,"url":"https://example.test/pay","openid":"fixture"}`))
+	}))
+	t.Cleanup(gateway.Close)
+	oldEnabled, oldID, oldSecret, oldURL := setting.HupijiaoEnabled, setting.HupijiaoAppId, setting.HupijiaoAppSecret, setting.HupijiaoApiUrl
+	oldPrice, oldDiscount, oldMin := setting.HupijiaoPrice, setting.HupijiaoAmountDiscount, setting.HupijiaoMinTopUp
+	setting.HupijiaoEnabled, setting.HupijiaoAppId, setting.HupijiaoAppSecret, setting.HupijiaoApiUrl = true, "fixture", "fixture", gateway.URL
+	setting.HupijiaoPrice, setting.HupijiaoAmountDiscount, setting.HupijiaoMinTopUp = 1, `{"2000":0.9}`, 1
+	common.OptionMapRWMutex.Lock()
+	old := common.OptionMap
+	common.OptionMap = map[string]string{operation_setting.RechargeCampaignOptionKey: `{"enabled":true,"fiat":true,"usdt":false,"tiers":[{"min_amount":2000,"bonus_percent":15}]}`}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = old
+		common.OptionMapRWMutex.Unlock()
+		setting.HupijiaoEnabled, setting.HupijiaoAppId, setting.HupijiaoAppSecret, setting.HupijiaoApiUrl = oldEnabled, oldID, oldSecret, oldURL
+		setting.HupijiaoPrice, setting.HupijiaoAmountDiscount, setting.HupijiaoMinTopUp = oldPrice, oldDiscount, oldMin
+	})
+	var info usdtHandlerResponse[struct {
+		Discount map[string]float64                 `json:"hupijiao_discount"`
+		USDT     float64                            `json:"usdt_recharge_bonus_percent"`
+		Campaign operation_setting.RechargeCampaign `json:"recharge_campaign"`
+	}]
+	f.request(t, http.MethodGet, "/info", "", &info)
+	require.True(t, info.Data.Campaign.Fiat)
+	assert.Empty(t, info.Data.Discount)
+	assert.Equal(t, 1.5, info.Data.USDT)
+	var q usdtHandlerResponse[map[string]float64]
+	f.request(t, http.MethodPost, "/hupijiao/amount", `{"amount":2000}`, &q)
+	require.True(t, q.Success, q.Message)
+	assert.Equal(t, 2000.0, q.Data["amount"])
+	assert.Equal(t, 2300.0, q.Data["credit_usd"])
+	assert.Equal(t, 300.0, q.Data["bonus_usd"])
+	var mismatch, order usdtHandlerResponse[HupijiaoPayResponse]
+	f.request(t, http.MethodPost, "/hupijiao/pay", `{"amount":2000,"expected_bonus_usd":0}`, &mismatch)
+	require.False(t, mismatch.Success)
+	f.request(t, http.MethodPost, "/hupijiao/pay", `{"amount":2000,"expected_amount_cny":2000,"expected_bonus_usd":300}`, &order)
+	require.True(t, order.Success, order.Message)
+	require.NotEmpty(t, order.Data.TradeNo)
+	common.OptionMapRWMutex.Lock()
+	delete(common.OptionMap, operation_setting.RechargeCampaignOptionKey)
+	common.OptionMapRWMutex.Unlock()
+	var after usdtHandlerResponse[map[string]float64]
+	f.request(t, http.MethodPost, "/hupijiao/amount", `{"amount":2000}`, &after)
+	assert.Equal(t, 1800.0, after.Data["amount"])
+	assert.Equal(t, 2000.0, after.Data["credit_usd"])
+	require.NoError(t, model.RechargeByHupijiao(order.Data.TradeNo, 2000))
+	var user model.User
+	require.NoError(t, f.db.First(&user, f.user.Id).Error)
+	assert.Equal(t, f.user.Quota+2300*500000, user.Quota)
+	var saved []*model.TopUp
+	require.NoError(t, f.db.Find(&saved).Error)
+	require.Len(t, saved, 1)
+	records := model.BuildTopUpRecords(saved)
+	require.Len(t, records, 1)
+	assert.Equal(t, 2000.0, records[0].Money)
+	assert.Equal(t, 300.0, records[0].BonusUSD)
+	assert.Equal(t, 2300.0, records[0].Amount)
 }

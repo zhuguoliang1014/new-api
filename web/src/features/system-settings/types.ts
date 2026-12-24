@@ -271,6 +271,7 @@ export type ModelSettings = {
 }
 
 export type BillingSettings = {
+  RechargeCampaign: string
   ReferralRewardPercent: number
   QuotaForNewUser: number
   QuotaForInviter: number

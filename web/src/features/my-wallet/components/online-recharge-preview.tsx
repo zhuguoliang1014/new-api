@@ -23,9 +23,15 @@ import {
   AlipayServiceFee,
   CheckoutConfirmButton,
 } from '@/features/wallet/components/payment-checkout-controls'
-import { USDTCreditDetails } from '@/features/wallet/components/usdt-credit-details'
+import {
+  USDTCreditDetails,
+  BalanceCreditDetails,
+} from '@/features/wallet/components/usdt-credit-details'
 import { useChainCheckoutQuote } from '@/features/wallet/hooks/use-chain-checkout-quote'
-import type { USDTCheckoutNetwork } from '@/features/wallet/types'
+import type {
+  RechargeCredit,
+  USDTCheckoutNetwork,
+} from '@/features/wallet/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCnyCurrencyAmount } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
@@ -36,6 +42,7 @@ interface OnlineRechargePreviewProps {
   balanceLoading?: boolean
   topupAmount: number
   paymentAmount: number
+  fiatQuote?: RechargeCredit
   calculating: boolean
   processing: boolean
   disabled: boolean
@@ -93,6 +100,8 @@ function RechargePreviewContent(
   const amountLabel = quoted
     ? formatCnyCurrencyAmount(payment, moneyOptions)
     : '—'
+  const showFiatBonus =
+    !props.chainPayment && !props.calculating && !!props.fiatQuote?.bonus_usd
   const pending = (!props.chainPayment && props.calculating) || props.processing
 
   return (
@@ -143,13 +152,13 @@ function RechargePreviewContent(
           <dd className='text-right font-medium'>
             {props.paymentMethodLabel ?? t('Alipay')}
           </dd>
-          {props.chainPayment ? (
-            <USDTCreditDetails credit={props.credit} />
-          ) : (
+          {props.chainPayment && <USDTCreditDetails credit={props.credit} />}
+          {showFiatBonus && <BalanceCreditDetails credit={props.fiatQuote} />}
+          {!props.chainPayment && !showFiatBonus && (
             <>
               <dt className='text-muted-foreground'>{t('Balance credit')}</dt>
               <dd className='text-right font-medium tabular-nums'>
-                {props.topupAmount > 0
+                {!props.calculating && props.topupAmount > 0
                   ? `$${formatNumber(props.topupAmount, locale)}`
                   : '—'}
               </dd>

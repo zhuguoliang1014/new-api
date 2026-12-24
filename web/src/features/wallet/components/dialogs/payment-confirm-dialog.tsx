@@ -34,7 +34,8 @@ import { formatLocalCurrencyAmount } from '@/lib/currency'
 
 import { DEFAULT_DISCOUNT_RATE } from '../../constants'
 import { formatCurrency, getPaymentIcon } from '../../lib'
-import type { PaymentMethod } from '../../types'
+import type { PaymentMethod, RechargeCredit } from '../../types'
+import { BalanceCreditDetails } from '../usdt-credit-details'
 
 interface PaymentConfirmDialogProps {
   open: boolean
@@ -42,6 +43,7 @@ interface PaymentConfirmDialogProps {
   onConfirm: () => void
   topupAmount: number
   paymentAmount: number
+  fiatQuote?: RechargeCredit
   paymentMethod: PaymentMethod | undefined
   calculating: boolean
   processing: boolean
@@ -55,6 +57,7 @@ export function PaymentConfirmDialog({
   onConfirm,
   topupAmount,
   paymentAmount,
+  fiatQuote,
   paymentMethod,
   calculating,
   processing,
@@ -112,6 +115,11 @@ export function PaymentConfirmDialog({
             )}
           </div>
 
+          {!!fiatQuote?.bonus_usd && !calculating && (
+            <dl className='grid grid-cols-[1fr_auto] gap-3 text-sm'>
+              <BalanceCreditDetails credit={fiatQuote} />
+            </dl>
+          )}
           {hasDiscount && !calculating && (
             <div className='bg-muted/50 rounded-lg p-3'>
               <div className='flex items-center justify-between text-sm'>

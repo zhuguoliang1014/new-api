@@ -149,3 +149,65 @@ it('does not open payment confirmation when the quoted amount is zero', async ()
   })
   expect(result.current.confirmDialogOpen).toBe(false)
 })
+
+it.each([true, false])(
+  'sends the latest CNY and bonus quote when confirming (native %s)',
+  async (native) => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data:
+          url === '/api/user/topup/info'
+            ? {
+                ...info,
+                enable_online_topup: native,
+                amount_options: [100],
+                discount: {},
+              }
+            : {},
+      },
+    }))
+    let bonus = 5
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      const credit = { bonus_usd: bonus, credit_usd: 100 + bonus }
+      if (url.endsWith('/amount')) {
+        return {
+          data: native
+            ? { message: 'success', data: '100.00', ...credit }
+            : { success: true, data: { amount: 100, ...credit } },
+        }
+      }
+      return { data: { success: false, message: 'rejected' } }
+    })
+    const client = new QueryClient()
+    const { result } = renderHook(useMyWallet, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await waitFor(() =>
+      expect(result.current.fiatQuote).toEqual({
+        bonus_usd: 5,
+        credit_usd: 105,
+      })
+    )
+    bonus = 0
+    await act(async () => {
+      await result.current.handleAlipayClick()
+    })
+    expect(result.current.fiatQuote).toEqual({ bonus_usd: 0, credit_usd: 100 })
+    await act(async () => {
+      await result.current.handlePaymentConfirm()
+    })
+    expect(post).toHaveBeenCalledWith(
+      native ? '/api/user/pay' : '/api/user/hupijiao/pay',
+      {
+        amount: 100,
+        expected_amount_cny: 100,
+        expected_bonus_usd: 0,
+        ...(native ? { payment_method: 'alipay' } : {}),
+      },
+      { skipBusinessError: true }
+    )
+  }
+)

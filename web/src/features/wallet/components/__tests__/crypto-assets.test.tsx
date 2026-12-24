@@ -56,7 +56,7 @@ function setup(override: Record<string, unknown> = {}, success = true) {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
   })
-  return { post, result, replace, close, popup }
+  return { post, result, replace, close, popup, client }
 }
 it('filters retired networks, respects disabled networks and prefers the first enabled one', () => {
   expect(
@@ -112,4 +112,22 @@ it('closes the empty payment window on a server order limit rejection', async ()
   await waitFor(() => expect(close).toHaveBeenCalledOnce())
   expect(replace).not.toHaveBeenCalled()
   expect(result.current.order).toBeUndefined()
+})
+it('sends the displayed network and amount bonus even when the bonus is zero', async () => {
+  const { result, post, client } = setup({
+    bonus_usd: '0.00',
+    credit_usd: '25.00',
+  })
+  client.setQueryData(['merchant-payment-quote', undefined, 'bep20', 25], {
+    bonus_usd: '0.00',
+  })
+  act(() => result.current.start(25, 'bep20'))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/user/chain-payment', {
+      amount_cny: '25',
+      network: 'bep20',
+      asset: 'USDT',
+      expected_bonus_usd: 0,
+    })
+  )
 })

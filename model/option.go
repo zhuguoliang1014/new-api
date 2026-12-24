@@ -35,6 +35,7 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
+	common.OptionMap[operation_setting.RechargeCampaignOptionKey] = "{}"
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -248,6 +249,16 @@ func SyncOptions(frequency int) {
 func validateOptionValue(key string, value string) error {
 	if key == endpoint_setting.OptionKey {
 		return endpoint_setting.Validate(value)
+	}
+	if key == operation_setting.RechargeCampaignOptionKey {
+		campaign, err := operation_setting.ParseRechargeCampaign(value)
+		if err != nil {
+			return err
+		}
+		if campaign.Enabled && !operation_setting.IsPaymentComplianceConfirmed() {
+			return common.NewMessage("Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+		}
+		return nil
 	}
 	if key == operation_setting.ReferralRewardPercentOptionKey {
 		return operation_setting.ValidateReferralRewardPercent(value)

@@ -33,14 +33,29 @@ func ListUnsettledHupijiaoTopUps(ctx context.Context, minCreateTime, maxCreateTi
 	return orders, err
 }
 
-// normalizeHupijiaoTopUpAmount converts the stored Amount (US-cents-ish) into
-// dollars for display. Returns (amount, true) when the topup is Hupijiao;
-// otherwise (0, false) so the caller can fall through.
-func normalizeHupijiaoTopUpAmount(topUp *TopUp) (float64, bool) {
-	if topUp == nil || topUp.PaymentProvider != PaymentProviderHupijiao {
-		return 0, false
+func (t *TopUp) fiatCredit() decimal.Decimal {
+	principal := decimal.NewFromInt(t.Amount)
+	if t.PaymentProvider == PaymentProviderHupijiao {
+		principal = principal.Shift(-2)
 	}
-	return decimal.NewFromInt(topUp.Amount).Div(decimal.NewFromInt(100)).InexactFloat64(), true
+	return principal.Add(decimal.New(t.BonusCents, -2))
+}
+
+// FiatCreditQuota is shared by checkout, webhooks and manual settlement. Never
+// consult the current promotion when completing an existing payment.
+func (t *TopUp) FiatCreditQuota() (int, error) {
+	if (t.PaymentProvider != PaymentProviderHupijiao && t.PaymentProvider != PaymentProviderEpay) || t.Amount <= 0 || t.BonusCents < 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || common.QuotaPerUnit <= 0 {
+		return 0, ErrInvalidTopUpQuota
+	}
+	credit := t.fiatCredit()
+	if decimal.New(t.BonusCents, -2).Mul(decimal.NewFromInt(2)).GreaterThan(credit) {
+		return 0, ErrInvalidTopUpQuota
+	}
+	quota, err := common.WalletQuotaFromDecimalStrict(credit.Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
+	if err != nil || quota <= 0 {
+		return 0, ErrInvalidTopUpQuota
+	}
+	return quota, nil
 }
 
 // inferHupijiaoPaymentCurrency reports CNY when the payment routes through
@@ -103,15 +118,9 @@ func RechargeByHupijiao(tradeNo string, amount float64) error {
 			return nil
 		}
 
-		// topUp.Amount：虎皮椒配额订单为「美元分」（$1.00=100），与 controller 侧一致；站内配额 = (Amount/100)*QuotaPerUnit
-		dUsd := decimal.NewFromInt(topUp.Amount).Div(decimal.NewFromInt(100))
-		if math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || common.QuotaPerUnit <= 0 {
-			return ErrInvalidTopUpQuota
-		}
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		quotaToAdd, err = common.WalletQuotaFromDecimalStrict(dUsd.Mul(dQuotaPerUnit))
-		if err != nil || quotaToAdd <= 0 {
-			return ErrInvalidTopUpQuota
+		quotaToAdd, err = topUp.FiatCreditQuota()
+		if err != nil {
+			return err
 		}
 
 		topUp.CompleteTime = common.GetTimestamp()

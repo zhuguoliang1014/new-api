@@ -213,7 +213,7 @@ func TestHupijiaoQuotaAmountRejectsOverflow(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(recorder)
 			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/hupijiao/amount", strings.NewReader(`{"amount":`+amount+`}`))
 			ctx.Request.Header.Set("Content-Type", "application/json")
-			cents, message := bindHupijiaoTopupQuotaCents(ctx)
+			cents, message := bindHupijiaoTopupQuotaCents(ctx, &HupijiaoPayRequest{})
 			assert.Zero(t, cents)
 			assert.Equal(t, "Top-up quota exceeds the range the system can represent", message)
 		})

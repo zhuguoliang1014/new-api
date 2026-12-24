@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
@@ -68,6 +69,11 @@ func (p *SubscriptionPlan) PurchaseQuote(now int64) SubscriptionPlan {
 	rate := p.DiscountFactor(now)
 	quote.PriceCNY = discountedPrice(p.PriceCNY, rate, 2)
 	quote.PriceAmount = discountedPrice(p.PriceAmount, rate, 6)
+	// Only a purchase quote receives the timed gift. Settlement reads this
+	// snapshot unchanged, even after the campaign ends or is edited.
+	if cards := operation_setting.ActiveRechargeCampaign(now).SubscriptionFreezeCards; cards > 0 {
+		quote.FreezeCards = min(1000000, quote.FreezeCards+cards)
+	}
 	return quote
 }
 

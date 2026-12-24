@@ -37,7 +37,12 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import type { PresetAmount, USDTCheckoutNetwork } from '../types'
+import type {
+  PresetAmount,
+  USDTCheckoutNetwork,
+  RechargeCredit,
+  TopupInfo,
+} from '../types'
 import { OnlineRechargePreview } from './online-recharge-preview'
 
 const usdtPresets: PresetAmount[] = [10, 20, 50, 100, 200, 500, 1000].map(
@@ -52,6 +57,8 @@ interface RechargeTabProps {
   topupAmount: number
   onTopupAmountChange: (amount: number) => void
   paymentAmount: number
+  campaign?: TopupInfo['recharge_campaign']
+  fiatQuote?: RechargeCredit
   calculating: boolean
   minTopup: number
   amountStep?: number
@@ -82,6 +89,9 @@ export function RechargeTab(props: RechargeTabProps) {
       ? selectedPaymentMethod
       : defaultPaymentMethod
   const isUSDT = paymentMethod === 'chain'
+  const tiers = (isUSDT ? props.campaign?.usdt : props.campaign?.fiat)
+    ? props.campaign?.tiers
+    : undefined
   const formId = useId()
   const networks = getUSDTNetworks(props.networks ?? ['bep20'])
   const [selectedNetwork, setSelectedNetwork] = useState<string>()
@@ -95,6 +105,8 @@ export function RechargeTab(props: RechargeTabProps) {
   const [cnyInput, setCnyInput] = useState<string | null>(null)
   const cnyText = cnyInput ?? String(props.topupAmount || usdtPresets[0].value)
   const amount = isUSDT ? Number(cnyText) : props.topupAmount
+  const fiatCny = props.calculating ? 0 : props.paymentAmount
+  const paidCny = isUSDT ? amount : fiatCny
   const presets = isUSDT ? usdtPresets : props.presetAmounts
   const currency = isUSDT ? '¥' : '$'
   const minTopup = isUSDT ? 1 : props.minTopup
@@ -221,6 +233,41 @@ export function RechargeTab(props: RechargeTabProps) {
             )}
           </div>
 
+          {!!tiers?.length && (
+            <div className='space-y-2'>
+              <p className='text-muted-foreground text-xs font-medium'>
+                {t('Recharge bonus')}
+              </p>
+              <div className='flex flex-wrap gap-2'>
+                {tiers.map((tier, index) => {
+                  const next = tiers[index + 1]
+                  const active =
+                    paidCny > 0 &&
+                    paidCny >= tier.min_amount &&
+                    (!next || paidCny < next.min_amount)
+                  const minimum = `¥${formatNumber(tier.min_amount, locale)}`
+                  let range = `≥ ${minimum}`
+                  if (next) {
+                    const lastCent = Math.round(next.min_amount * 100) - 1
+                    const maximum = `¥${formatNumber(lastCent / 100, locale)}`
+                    range =
+                      tier.min_amount === 0
+                        ? `≤ ${maximum}`
+                        : `${minimum} – ${maximum}`
+                  }
+                  return (
+                    <Badge
+                      key={tier.min_amount}
+                      variant={active ? 'default' : 'secondary'}
+                      className='tabular-nums'
+                    >
+                      {range} · +{formatNumber(tier.bonus_percent, locale)}%
+                    </Badge>
+                  )
+                })}
+              </div>
+            </div>
+          )}
           {presets.length > 0 && (
             <div className='flex flex-col gap-2.5'>
               <span className='text-muted-foreground text-xs font-medium'>
@@ -271,7 +318,7 @@ export function RechargeTab(props: RechargeTabProps) {
               onChange={setPaymentMethod}
               alipayEnabled={props.onlinePaymentEnabled}
               chainEnabled={!!props.chainPaymentEnabled}
-              bonusPercent={props.bonusPercent}
+              bonusPercent={props.campaign?.usdt ? 0 : props.bonusPercent}
               disabled={!!props.paymentLoading}
             />
           </div>
@@ -321,6 +368,7 @@ export function RechargeTab(props: RechargeTabProps) {
         network={network}
         formId={isUSDT ? formId : undefined}
         paymentAmount={props.paymentAmount}
+        fiatQuote={props.fiatQuote}
         calculating={props.calculating}
         processing={!!props.paymentLoading}
         disabled={disabled}

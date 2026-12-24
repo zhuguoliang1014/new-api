@@ -37,7 +37,11 @@ import {
   isWaffoPancakePayment,
   submitPaymentForm,
 } from '../lib'
-import type { AmountRequest, AmountResponse } from '../types'
+import type {
+  AmountRequest,
+  AmountResponse,
+  RechargeExpectation,
+} from '../types'
 
 // ============================================================================
 // Payment Hook
@@ -109,7 +113,11 @@ export function usePayment() {
 
   // Process payment
   const processPayment = useCallback(
-    async (topupAmount: number, paymentType: string) => {
+    async (
+      topupAmount: number,
+      paymentType: string,
+      expected?: RechargeExpectation
+    ) => {
       try {
         setProcessing(true)
 
@@ -124,6 +132,7 @@ export function usePayment() {
           : await requestPayment({
               amount,
               payment_method: paymentType,
+              ...expected,
             })
 
         if (!isApiSuccess(response)) {

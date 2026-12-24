@@ -16,18 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { isCheckoutURL } from '../lib/usdt'
 import type { ApiResponse, USDTCheckoutNetwork, USDTOrder } from '../types'
-import type { ChainCheckoutQuote } from './use-chain-checkout-quote'
+import {
+  chainQuoteKey,
+  type ChainCheckoutQuote,
+} from './use-chain-checkout-quote'
 
-type Request = { amount: number; network: USDTCheckoutNetwork }
+type Request = { amount: number; network: USDTCheckoutNetwork; bonus?: number }
 
 function openCheckoutWindow() {
   const width = Math.min(1250, (screen.availWidth || window.innerWidth) - 40)
@@ -45,6 +49,8 @@ function openCheckoutWindow() {
 
 export function useUSDTCheckout(demo = false) {
   const mobile = useIsMobile()
+  const queryClient = useQueryClient()
+  const userId = useAuthStore((state) => state.auth.user?.id)
   const preview =
     demo &&
     import.meta.env.DEV &&
@@ -52,11 +58,16 @@ export function useUSDTCheckout(demo = false) {
   const submitting = useRef(false)
   const create = useMutation({
     retry: false,
-    mutationFn: async ({ amount, network }: Request): Promise<USDTOrder> => {
+    mutationFn: async ({
+      amount,
+      network,
+      bonus,
+    }: Request): Promise<USDTOrder> => {
       const request = {
         network,
         asset: 'USDT',
         amount_cny: String(amount),
+        ...(bonus !== undefined ? { expected_bonus_usd: bonus } : {}),
       } as const
       if (preview) {
         const { data } = await api.post<ApiResponse<ChainCheckoutQuote>>(
@@ -120,8 +131,11 @@ export function useUSDTCheckout(demo = false) {
         // A browser policy can disable popup creation. Use the current tab.
       }
     }
+    const quote = queryClient.getQueryData<ChainCheckoutQuote>(
+      chainQuoteKey(userId, network, amount)
+    )
     create.mutate(
-      { amount, network },
+      { amount, network, bonus: quote ? Number(quote.bonus_usd) : undefined },
       {
         onSuccess(order) {
           if (!preview && order.pay_url) {

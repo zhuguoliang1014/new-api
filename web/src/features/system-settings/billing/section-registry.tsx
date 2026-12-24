@@ -26,6 +26,7 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { RechargeCampaignSection } from './recharge-campaign-section'
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -188,6 +189,12 @@ const BILLING_SECTIONS = [
           confirmedBy: settings['payment_setting.compliance_confirmed_by'] ?? 0,
         }}
       />
+    ),
+  },
+  {
+    ...billingNavigation.getSectionMeta('recharge-bonus'),
+    build: (settings: BillingSettings) => (
+      <RechargeCampaignSection value={settings.RechargeCampaign} />
     ),
   },
   {

@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,7 @@ import (
 
 // HupijiaoPayRequest 虎皮椒支付请求；amount 为购买的美元额度（可两位小数），与 TopUp.Amount（美元分）一致。
 type HupijiaoPayRequest struct {
+	RechargeExpectation
 	Amount *float64 `json:"amount"`
 }
 
@@ -95,9 +97,8 @@ func hupijiaoMinQuotaHintMsg() string {
 }
 
 // bindHupijiaoTopupQuotaCents 解析 JSON 中的美元额度，返回美分；msg 非空时表示应返回给前端的友好中文错误。
-func bindHupijiaoTopupQuotaCents(c *gin.Context) (usdCents int64, msg string) {
-	var req HupijiaoPayRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+func bindHupijiaoTopupQuotaCents(c *gin.Context, req *HupijiaoPayRequest) (usdCents int64, msg string) {
+	if err := c.ShouldBindJSON(req); err != nil {
 		return 0, "请求格式有误，例如：{\"amount\":50}"
 	}
 	if req.Amount == nil {
@@ -123,75 +124,66 @@ func bindHupijiaoTopupQuotaCents(c *gin.Context) (usdCents int64, msg string) {
 	if math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || common.QuotaPerUnit <= 0 {
 		return 0, common.NewMessage("Top-up quota exceeds the range the system can represent").Error()
 	}
-	creditedQuota, err := validateCreditedQuota(decimal.NewFromInt(cents).Div(decimal.NewFromInt(100)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
+	_, err = validateCreditedQuota(decimal.NewFromInt(cents).Div(decimal.NewFromInt(100)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	if err != nil {
-		return 0, err.Error()
-	}
-	if err := model.ValidateTopUpQuotaCapacity(c.GetInt("id"), creditedQuota); err != nil {
 		return 0, err.Error()
 	}
 	return cents, ""
 }
 
+func hupijiaoRechargeQuote(c *gin.Context) (fiatTopUpQuote, bool) {
+	if !isHupijiaoTopUpEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "虎皮椒支付未启用"})
+		return fiatTopUpQuote{}, false
+	}
+	var req HupijiaoPayRequest
+	cents, msg := bindHupijiaoTopupQuotaCents(c, &req)
+	if msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": msg})
+		return fiatTopUpQuote{}, false
+	}
+	if math.IsNaN(setting.HupijiaoPrice) || math.IsInf(setting.HupijiaoPrice, 0) || setting.HupijiaoPrice <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "未配置虎皮椒价格系数（HupijiaoPrice），请在系统设置中填写大于 0 的值"})
+		return fiatTopUpQuote{}, false
+	}
+	now := common.GetTimestamp()
+	campaign := operation_setting.ActiveRechargeCampaign(now)
+	raw := hupijiaoPayYuanRawDecimal(cents, campaign.Fiat)
+	// Check the unrounded gateway minimum before rounding to CNY cents.
+	if raw.LessThan(decimal.NewFromInt(int64(setting.HupijiaoMinTopUp))) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": hupijiaoMinQuotaHintMsg()})
+		return fiatTopUpQuote{}, false
+	}
+	q, err := quoteFiatTopUp(c.GetInt("id"), model.PaymentProviderHupijiao, cents, raw, now, campaign, req.RechargeExpectation)
+	if err != nil {
+		common.ApiError(c, err)
+		return fiatTopUpQuote{}, false
+	}
+	return q, true
+}
+
 // RequestHupijiaoPay 创建虎皮椒支付订单
 func RequestHupijiaoPay(c *gin.Context) {
-	if !isHupijiaoTopUpEnabled() {
-		c.JSON(http.StatusForbidden, gin.H{
-			"success": false,
-			"message": "虎皮椒支付未启用",
-		})
+	q, ok := hupijiaoRechargeQuote(c)
+	if !ok {
 		return
 	}
-
-	usdCents, badMsg := bindHupijiaoTopupQuotaCents(c)
-	if badMsg != "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": badMsg,
-		})
-		return
-	}
-
-	// 获取用户信息
 	userId := c.GetInt("id")
 	username := c.GetString("username")
-
-	if math.IsNaN(setting.HupijiaoPrice) || math.IsInf(setting.HupijiaoPrice, 0) || setting.HupijiaoPrice <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": "未配置虎皮椒价格系数（HupijiaoPrice），请在系统设置中填写大于 0 的值",
-		})
-		return
-	}
-
-	// 最低额用未 Round 的精确实付比较，避免 49.98×0.2=9.996 被显示成 10.00 却算作满足最低 10 元
-	payYuanRaw := hupijiaoPayYuanRawDecimal(usdCents)
-	dMinTop := decimal.NewFromInt(int64(setting.HupijiaoMinTopUp))
-	if payYuanRaw.Cmp(dMinTop) < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": hupijiaoMinQuotaHintMsg(),
-		})
-		return
-	}
-	payMoney := payYuanRaw.Round(2).InexactFloat64()
-	if math.IsNaN(payMoney) || math.IsInf(payMoney, 0) || payMoney <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "无效的支付金额"})
-		return
-	}
-
+	payMoney := q.Money
 	// 生成唯一订单号
 	tradeNo := fmt.Sprintf("HUPI%d%d", userId, time.Now().UnixNano()/1e6)
 
 	// 创建待支付订单
 	topUp := &model.TopUp{
 		UserId:          userId,
-		Amount:          usdCents,
+		Amount:          q.Amount,
+		BonusCents:      q.BonusCents,
 		Money:           payMoney,
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodAlipay,
 		PaymentProvider: model.PaymentProviderHupijiao,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      q.CreatedAt,
 		Status:          common.TopUpStatusPending,
 	}
 
@@ -422,54 +414,11 @@ func expireTopUpOrderIfTimedOut(topUp *model.TopUp) bool {
 
 // RequestHupijiaoAmount 获取虎皮椒支付金额（应用折扣）
 func RequestHupijiaoAmount(c *gin.Context) {
-	if !isHupijiaoTopUpEnabled() {
-		c.JSON(http.StatusForbidden, gin.H{
-			"success": false,
-			"message": "虎皮椒支付未启用",
-		})
+	q, ok := hupijiaoRechargeQuote(c)
+	if !ok {
 		return
 	}
-
-	usdCents, badMsg := bindHupijiaoTopupQuotaCents(c)
-	if badMsg != "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": badMsg,
-		})
-		return
-	}
-
-	if math.IsNaN(setting.HupijiaoPrice) || math.IsInf(setting.HupijiaoPrice, 0) || setting.HupijiaoPrice <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": "未配置虎皮椒价格系数（HupijiaoPrice）",
-		})
-		return
-	}
-
-	payYuanRaw := hupijiaoPayYuanRawDecimal(usdCents)
-	dMinTop := decimal.NewFromInt(int64(setting.HupijiaoMinTopUp))
-	if payYuanRaw.Cmp(dMinTop) < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": hupijiaoMinQuotaHintMsg(),
-		})
-		return
-	}
-
-	payMoney := getHupijiaoPayMoneyUsdCents(usdCents)
-	if math.IsNaN(payMoney) || math.IsInf(payMoney, 0) || payMoney <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "无效的支付金额"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data": gin.H{
-			"amount": payMoney,
-			"money":  float64(usdCents) / 100.0,
-		},
-	})
+	common.ApiSuccess(c, gin.H{"amount": q.Money, "money": decimal.New(q.Amount, -2).InexactFloat64(), "credit_usd": q.CreditUSD, "bonus_usd": decimal.New(q.BonusCents, -2).InexactFloat64()})
 }
 
 // CancelTopUpOrder 取消待支付订单

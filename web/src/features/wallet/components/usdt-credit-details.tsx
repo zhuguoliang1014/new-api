@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCnyCurrencyAmount, formatCurrencyFromUSD } from '@/lib/currency'
 
-import type { USDTOrder } from '../types'
+import type { RechargeCredit, USDTOrder } from '../types'
 
 // Both the preview and the issued order show server-calculated amounts. Never
 // derive a historical order's bonus from the current promotion percentage.
@@ -47,15 +47,35 @@ export function USDTCreditDetails({
           ? formatCnyCurrencyAmount(Number(credit.amount_cny), options)
           : '—'}
       </dd>
+      <BalanceCreditDetails credit={credit} />
+    </>
+  )
+}
+
+export function BalanceCreditDetails({
+  credit,
+}: {
+  credit?: RechargeCredit | Pick<USDTOrder, 'bonus_usd' | 'credit_usd'>
+}) {
+  const { t, i18n } = useTranslation()
+  const options = {
+    locale: toIntlLocale(i18n.resolvedLanguage || i18n.language),
+    digitsLarge: 2,
+    digitsSmall: 2,
+    minimumFractionDigits: 2,
+    abbreviate: false,
+  }
+  return (
+    <>
       <dt className='text-muted-foreground'>{t('Recharge bonus')}</dt>
       <dd className='text-success text-right font-medium tabular-nums'>
-        {credit?.bonus_usd
+        {credit?.bonus_usd != null
           ? `+${formatCurrencyFromUSD(Number(credit.bonus_usd), options)}`
           : '—'}
       </dd>
       <dt className='text-muted-foreground'>{t('Balance credit')}</dt>
       <dd className='text-right font-semibold tabular-nums'>
-        {credit?.credit_usd
+        {credit?.credit_usd != null
           ? formatCurrencyFromUSD(Number(credit.credit_usd), options)
           : '—'}
       </dd>

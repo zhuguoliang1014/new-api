@@ -44,18 +44,21 @@ export interface ChainCheckoutQuote {
   >
 }
 
+export function chainQuoteKey(
+  userId: number | undefined,
+  network: USDTCheckoutNetwork,
+  amountCNY: number
+) {
+  return ['merchant-payment-quote', userId, network, amountCNY] as const
+}
+
 export function useChainCheckoutQuote(
   input: CheckoutQuoteInput,
   enabled: boolean
 ) {
   const userId = useAuthStore((state) => state.auth.user?.id)
   return useQuery({
-    queryKey: [
-      'merchant-payment-quote',
-      userId,
-      input.network,
-      input.amountCNY,
-    ],
+    queryKey: chainQuoteKey(userId, input.network, input.amountCNY),
     enabled,
     staleTime: 30_000,
     refetchInterval: 60_000,

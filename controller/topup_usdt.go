@@ -171,6 +171,20 @@ func chainUSDTQuote(ctx context.Context) (gin.H, decimal.Decimal, error) {
 	return gin.H{"asset": chainpay.AssetUSDT, "rate": rate, "asset_cny": rate, "usdt_cny": rate, "cny_per_credit": "1", "quote_source": "CoinGecko", "quote_updated_at": quote.UpdatedAt, "precision": 6, "min": 1, "max": 999999.99, "gateway_rate": rate, "recharge_bonus_percent": usdtRechargeBonusPercent}, quote.Rate, nil
 }
 
+// The market endpoint has no amount, so disclose the tiers instead of
+// advertising a flat percentage while USDT is participating.
+func chainUSDTMarketOverview(ctx context.Context) (gin.H, error) {
+	info, _, err := chainUSDTQuote(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if c := operation_setting.ActiveRechargeCampaign(common.GetTimestamp()); c.USDT {
+		info["recharge_bonus_percent"] = 0
+		info["recharge_campaign"] = c
+	}
+	return info, nil
+}
+
 func GetChainUSDTQuote(c *gin.Context) {
 	networks := enabledUSDTNetworks(chainUSDTConfig())
 	network := c.Query("network")
@@ -180,7 +194,7 @@ func GetChainUSDTQuote(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
 	defer cancel()
-	quote, _, err := chainUSDTQuote(ctx)
+	quote, err := chainUSDTMarketOverview(ctx)
 	if err != nil {
 		common.ApiErrorT(c, "Could not load USDT exchange rate")
 		return
@@ -213,7 +227,7 @@ func GetChainUSDTOrder(c *gin.Context) {
 	if operation_setting.IsPaymentComplianceConfirmed() && selected.createEnabled && selected.scanner(asset) != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 7*time.Second)
 		defer cancel()
-		quote, _, err := chainUSDTQuote(ctx)
+		quote, err := chainUSDTMarketOverview(ctx)
 		if err == nil {
 			for key, value := range quote {
 				result[key] = value
