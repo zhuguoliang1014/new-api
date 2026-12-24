@@ -15,9 +15,11 @@ import (
 // HubUsage contains only aggregated settlement facts. Raw request metadata,
 // prompts, credentials and provider payloads must never cross this boundary.
 type HubUsage struct {
-	Unit   string        `json:"unit"`
-	Usage  []HubUsageRow `json:"usage"`
-	Grants []HubGrant    `json:"grants"`
+	// Aggregate channel counts let Hub detect settlements outside its verified upstream routes.
+	ChannelRequests map[string]map[int]int `json:"channel_requests"`
+	Unit            string                 `json:"unit"`
+	Usage           []HubUsageRow          `json:"usage"`
+	Grants          []HubGrant             `json:"grants"`
 }
 type HubUsageRow struct {
 	Day          string `json:"day"`
@@ -52,9 +54,9 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 	if !positiveFinite(common.QuotaPerUnit) || from >= to || to-from > 7*86400 {
 		return nil, errors.New("invalid usage range or denomination")
 	}
-	data := &HubUsage{Unit: decimal.NewFromFloat(common.QuotaPerUnit).String(), Usage: []HubUsageRow{}, Grants: []HubGrant{}}
+	data := &HubUsage{ChannelRequests: make(map[string]map[int]int), Unit: decimal.NewFromFloat(common.QuotaPerUnit).String(), Usage: []HubUsageRow{}, Grants: []HubGrant{}}
 	rows, err := LOG_DB.Model(&Log{}).
-		Select("created_at, user_id, COALESCE(username, ''), COALESCE("+logGroupCol+", ''), quota, CASE WHEN quota <> 0 AND other LIKE ? THEN other ELSE '' END", "%subscription%").
+		Select("created_at, user_id, COALESCE(channel_id, 0), COALESCE(username, ''), COALESCE("+logGroupCol+", ''), quota, CASE WHEN quota <> 0 AND other LIKE ? THEN other ELSE '' END", "%subscription%").
 		Where("type = ? AND created_at >= ? AND created_at < ?", LogTypeConsume, from, to).Rows()
 	if err != nil {
 		return nil, err
@@ -64,10 +66,14 @@ func ReadHubUsage(from, to int64) (*HubUsage, error) {
 	ids := make(map[int]bool)
 	for rows.Next() {
 		var log Log
-		if err := rows.Scan(&log.CreatedAt, &log.UserId, &log.Username, &log.Group, &log.Quota, &log.Other); err != nil {
+		if err := rows.Scan(&log.CreatedAt, &log.UserId, &log.ChannelId, &log.Username, &log.Group, &log.Quota, &log.Other); err != nil {
 			return nil, err
 		}
 		k := hubUsageKey{day: time.Unix(log.CreatedAt, 0).In(financeZone).Format(time.DateOnly), user: log.UserId, group: log.Group}
+		if data.ChannelRequests[k.day] == nil {
+			data.ChannelRequests[k.day] = make(map[int]int)
+		}
+		data.ChannelRequests[k.day][log.ChannelId]++
 		if log.Quota < 0 {
 			return nil, errors.New("unexpected negative settlement")
 		}
