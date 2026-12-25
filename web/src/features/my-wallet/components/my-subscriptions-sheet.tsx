@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight, X } from 'lucide-react'
+import { ChevronRight, Layers, X } from 'lucide-react'
 import { lazy, Suspense, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +27,7 @@ import {
 } from '@/components/drawer-layout'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import {
   Sheet,
   SheetClose,
@@ -97,7 +98,12 @@ export function MySubscriptionsSheet(props: {
             'flex-row items-center justify-between gap-3'
           )}
         >
-          <SheetTitle>{t('My Subscriptions')}</SheetTitle>
+          <SheetTitle className='flex min-w-0 items-center gap-2.5 text-lg font-semibold'>
+            <IconBadge className='bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200'>
+              <Layers aria-hidden='true' />
+            </IconBadge>
+            {t('My Subscriptions')}
+          </SheetTitle>
           <SheetClose
             render={
               <Button variant='ghost' size='icon' aria-label={t('Close')} />
@@ -106,7 +112,7 @@ export function MySubscriptionsSheet(props: {
             <X className='size-4' aria-hidden='true' />
           </SheetClose>
         </SheetHeader>
-        <div className={sideDrawerFormClassName()}>
+        <div className={sideDrawerFormClassName('bg-muted/25')}>
           {open && (
             <Suspense fallback={<LoadingState />}>
               <MySubscriptionsCard embedded />

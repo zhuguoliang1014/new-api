@@ -18,9 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Layers, Snowflake, Wallet } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -61,6 +62,8 @@ function WalletBalancePopover(props: { user: AuthUser }) {
     return () => window.clearInterval(timer)
   }, [])
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLButtonElement>(null)
+  const countId = useId()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const summary = useQuery({
     queryKey: ['wallet', 'summary', props.user.id],
@@ -90,6 +93,16 @@ function WalletBalancePopover(props: { user: AuthUser }) {
         a.subscription.id - b.subscription.id
     )
   const activeCount = activeSubscriptions.length
+  const frozenCount = (subscriptions.data?.all_subscriptions ?? []).filter(
+    ({ subscription }) => subscription.status === 'frozen'
+  ).length
+  const frozenOnly = activeCount === 0 && frozenCount > 0
+  const showCount = !subscriptions.isError && (activeCount > 0 || frozenOnly)
+  const countDescription = frozenOnly
+    ? t('{{count}} frozen', { count: frozenCount })
+    : t('{{activeCount}} active', {
+        activeCount: formatNumber(activeCount, locale),
+      })
   const totalLabel = total === undefined ? '—' : formatQuota(total)
 
   let subscriptionContent = (
@@ -117,6 +130,13 @@ function WalletBalancePopover(props: { user: AuthUser }) {
         </Button>
       </div>
     )
+  } else if (frozenOnly) {
+    subscriptionContent = (
+      <p className='flex items-center gap-1.5 px-3 pb-3 text-xs font-medium text-blue-700 dark:text-blue-300'>
+        <Snowflake className='size-3.5' aria-hidden='true' />
+        {countDescription}
+      </p>
+    )
   }
 
   return (
@@ -124,6 +144,7 @@ function WalletBalancePopover(props: { user: AuthUser }) {
       <Popover
         open={open}
         onOpenChange={(nextOpen) => {
+          if (nextOpen && subscriptionsOpen) return
           setOpen(nextOpen)
           if (nextOpen) {
             setNowSec(Math.floor(Date.now() / 1000))
@@ -141,22 +162,16 @@ function WalletBalancePopover(props: { user: AuthUser }) {
               ref={triggerRef}
               variant='outline'
               aria-label={t('Balance details')}
-              className='h-8 max-w-40 min-w-0 shrink gap-2 rounded-md px-2 text-xs font-medium tabular-nums sm:max-w-64 sm:shrink-0 sm:px-3 sm:text-sm'
+              className='mr-0.5 h-8 min-w-8 shrink gap-1.5 px-1 text-[11px] tabular-nums min-[25rem]:mr-0 min-[25rem]:px-1.5 min-[25rem]:text-xs md:max-w-52 md:shrink-0 md:px-2.5 md:text-sm'
             />
           }
         >
           <Wallet
-            className='text-muted-foreground hidden size-4 shrink-0 sm:block'
+            className='text-muted-foreground size-4 shrink-0 min-[23rem]:hidden md:block'
             aria-hidden='true'
           />
-          <span className='min-w-0 truncate font-semibold sm:shrink-0'>
+          <span className='hidden min-w-0 truncate font-semibold min-[23rem]:block'>
             {totalLabel}
-          </span>
-          <span aria-hidden='true' className='bg-border h-3.5 w-px shrink-0' />
-          <span className='text-muted-foreground min-w-0 truncate'>
-            {subscriptions.data && !subscriptions.isError
-              ? t('{{count}} subscriptions', { count: activeCount })
-              : '—'}
           </span>
         </PopoverTrigger>
         <PopoverContent
@@ -194,12 +209,12 @@ function WalletBalancePopover(props: { user: AuthUser }) {
               </dd>
             </dl>
           </div>
-          <div className='bg-muted/25 flex items-center justify-between border-y px-3 py-2 text-[11px]'>
-            <span className='text-muted-foreground flex items-center gap-1.5'>
-              <Snowflake className='size-3.5' aria-hidden='true' />
+          <div className='mx-3 flex items-center justify-between gap-3 rounded-lg bg-blue-50 px-2.5 py-2 text-sm font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-200'>
+            <span className='flex items-center gap-1.5'>
+              <Snowflake className='size-4' aria-hidden='true' />
               {t('Freeze cards')}
             </span>
-            <span className='font-medium tabular-nums'>
+            <span className='text-base font-bold tabular-nums'>
               {subscriptions.data && !subscriptions.isError
                 ? formatNumber(subscriptions.data.freeze_cards ?? 0, locale)
                 : '—'}
@@ -216,9 +231,9 @@ function WalletBalancePopover(props: { user: AuthUser }) {
             <Button
               variant='ghost'
               size='sm'
-              aria-label={t('My Subscriptions')}
-              className='text-muted-foreground -mr-1.5 h-6 gap-0.5 px-1.5 text-[11px] font-normal'
+              className='-mr-1.5 h-auto min-h-8 shrink gap-0.5 px-1.5 text-xs whitespace-normal text-blue-700 dark:text-blue-300'
               onClick={() => {
+                returnFocus.current = triggerRef.current
                 setOpen(false)
                 setSubscriptionsOpen(true)
               }}
@@ -230,8 +245,40 @@ function WalletBalancePopover(props: { user: AuthUser }) {
           {subscriptionContent}
         </PopoverContent>
       </Popover>
+      <Button
+        aria-label={t('My Subscriptions')}
+        aria-describedby={showCount ? countId : undefined}
+        aria-haspopup='dialog'
+        aria-expanded={subscriptionsOpen}
+        className='relative h-8 gap-1 rounded-lg bg-blue-600 px-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 min-[22rem]:px-2 sm:gap-1.5 sm:px-3 sm:text-sm'
+        onClick={(event) => {
+          returnFocus.current = event.currentTarget
+          setOpen(false)
+          setSubscriptionsOpen(true)
+        }}
+      >
+        <Layers className='hidden size-4 sm:block' aria-hidden='true' />
+        <span className='md:hidden'>{t('Plans')}</span>
+        <span className='hidden md:inline'>{t('My Subscriptions')}</span>
+        {showCount && (
+          <>
+            <Badge
+              aria-hidden='true'
+              className='absolute -top-1.5 -right-1.5 hidden h-4 min-w-4 gap-0.5 bg-white px-1 text-[11px] font-bold text-blue-700 tabular-nums ring-1 ring-blue-600 min-[22rem]:inline-flex min-[27rem]:static min-[27rem]:ring-0 sm:h-5 sm:min-w-5 sm:px-1.5 sm:text-xs'
+            >
+              {frozenOnly && (
+                <Snowflake className='hidden sm:block' aria-hidden='true' />
+              )}
+              {formatNumber(frozenOnly ? frozenCount : activeCount, locale)}
+            </Badge>
+            <span id={countId} className='sr-only'>
+              {countDescription}
+            </span>
+          </>
+        )}
+      </Button>
       <MySubscriptionsSheet
-        finalFocus={triggerRef}
+        finalFocus={returnFocus}
         activeCount={activeCount}
         open={subscriptionsOpen}
         onOpenChange={setSubscriptionsOpen}

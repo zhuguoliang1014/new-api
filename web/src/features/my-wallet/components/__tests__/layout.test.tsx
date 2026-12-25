@@ -175,6 +175,28 @@ it('opens active subscriptions in the shared sheet and restores keyboard focus o
   expect(trigger).toHaveFocus()
 })
 
+it('wraps long purchased plan names and pairs used quota with the remaining amount', async () => {
+  const record = subscription(1)
+  record.plan_title = 'ExtendedSubscriptionPlan'.repeat(5)
+  record.subscription.amount_total = 55_000_000
+  record.subscription.amount_used = 54_030_000
+  await renderSubscriptions([record])
+  await userEvent.click(
+    screen.getByRole('button', { name: /My Subscriptions/ })
+  )
+  const list = await screen.findByRole('list', {
+    name: 'Subscription deduction order',
+  })
+  expect(
+    within(list).getByRole('heading', { name: record.plan_title })
+  ).toHaveClass('break-words')
+  expect(within(list).getByText('$1.94')).toBeVisible()
+  expect(
+    within(list).getByRole('progressbar', { name: 'Used Quota' })
+  ).toHaveAttribute('aria-valuenow', '98')
+  expect(within(list).getByText('Used $108.06 of $110 (98%)')).toBeVisible()
+})
+
 it('shows all active subscriptions and ordering controls immediately without a manage button', async () => {
   await renderSubscriptions([subscription(1), subscription(2), subscription(3)])
   await userEvent.click(

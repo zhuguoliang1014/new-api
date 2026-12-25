@@ -97,7 +97,7 @@ function renderMenus(
       }
       data = {
         subscriptions: options.subscriptions ?? [],
-        all_subscriptions: [],
+        all_subscriptions: options.subscriptions ?? [],
         freeze_cards: 3,
         billing_preference: 'subscription_first',
       }
@@ -205,7 +205,10 @@ it('shows the subscription count before opening and lists only active unexpired 
   ]
   renderMenus({ subscriptions: records })
   const trigger = screen.getByRole('button', { name: 'Balance details' })
-  await waitFor(() => expect(trigger).toHaveTextContent('2 subscriptions'))
+  const shortcut = screen.getByRole('button', { name: 'My Subscriptions' })
+  await waitFor(() => expect(shortcut).toHaveAccessibleDescription('2 active'))
+  expect(within(shortcut).getByText('2')).toBeVisible()
+  expect(trigger).not.toHaveTextContent('subscriptions')
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await userEvent.click(trigger)
   const panel = await screen.findByRole('dialog', { name: 'Available Balance' })
@@ -221,6 +224,37 @@ it('shows the subscription count before opening and lists only active unexpired 
   expect(within(panel).queryByText('Expired plan')).not.toBeInTheDocument()
 })
 
+it('keeps a frozen subscription discoverable when none are active', async () => {
+  renderMenus({
+    subscriptions: [
+      {
+        plan_title: 'Paused',
+        subscription: {
+          id: 1,
+          plan_id: 1,
+          user_id: 7,
+          status: 'frozen',
+          start_time: 100,
+          frozen_at: 120,
+          end_time: 150,
+          amount_total: 0,
+          amount_used: 0,
+        },
+      },
+    ],
+  })
+  const shortcut = screen.getByRole('button', { name: 'My Subscriptions' })
+  await waitFor(() => expect(shortcut).toHaveAccessibleDescription('1 frozen'))
+  await userEvent.click(screen.getByRole('button', { name: 'Balance details' }))
+  const balance = await screen.findByRole('dialog', {
+    name: 'Available Balance',
+  })
+  expect(within(balance).getByText('1 frozen')).toBeVisible()
+  expect(
+    within(balance).queryByText('No subscription records')
+  ).not.toBeInTheDocument()
+})
+
 it('shows an unavailable count and retry when subscriptions fail instead of claiming no subscriptions', async () => {
   renderMenus({ failSubscriptions: true })
   const trigger = screen.getByRole('button', { name: 'Balance details' })
@@ -228,8 +262,47 @@ it('shows an unavailable count and retry when subscriptions fail instead of clai
   expect(
     await screen.findByText('Unable to load subscription details.')
   ).toBeVisible()
-  expect(trigger).not.toHaveTextContent('0 subscriptions')
+  expect(
+    screen.getByRole('button', { name: 'My Subscriptions' })
+  ).not.toHaveTextContent('0')
   expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+})
+
+it('opens the subscription manager directly from the header and restores keyboard focus', async () => {
+  renderMenus()
+  const user = userEvent.setup()
+  const shortcut = screen.getByRole('button', { name: 'My Subscriptions' })
+  expect(shortcut).toHaveAttribute('aria-haspopup', 'dialog')
+  expect(shortcut).toHaveAttribute('aria-expanded', 'false')
+  shortcut.focus()
+  await user.keyboard('{Enter}')
+  const panel = await screen.findByRole('dialog', { name: 'My Subscriptions' })
+  expect(
+    await within(panel).findByRole('region', { name: 'Freeze cards' })
+  ).toHaveTextContent('3')
+  expect(shortcut).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    screen.queryByRole('dialog', { name: 'Available Balance' })
+  ).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(shortcut).toHaveFocus())
+})
+
+it('shows retry instead of a false empty subscription and card balance on initial failure', async () => {
+  renderMenus({ failSubscriptions: true })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'My Subscriptions' })
+  )
+  const panel = await screen.findByRole('dialog', { name: 'My Subscriptions' })
+  expect(
+    await within(panel).findByRole('button', { name: 'Retry' })
+  ).toBeEnabled()
+  expect(
+    within(panel).queryByRole('region', { name: 'Freeze cards' })
+  ).not.toBeInTheDocument()
+  expect(
+    within(panel).queryByText('No subscription records')
+  ).not.toBeInTheDocument()
 })
 
 it('opens subscriptions from balance details and restores focus to the balance button', async () => {
@@ -239,7 +312,7 @@ it('opens subscriptions from balance details and restores focus to the balance b
   trigger.focus()
   await user.keyboard('{Enter}')
   await user.click(
-    await screen.findByRole('button', { name: /My Subscriptions/ })
+    await screen.findByRole('button', { name: 'Manage Subscriptions' })
   )
   const panel = await screen.findByRole('dialog', { name: 'My Subscriptions' })
   expect(
@@ -267,7 +340,7 @@ it('keeps balance details focused on account data without duplicating wallet nav
     within(panel).queryByRole('button', { name: 'My Orders' })
   ).not.toBeInTheDocument()
   expect(
-    within(panel).getByRole('button', { name: /My Subscriptions/ })
+    within(panel).getByRole('button', { name: 'Manage Subscriptions' })
   ).toBeVisible()
 })
 
@@ -357,9 +430,22 @@ it.each([false, true])(
     const balance = within(header).queryByRole('button', {
       name: 'Balance details',
     })
+    const subscriptions = within(header).queryByRole('button', {
+      name: 'My Subscriptions',
+    })
     if (hidden) {
+      expect(subscriptions).not.toBeInTheDocument()
       expect(balance).not.toBeInTheDocument()
     } else {
+      expect(subscriptions).toBeVisible()
+      expect(within(header).getByText('Plans')).toHaveClass('md:hidden')
+      expect(within(header).getByText('My Subscriptions')).toHaveClass(
+        'hidden',
+        'md:inline'
+      )
+      expect(
+        within(header).getByRole('link', { name: 'Go to home' })
+      ).toBeVisible()
       expect(balance).toBeVisible()
     }
     await user.click(trigger)
