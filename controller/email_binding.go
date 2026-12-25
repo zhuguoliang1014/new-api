@@ -33,7 +33,7 @@ func RequiredEmailBindStart(c *gin.Context) {
 		writeSecurityOperationError(c, service.ErrVerificationContextInvalid)
 		return
 	}
-	data, err := service.StartRequiredEmailBinding(identity, request.Email, service.AccountMailLanguage(c, identity.UserID))
+	data, err := service.StartRequiredEmailBinding(identity, request.Email)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
@@ -71,7 +71,7 @@ func EmailBindStart(c *gin.Context) {
 	if authorization == nil {
 		return
 	}
-	data, err := service.StartEmailBinding(identity, authorization, email, service.AccountMailLanguage(c, identity.UserID))
+	data, err := service.StartEmailBinding(identity, authorization, email)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
@@ -95,7 +95,7 @@ func EmailBindResend(c *gin.Context) {
 		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
 		return
 	}
-	data, err := service.ResendAccountEmailBinding(identity, request.FlowToken, service.AccountMailLanguage(c, identity.UserID))
+	data, err := service.ResendAccountEmailBinding(identity, request.FlowToken)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
@@ -125,9 +125,8 @@ func EmailBind(c *gin.Context) {
 		return
 	}
 	succeeded = true
-	lang := service.AccountMailLanguage(c, identity.UserID)
-	notificationFailed = service.NotifyAccountSecurityChange(lang, state.CurrentEmail, i18n.MsgSecurityEventEmailChanged) != nil
-	if err := service.NotifyAccountSecurityChange(lang, state.Email, i18n.MsgSecurityEventEmailConfirmed); err != nil {
+	notificationFailed = service.NotifyAccountSecurityChange(state.CurrentEmail, i18n.MsgSecurityEventEmailChanged) != nil
+	if err := service.NotifyAccountSecurityChange(state.Email, i18n.MsgSecurityEventEmailConfirmed); err != nil {
 		notificationFailed = true
 	}
 	if err := model.PublishUserAuthCache(identity.UserID); err != nil {

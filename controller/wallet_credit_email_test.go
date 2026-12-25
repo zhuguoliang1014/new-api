@@ -87,6 +87,32 @@ func TestWalletCreditEmailReceiptsAndDuplicateCallbacks(t *testing.T) {
 	assert.EqualValues(t, 3, count, "decreases must not send credit-success mail")
 }
 
+func TestWalletCreditDeliveryUsesChineseForAllSnapshotLanguages(t *testing.T) {
+	user := setupWalletCreditEmailTest(t)
+	for _, lang := range []string{"", "en", "zhCN", "zh-TW"} {
+		for kind, title := range map[string]string{"topup": "充值成功", "permanent": "永久额度已到账", "temporary": "临时额度已到账"} {
+			snapshot, err := common.Marshal(model.WalletCreditEmailSnapshot{
+				Language: lang, Kind: kind, SystemName: "AiProxy", Recipient: "receiver@example.com",
+				SiteURL: "https://example.com", Amount: "$10.50", Total: "$20.50",
+			})
+			require.NoError(t, err)
+			entry := model.WalletCreditEmail{EventKey: kind + "-" + lang, UserID: user.Id, Snapshot: string(snapshot), Status: "pending"}
+			require.NoError(t, model.DB.Create(&entry).Error)
+			http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+				var mail struct{ Subject, HTML string }
+				require.NoError(t, common.DecodeJson(request.Body, &mail))
+				assert.Equal(t, "[AiProxy] "+title+" · $10.50", mail.Subject)
+				assert.Contains(t, mail.HTML, "入账后可用额度")
+				assert.Contains(t, mail.HTML, title)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"sent"}`))}, nil
+			})
+			require.NoError(t, service.ProcessWalletCreditEmails())
+			require.NoError(t, model.DB.First(&entry, entry.ID).Error)
+			require.Equal(t, "sent", entry.Status)
+		}
+	}
+}
+
 func TestWalletCreditEmailCommitsAndRetriesIndependentlyOfDelivery(t *testing.T) {
 	user := setupWalletCreditEmailTest(t)
 	_, err := model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", 500000, "balance")

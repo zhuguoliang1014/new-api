@@ -189,3 +189,14 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 		},
 	}, received)
 }
+
+func TestNotificationLanguageOnlyForcesChineseForEmail(t *testing.T) {
+	for _, channel := range []string{"", dto.NotifyTypeEmail} {
+		for _, saved := range []string{"", "en", "zhTW"} {
+			assert.Equal(t, i18n.LangZhCN, notificationLanguage(dto.UserSetting{NotifyType: channel, Language: saved}))
+		}
+	}
+	for _, channel := range []string{dto.NotifyTypeWebhook, dto.NotifyTypeBark, dto.NotifyTypeGotify} {
+		assert.Equal(t, "en", notificationLanguage(dto.UserSetting{NotifyType: channel, Language: "en"}))
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/setting/system_setting"
-	"github.com/gin-gonic/gin"
 )
 
 func UnbindAccountOAuth(identity AuthIdentity, providerID int) error {
@@ -28,31 +27,20 @@ func UnbindAccountOAuth(identity AuthIdentity, providerID int) error {
 	return model.UnbindUserOAuthForSession(identity, providerID, enabled)
 }
 
-// AccountMailLanguage is the language of mail about a user's account: the
-// language the user saved, else the one the request stated.
-func AccountMailLanguage(c *gin.Context, userId int) string {
-	if lang := model.GetUserLanguage(userId); lang != "" {
-		return lang
-	}
-	return i18n.StatedLang(c)
-}
-
 // NotifyAccountSecurityChange never includes credentials or tokens. The caller
 // records delivery failure independently from the already-committed change.
-// eventKey names the change; the notice is written in lang (see
-// AccountMailLanguage).
-func NotifyAccountSecurityChange(lang, email, eventKey string, eventArgs ...map[string]any) error {
+func NotifyAccountSecurityChange(email, eventKey string, eventArgs ...map[string]any) error {
 	if email == "" {
 		return nil
 	}
-	event := i18n.Translate(lang, eventKey, eventArgs...)
+	event := i18n.Translate(EmailLanguage, eventKey, eventArgs...)
 	kind := "notice"
 	if eventKey == i18n.MsgSecurityEventEmailConfirmed {
 		kind = "confirmed"
 	}
 	subject, content, err := RenderAccountEmail(AccountEmail{
-		Kind: kind, Language: lang, Recipient: email,
-		Event: i18n.Translate(lang, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": event}),
+		Kind: kind, Language: EmailLanguage, Recipient: email,
+		Event: i18n.Translate(EmailLanguage, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": event}),
 	})
 	if err != nil {
 		return err

@@ -95,6 +95,9 @@ func deliverWalletCreditEmail(entry model.WalletCreditEmail) string {
 	}
 	subject, body := entry.Subject, entry.HTML
 	if subject == "" || body == "" {
+		// Older snapshots may carry an empty or English UI language. Keep any
+		// already-rendered payload unchanged for idempotent delivery retries.
+		snapshot.Language = EmailLanguage
 		subject, body, err = RenderWalletCreditEmail(snapshot)
 		if err != nil {
 			return "failed"

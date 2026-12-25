@@ -315,10 +315,12 @@ func TestRegistrationEmailRequiresSuccessfulLookupAndSingleUseCode(t *testing.T)
 	codePattern := regexp.MustCompile(`<strong>([0-9a-f]{6})</strong>`)
 	failDelivery := true
 	http.DefaultTransport = emailHTTPTransport(func(req *http.Request) (*http.Response, error) {
-		var mail struct{ HTML string }
+		var mail struct{ Subject, HTML string }
 		if err := common.DecodeJson(req.Body, &mail); err != nil {
 			return nil, err
 		}
+		assert.Contains(t, mail.Subject, "验证邮箱")
+		assert.Contains(t, mail.HTML, "请验证您的邮箱")
 		match := codePattern.FindStringSubmatch(mail.HTML)
 		if len(match) != 2 {
 			return nil, errors.New("missing verification code")
@@ -353,7 +355,9 @@ func TestRegistrationEmailRequiresSuccessfulLookupAndSingleUseCode(t *testing.T)
 
 	failDelivery = false
 	rec = httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request.Header.Set("Accept-Language", "en-US")
+	engine.ServeHTTP(rec, request)
 	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.JSONEq(t, accepted, rec.Body.String())
 	available := rec
@@ -402,6 +406,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	require.NoError(t, err)
 	victim := model.User{
 		Username:    "victim",
+		Setting:     `{"language":"en"}`,
 		Password:    originalHash,
 		Email:       "Victim+Tag@Example.com",
 		AffCode:     "vic1",
@@ -432,12 +437,15 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	})
 	http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
 		var body struct {
-			To   []string `json:"to"`
-			HTML string   `json:"html"`
+			To      []string `json:"to"`
+			HTML    string   `json:"html"`
+			Subject string   `json:"subject"`
 		}
 		if err := common.DecodeJson(request.Body, &body); err != nil {
 			return nil, err
 		}
+		assert.Contains(t, body.Subject, "重置账户密码")
+		assert.Contains(t, body.HTML, "重置您的账户密码")
 		delivered = append(delivered, deliveredEmail{To: body.To, HTML: body.HTML})
 		if failDelivery {
 			if replacementCode != "" {
