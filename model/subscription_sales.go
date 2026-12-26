@@ -2,8 +2,10 @@ package model
 
 import (
 	"errors"
+	"math"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -13,7 +15,7 @@ var (
 	ErrSubscriptionSalesLimitTooLow = common.NewMessage("Sales limit cannot be less than paid, reserved and display sales")
 )
 
-// SubscriptionSalesCounts records real payment orders. Display sales consume
+// SubscriptionSalesCounts counts individual subscriptions. Display sales consume
 // additional stock without creating an order; gifts consume no stock, and
 // deleting or cancelling a delivered subscription does not replenish it.
 type SubscriptionSalesCounts struct {
@@ -22,6 +24,33 @@ type SubscriptionSalesCounts struct {
 }
 
 const SubscriptionPendingOrderTTLSeconds int64 = 30 * 60
+
+// Bound both the amount multiplier and the work performed by one payment callback.
+const MaxSubscriptionOrderQuantity = 100
+
+func (p *SubscriptionPlan) ValidatePurchaseQuantity(quantity int) error {
+	if quantity < 1 || quantity > MaxSubscriptionOrderQuantity {
+		return common.NewMessage("Invalid subscription quantity")
+	}
+	if quantity > 1 && p.MaxPurchasePerUser > 0 {
+		return common.NewMessage("This plan can only be purchased one at a time")
+	}
+	return nil
+}
+
+func (p *SubscriptionPlan) PurchaseTotal(unitPrice float64, quantity int) (float64, error) {
+	if err := p.ValidatePurchaseQuantity(quantity); err != nil {
+		return 0, err
+	}
+	if unitPrice < 0 || math.IsNaN(unitPrice) || math.IsInf(unitPrice, 0) {
+		return 0, common.NewMessage("Invalid amount")
+	}
+	total, _ := decimal.NewFromFloat(unitPrice).Mul(decimal.NewFromInt(int64(quantity))).Float64()
+	if math.IsInf(total, 0) {
+		return 0, common.NewMessage("Invalid amount")
+	}
+	return total, nil
+}
 
 func subscriptionSaleOrders(tx *gorm.DB) *gorm.DB {
 	// Only live pending orders reserve a place. At the 30-minute boundary
@@ -43,7 +72,7 @@ func GetSubscriptionSalesCounts(planIDs []int) (map[int]SubscriptionSalesCounts,
 		Status string
 		Count  int64
 	}
-	err := subscriptionSaleOrders(DB).Select("plan_id, status, COUNT(*) AS count").
+	err := subscriptionSaleOrders(DB).Select("plan_id, status, SUM(quantity) AS count").
 		Where("plan_id IN ?", planIDs).Group("plan_id, status").Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -76,20 +105,26 @@ func lockSubscriptionSalePlanTx(tx *gorm.DB, planID int) (*SubscriptionPlan, err
 	return &plan, nil
 }
 
-func checkSubscriptionSaleCapacityTx(tx *gorm.DB, plan *SubscriptionPlan) error {
+func checkSubscriptionSaleCapacityTx(tx *gorm.DB, plan *SubscriptionPlan, quantity int) error {
+	if err := plan.ValidatePurchaseQuantity(quantity); err != nil {
+		return err
+	}
 	if !plan.IsLimitedSale() {
 		return nil
 	}
 	var occupied int64
-	if err := subscriptionSaleOrders(tx).Where("plan_id = ?", plan.Id).Count(&occupied).Error; err != nil {
+	if err := subscriptionSaleOrders(tx).Where("plan_id = ?", plan.Id).Select("COALESCE(SUM(quantity), 0)").Scan(&occupied).Error; err != nil {
 		return err
 	}
 	available := int64(plan.SalesLimit) - max(0, plan.DisplaySoldCount)
-	if occupied < available {
+	if int64(quantity) <= available-occupied {
 		return nil
 	}
+	if occupied < available {
+		return common.NewMessage("Not enough subscriptions left. Please reduce the quantity.")
+	}
 	var sold int64
-	if err := tx.Model(&SubscriptionOrder{}).Where("plan_id = ? AND status = ?", plan.Id, common.TopUpStatusSuccess).Count(&sold).Error; err != nil {
+	if err := tx.Model(&SubscriptionOrder{}).Where("plan_id = ? AND status = ?", plan.Id, common.TopUpStatusSuccess).Select("COALESCE(SUM(quantity), 0)").Scan(&sold).Error; err != nil {
 		return err
 	}
 	if sold >= available {
@@ -109,7 +144,7 @@ func ValidateSubscriptionSalesLimitTx(tx *gorm.DB, planID, limit int, displaySol
 		return nil
 	}
 	var occupied int64
-	if err := subscriptionSaleOrders(tx).Where("plan_id = ?", planID).Count(&occupied).Error; err != nil {
+	if err := subscriptionSaleOrders(tx).Where("plan_id = ?", planID).Select("COALESCE(SUM(quantity), 0)").Scan(&occupied).Error; err != nil {
 		return err
 	}
 	if occupied > int64(limit)-displaySoldCount {

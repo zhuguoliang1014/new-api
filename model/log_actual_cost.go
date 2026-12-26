@@ -102,14 +102,8 @@ func populateActualCost(query *gorm.DB, stat *Stat) error {
 			}
 			bases[basis.ID] = basis
 		}
-		var orders []purchaseBasis
-		if err := DB.Table("user_subscriptions AS s").
-			Select("s.id, o.money, o.payment_provider").
-			Joins("JOIN subscription_orders AS o ON o.user_id = s.user_id AND o.plan_id = s.plan_id AND o.complete_time = s.created_at").
-			Where("s.id IN ? AND o.status = ?", batch, common.TopUpStatusSuccess).
-			// If several grants share this timestamp, no order can be assigned reliably.
-			Where("(SELECT COUNT(*) FROM user_subscriptions AS siblings WHERE siblings.user_id = s.user_id AND siblings.plan_id = s.plan_id AND siblings.created_at = s.created_at) = 1").
-			Scan(&orders).Error; err != nil {
+		orders, err := subscriptionPurchaseRows(batch)
+		if err != nil {
 			return err
 		}
 		for _, order := range orders {

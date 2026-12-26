@@ -29,6 +29,7 @@ import type {
   ResetPlanSubscriptionsRequest,
   SubscriptionResetResult,
   SubscriptionPayResponse,
+  SubscriptionOrderStatus,
   SubscriptionPayRequest,
   SelfSubscriptionData,
   UserSubscription,
@@ -284,5 +285,30 @@ export async function getSubscriptionHistory(
 
 export async function getGroups(): Promise<ApiResponse<string[]>> {
   const res = await api.get('/api/group')
+  return res.data
+}
+
+export async function getSubscriptionOrderStatus(
+  tradeNo: string
+): Promise<ApiResponse<SubscriptionOrderStatus>> {
+  const res = await api.get(
+    `/api/subscription/order/${encodeURIComponent(tradeNo)}/status`,
+    { disableDuplicate: true }
+  )
+  return res.data
+}
+
+export async function freezeSubscriptionOrder(
+  tradeNo: string,
+  ids: number[],
+  useCard: boolean
+): Promise<ApiResponse> {
+  const res = await api.put(
+    `/api/subscription/order/${encodeURIComponent(tradeNo)}/freeze`,
+    {
+      subscription_ids: ids,
+      use_freeze_card: useCard,
+    }
+  )
   return res.data
 }

@@ -14,74 +14,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// HupijiaoSubscriptionPayRequest 虎皮椒订阅支付请求
-type HupijiaoSubscriptionPayRequest struct {
-	ExpectedPriceCNY *float64 `json:"expected_price_cny"`
-	PlanId           int      `json:"plan_id" binding:"required"`
-}
-
-// SubscriptionRequestHupijiao 创建虎皮椒订阅支付订单
 func SubscriptionRequestHupijiao(c *gin.Context) {
 	if !isHupijiaoTopUpEnabled() {
 		common.ApiErrorMsg(c, "虎皮椒支付未启用")
 		return
 	}
 
-	var req HupijiaoSubscriptionPayRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorMsg(c, err.Error())
+	req, plan, payMoney := subscriptionPaymentQuote(c, model.PaymentProviderHupijiao)
+	if plan == nil {
 		return
 	}
-
 	userId := c.GetInt("id")
 	username := c.GetString("username")
-
-	// 获取套餐信息
-	plan, err := model.GetSubscriptionPurchasePlanById(req.PlanId)
-	if err != nil {
-		common.ApiErrorMsg(c, "套餐不存在")
-		return
-	}
-
-	if err := plan.CheckExpectedPrice(req.ExpectedPriceCNY, true); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorMsg(c, "套餐已下架")
-		return
-	}
-	if msg := saleWindowErrorMessage(plan); msg != "" {
-		common.ApiErrorMsg(c, msg)
-		return
-	}
-
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorMsg(c, "已达到该套餐购买上限")
-			return
-		}
-	}
-
-	if plan.PriceCNY <= 0 {
-		common.ApiErrorMsg(c, "该套餐未配置人民币价格，无法使用支付宝支付")
-		return
-	}
-
-	// 使用套餐配置的人民币价格
-	payMoney := plan.PriceCNY
-
 	// 生成订单号
 	tradeNo := fmt.Sprintf("HUPS%d%d", userId, time.Now().UnixNano()/1e6)
 
 	// 创建订阅支付订单
 	order := &model.SubscriptionOrder{
 		QuotedPlan:      plan,
+		Quantity:        req.Quantity,
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           payMoney,
@@ -92,7 +43,7 @@ func SubscriptionRequestHupijiao(c *gin.Context) {
 		Status:          common.TopUpStatusPending,
 	}
 
-	err = order.Insert()
+	err := order.Insert()
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("虎皮椒订阅订单创建失败 user_id=%d err=%v", userId, err))
 		common.ApiError(c, subscriptionOrderCreationError(err))
@@ -125,6 +76,7 @@ func SubscriptionRequestHupijiao(c *gin.Context) {
 		tradeNo,
 		payMoney,
 		fmt.Sprintf("订阅套餐 - %s - %s", plan.Title, username),
+		subscriptionReturnURL(tradeNo),
 	)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("虎皮椒订阅API调用失败 trade_no=%s err=%v", tradeNo, err))
@@ -220,7 +172,16 @@ func HupijiaoSubscriptionWebhook(c *gin.Context) {
 	c.String(http.StatusOK, "success")
 }
 
-// GetSubscriptionOrderStatus 查询订阅订单状态（主动查询虎皮椒平台）
+func sendSubscriptionReceipt(c *gin.Context, order *model.SubscriptionOrder) {
+	receipt, err := model.GetSubscriptionOrderReceipt(order)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, receipt)
+}
+
+// Other providers rely on their verified callbacks. Hupijiao can also reconcile on demand.
 func GetSubscriptionOrderStatus(c *gin.Context) {
 	userId := c.GetInt("id")
 	tradeNo := c.Param("trade_no")
@@ -241,24 +202,24 @@ func GetSubscriptionOrderStatus(c *gin.Context) {
 		return
 	}
 
-	if order.Status == common.TopUpStatusSuccess {
-		c.JSON(http.StatusOK, gin.H{"success": true, "message": "订单已支付", "data": gin.H{"paid": true}})
-		return
-	}
-
-	if order.Status != common.TopUpStatusPending || order.CreateTime+model.SubscriptionPendingOrderTTLSeconds <= common.GetTimestamp() {
-		if order.Status == common.TopUpStatusPending {
-			if err := model.ExpireSubscriptionOrder(order.TradeNo, order.PaymentProvider); err != nil {
-				common.ApiError(c, err)
-				return
-			}
-			order.Status = common.TopUpStatusExpired
+	if order.Status == common.TopUpStatusPending && order.CreateTime+model.SubscriptionPendingOrderTTLSeconds <= common.GetTimestamp() {
+		if err := model.ExpireSubscriptionOrder(tradeNo, order.PaymentProvider); err != nil {
+			common.ApiError(c, err)
+			return
 		}
-		common.ApiSuccess(c, gin.H{"paid": false, "status": order.Status})
+		// A callback may have acquired the order lock first.
+		order = model.GetSubscriptionOrderByTradeNo(tradeNo)
+		if order == nil || order.UserId != userId {
+			common.ApiError(c, model.ErrSubscriptionOrderNotFound)
+			return
+		}
+	}
+	if order.Status == common.TopUpStatusSuccess {
+		sendSubscriptionReceipt(c, order)
 		return
 	}
-	if order.PaymentProvider != model.SubscriptionPaymentProviderHupijiao {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "该订单不支持查询"})
+	if order.Status != common.TopUpStatusPending || order.PaymentProvider != model.SubscriptionPaymentProviderHupijiao {
+		common.ApiSuccess(c, gin.H{"paid": false, "status": order.Status})
 		return
 	}
 	topUp := model.GetTopUpByTradeNo(tradeNo)
@@ -280,8 +241,15 @@ func GetSubscriptionOrderStatus(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "查询或处理订阅支付失败，请稍后重试"})
 		return
 	}
-	if !paid {
-		expireTopUpOrderIfTimedOut(topUp)
+	if paid {
+		order = model.GetSubscriptionOrderByTradeNo(tradeNo)
+		if order == nil || order.UserId != userId {
+			common.ApiError(c, model.ErrSubscriptionOrderNotFound)
+			return
+		}
+		sendSubscriptionReceipt(c, order)
+		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"paid": paid}})
+	expireTopUpOrderIfTimedOut(topUp)
+	common.ApiSuccess(c, gin.H{"paid": false, "status": topUp.Status})
 }

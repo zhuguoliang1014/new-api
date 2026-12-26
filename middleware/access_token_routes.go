@@ -167,6 +167,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/subscription/self/priority":          accessTokenScopeRule("wallet:write"),
 	"POST /api/subscription/hupijiao/pay":          accessTokenScopeRule("wallet:write"),
 	"GET /api/subscription/order/:trade_no/status": accessTokenScopeRule("wallet:read"),
+	"PUT /api/subscription/order/:trade_no/freeze": accessTokenScopeRule("wallet:write"),
 
 	"GET /api/option/homepage_models": accessTokenScopeRule("option:read"),
 	"PUT /api/option/homepage_models": accessTokenScopeRule("option:write"),

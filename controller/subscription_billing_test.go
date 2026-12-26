@@ -964,10 +964,12 @@ func TestNativeEpaySubscriptionChargesExistingCNYPrice(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		cny, legacy float64
+		quantity    int
 		want        string
 	}{
-		{"local CNY price", 300, 1155, "300.00"},
-		{"legacy price fallback", 0, 20, "20.00"},
+		{"local CNY price", 300, 1155, 0, "300.00"},
+		{"multiple copies", 19.99, 7.5, 3, "59.97"},
+		{"legacy price fallback", 0, 20, 0, "20.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := subscriptionBillingDB(t)
@@ -989,7 +991,7 @@ func TestNativeEpaySubscriptionChargesExistingCNYPrice(t *testing.T) {
 			plan := model.SubscriptionPlan{Title: "native epay", PriceAmount: tc.legacy, PriceCNY: tc.cny, Currency: "USD", Enabled: true, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 1000}
 			require.NoError(t, db.Create(&plan).Error)
 			t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
-			body, err := common.Marshal(SubscriptionEpayPayRequest{PlanId: plan.Id, PaymentMethod: "alipay"})
+			body, err := common.Marshal(SubscriptionPayRequest{PlanId: plan.Id, Quantity: tc.quantity, PaymentMethod: "alipay"})
 			require.NoError(t, err)
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
@@ -1010,6 +1012,7 @@ func TestNativeEpaySubscriptionChargesExistingCNYPrice(t *testing.T) {
 			assert.Equal(t, "https://gateway.example/api/subscription/epay/notify", response.Data["notify_url"])
 			var order model.SubscriptionOrder
 			require.NoError(t, db.Where("trade_no = ?", response.Data["out_trade_no"]).First(&order).Error)
+			assert.Equal(t, max(tc.quantity, 1), order.Quantity)
 			assert.Equal(t, tc.want, fmt.Sprintf("%.2f", order.Money))
 			assert.Equal(t, model.PaymentProviderEpay, order.PaymentProvider)
 			assert.Equal(t, common.TopUpStatusPending, order.Status)
@@ -1018,6 +1021,103 @@ func TestNativeEpaySubscriptionChargesExistingCNYPrice(t *testing.T) {
 			assert.True(t, verified.VerifyStatus)
 		})
 	}
+}
+
+func TestNativeEpaySubscriptionReturnAndQuickFreeze(t *testing.T) {
+	db, user := nativeEpayFixture(t)
+	plan := model.SubscriptionPlan{Title: "Monthly Pro", Enabled: true, PriceCNY: 19.99, PriceAmount: 10, FreezeCards: 2, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 1000}
+	require.NoError(t, db.Create(&plan).Error)
+	t.Cleanup(func() {
+		model.InvalidateSubscriptionPlanCache(plan.Id)
+		require.NoError(t, db.Delete(&plan).Error)
+	})
+	var tradeNo string
+	call := func(method, path, body string, id int, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("id", id)
+		c.Params = gin.Params{{Key: "trade_no", Value: tradeNo}}
+		c.Request = httptest.NewRequest(method, "/api/subscription/"+path, strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		handler(c)
+		return recorder
+	}
+	buy := func(quantity string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"plan_id":%d,"quantity":%s,"payment_method":"alipay","expected_price_cny":19.99}`, plan.Id, quantity)
+		return call(http.MethodPost, "epay/pay", body, user.Id, SubscriptionRequestEpay)
+	}
+	for _, q := range []string{"0", "-1", "1.5", "101"} {
+		require.Equal(t, http.StatusBadRequest, buy(q).Code, q)
+	}
+	require.NoError(t, db.Model(&plan).Update("max_purchase_per_user", 3).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	require.Equal(t, http.StatusBadRequest, buy("2").Code)
+	require.NoError(t, db.Model(&plan).Update("max_purchase_per_user", 0).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	var count int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Where("user_id = ?", user.Id).Count(&count).Error)
+	require.Zero(t, count)
+	r := buy("3")
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	var order model.SubscriptionOrder
+	require.NoError(t, db.Where("user_id = ? AND plan_id = ?", user.Id, plan.Id).First(&order).Error, r.Body.String())
+	tradeNo = order.TradeNo
+	get := func(id int) *httptest.ResponseRecorder {
+		return call(http.MethodGet, "order/"+tradeNo+"/status", "", id, GetSubscriptionOrderStatus)
+	}
+	_, err := completeEpayPaidOrder(tradeNo, "alipay", "59.96", "", "")
+	require.Error(t, err)
+	assert.Contains(t, get(user.Id).Body.String(), `"paid":false`)
+	params := epay.GenerateParams(map[string]string{"pid": operation_setting.EpayId, "out_trade_no": tradeNo, "trade_no": "provider-" + tradeNo, "type": "alipay", "trade_status": epay.StatusTradeSuccess, "money": "59.97"}, operation_setting.EpayKey)
+	query := url.Values{}
+	for k, v := range params {
+		query.Set(k, v)
+	}
+	for range 2 {
+		returned := call(http.MethodGet, "epay/return?"+query.Encode(), "", 0, SubscriptionEpayReturn)
+		require.Equal(t, http.StatusFound, returned.Code)
+		require.Equal(t, paymentReturnPath("/my-wallet?tab=subscription&subscription_order="+tradeNo), returned.Header().Get("Location"))
+	}
+	require.Equal(t, http.StatusForbidden, get(user.Id+1).Code)
+	receipt := func() model.SubscriptionOrderReceipt {
+		t.Helper()
+		var res struct {
+			Data model.SubscriptionOrderReceipt `json:"data"`
+		}
+		r := get(user.Id)
+		require.NoError(t, common.Unmarshal(r.Body.Bytes(), &res))
+		require.True(t, res.Data.Paid, r.Body.String())
+		return res.Data
+	}
+	paid := receipt()
+	require.Len(t, paid.SubscriptionIDs, 3)
+	assert.Nil(t, paid.QuickFreeze, "first purchase should not interrupt checkout")
+	assert.Equal(t, 3, paid.Quantity)
+	assert.Equal(t, 6, paid.FreezeCardsGranted)
+	assert.Equal(t, 6, paid.FreezeCards)
+	body, err := common.Marshal(gin.H{"subscription_ids": paid.SubscriptionIDs[:2], "use_freeze_card": true})
+	require.NoError(t, err)
+	for range 2 {
+		frozen := call(http.MethodPut, "order/"+tradeNo+"/freeze", string(body), user.Id, FreezeSubscriptionOrder)
+		require.Contains(t, frozen.Body.String(), `"success":true`)
+	}
+	remaining := receipt()
+	assert.Equal(t, paid.SubscriptionIDs[2:], remaining.SubscriptionIDs)
+	if !paid.FreezePolicy.Allowed {
+		assert.Equal(t, 4, remaining.FreezeCards)
+	}
+	// A repeat purchase can be paused while the last copy of the first order is in use.
+	require.Equal(t, http.StatusOK, buy("2").Code)
+	var repeat model.SubscriptionOrder
+	require.NoError(t, db.Where("user_id = ? AND plan_id = ? AND id > ?", user.Id, plan.Id, order.Id).First(&repeat).Error)
+	tradeNo = repeat.TradeNo
+	_, err = completeEpayPaidOrder(tradeNo, "alipay", "39.98", "", "")
+	require.NoError(t, err)
+	repurchase := receipt()
+	assert.Equal(t, &model.SubscriptionQuickFreeze{MaxQuantity: 2, UseFreezeCard: !repurchase.FreezePolicy.Allowed}, repurchase.QuickFreeze)
+	assert.Len(t, repurchase.SubscriptionIDs, 2)
+	assert.NotContains(t, repurchase.SubscriptionIDs, remaining.SubscriptionIDs[0])
 }
 
 func nativeEpayFixture(t *testing.T) (*gorm.DB, *model.User) {
@@ -1264,6 +1364,10 @@ func TestSubscriptionSalesLimitAPI(t *testing.T) {
 	require.Len(t, records, 1)
 	assert.EqualValues(t, 2, records[0].SoldCount)
 	assert.EqualValues(t, 3, records[0].RemainingCount)
+	assert.Equal(t, 3, records[0].MaxOrderQuantity)
+	limited := plan
+	limited.MaxPurchasePerUser = 2
+	assert.Equal(t, 1, newSubscriptionPlanDTO(limited, 0).MaxOrderQuantity)
 	for i := range 3 {
 		status := common.TopUpStatusSuccess
 		if i == 2 {
@@ -1278,6 +1382,7 @@ func TestSubscriptionSalesLimitAPI(t *testing.T) {
 		assert.Equal(t, soldOut, records[0].SoldOut)
 		assert.True(t, records[0].SalesUnavailable)
 		assert.Zero(t, records[0].RemainingCount)
+		assert.Zero(t, records[0].MaxOrderQuantity)
 		expectedSold := int64(4)
 		if soldOut {
 			expectedSold = 5

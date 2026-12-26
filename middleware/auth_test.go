@@ -563,6 +563,7 @@ func TestLocalWalletAccessTokenScopes(t *testing.T) {
 		{http.MethodPut, "/api/subscription/self/priority", true},
 		{http.MethodPost, "/api/subscription/hupijiao/pay", true},
 		{http.MethodGet, "/api/subscription/order/:trade_no/status", false},
+		{http.MethodPut, "/api/subscription/order/:trade_no/freeze", true},
 	} {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {
 			router := gin.New()

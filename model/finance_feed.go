@@ -169,21 +169,33 @@ func verifyFinanceGrant(db *gorm.DB, s *UserSubscription) (FinanceGrant, error) 
 		return fact, nil
 	}
 	var orders []SubscriptionOrder
-	if err := db.Select("money, payment_provider, complete_time, plan_snapshot, provider_payload, trade_no").Where("user_id = ? AND plan_id = ? AND status = ? AND complete_time BETWEEN ? AND ?", s.UserId, s.PlanId, common.TopUpStatusSuccess, s.CreatedAt-1, s.CreatedAt).Limit(2).Find(&orders).Error; err != nil {
+	query := db.Select("money, quantity, payment_provider, complete_time, plan_snapshot, provider_payload, trade_no").
+		Where("user_id = ? AND plan_id = ? AND status = ?", s.UserId, s.PlanId, common.TopUpStatusSuccess)
+	if s.SubscriptionOrderId > 0 {
+		query = query.Where("id = ?", s.SubscriptionOrderId)
+	} else {
+		query = query.Where("quantity = 1 AND complete_time BETWEEN ? AND ?", s.CreatedAt-1, s.CreatedAt)
+	}
+	if err := query.Limit(2).Find(&orders).Error; err != nil {
 		return fact, err
 	}
 	if len(orders) != 1 {
 		return fact, nil
 	}
 	o := orders[0]
-	var siblings int64
-	if err := db.Model(&UserSubscription{}).Where("user_id = ? AND plan_id = ? AND created_at BETWEEN ? AND ?", s.UserId, s.PlanId, o.CompleteTime, o.CompleteTime+1).Count(&siblings).Error; err != nil {
-		return fact, err
+	if s.SubscriptionOrderId == 0 {
+		var siblings int64
+		if err := db.Model(&UserSubscription{}).Where("user_id = ? AND plan_id = ? AND created_at BETWEEN ? AND ?", s.UserId, s.PlanId, o.CompleteTime, o.CompleteTime+1).Count(&siblings).Error; err != nil {
+			return fact, err
+		}
+		if siblings != 1 {
+			return fact, nil
+		}
 	}
-	if siblings != 1 || !positiveFinite(o.Money) || !slices.Contains([]string{PaymentProviderHupijiao, PaymentProviderEpay, PaymentProviderBalance}, o.PaymentProvider) {
+	if o.Quantity < 1 || !positiveFinite(o.Money) || !slices.Contains([]string{PaymentProviderHupijiao, PaymentProviderEpay, PaymentProviderBalance}, o.PaymentProvider) {
 		return fact, nil
 	}
-	if s.CreatedAt != o.CompleteTime {
+	if s.SubscriptionOrderId == 0 && s.CreatedAt != o.CompleteTime {
 		quote, err := subscriptionPlanFromSnapshot(o.PlanSnapshot, nil)
 		if err != nil || s.Source != PaymentProviderHupijiao || o.PaymentProvider != s.Source || s.StartTime != s.CreatedAt || plan.PurchaseUnitValueStatus != "valid" || quote.Id != plan.Id || quote.TotalAmount != plan.TotalAmount || quote.PriceCNY != o.Money || plan.PriceCNY != o.Money {
 			return fact, nil
@@ -207,7 +219,7 @@ func verifyFinanceGrant(db *gorm.DB, s *UserSubscription) (FinanceGrant, error) 
 		}
 		return fact, nil
 	}
-	fact.Paid = decimal.NewFromFloat(o.Money).String()
+	fact.Paid = decimal.NewFromFloat(o.Money).Div(decimal.NewFromInt(int64(o.Quantity))).String()
 	return fact, nil
 }
 

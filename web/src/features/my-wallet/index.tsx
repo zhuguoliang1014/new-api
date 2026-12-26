@@ -24,6 +24,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { HupijiaoPaymentDialog } from '@/components/payment/hupijiao-payment-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SubscriptionOrderResult } from '@/features/subscriptions/components/subscription-order-result'
 import { ChainPaymentDialog } from '@/features/wallet/components/chain-payment-dialog'
 import { PaymentConfirmDialog } from '@/features/wallet/components/dialogs/payment-confirm-dialog'
 import { PAYMENT_TYPES } from '@/features/wallet/constants'
@@ -38,6 +39,8 @@ import { useSubscriptionSavings } from './hooks/use-subscription-savings'
 import { getSavingsPercent } from './lib/subscription-savings'
 
 interface MyWalletProps {
+  subscriptionOrder?: string
+  onOrderClose?: () => void
   previewUSDT?: boolean
   initialTab?: WalletTab
   onTabChange?: (tab: WalletTab) => void
@@ -45,7 +48,9 @@ interface MyWalletProps {
 
 export function MyWallet(props: MyWalletProps) {
   const { t } = useTranslation()
-  const wallet = useMyWallet(props.initialTab)
+  const wallet = useMyWallet(
+    props.subscriptionOrder ? 'subscription' : props.initialTab
+  )
   const checkout = useUSDTCheckout(props.previewUSDT)
   const subscriptionSavings = useSubscriptionSavings()
   const savingsPercent = getSavingsPercent(subscriptionSavings.maxSavings)
@@ -135,7 +140,16 @@ export function MyWallet(props: MyWalletProps) {
                 value='subscription'
                 className='mt-0 min-h-0 overflow-y-auto overscroll-contain sm:pr-1.5'
               >
+                {props.subscriptionOrder && props.onOrderClose && (
+                  <SubscriptionOrderResult
+                    key={`result-${props.subscriptionOrder}`}
+                    tradeNo={props.subscriptionOrder}
+                    onPaid={wallet.refreshUser}
+                    onClose={props.onOrderClose}
+                  />
+                )}
                 <SubscriptionTab
+                  key={props.subscriptionOrder}
                   topupInfo={wallet.topupInfo}
                   pricingContext={subscriptionSavings.pricingContext}
                   onPurchaseComplete={wallet.refreshUser}

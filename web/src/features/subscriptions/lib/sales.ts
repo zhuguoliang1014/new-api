@@ -23,3 +23,9 @@ export function getPlanSalesState(record: PlanRecord | null | undefined) {
       (soldOut || record?.sales_unavailable === true || remaining === 0),
   }
 }
+
+// Keep the draft string editable while refusing empty, fractional or oversized counts.
+export function isValidSubscriptionQuantity(value: string, max: number) {
+  const quantity = Number(value)
+  return /^\d+$/.test(value) && quantity >= 1 && quantity <= max
+}

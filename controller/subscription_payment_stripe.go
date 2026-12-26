@@ -13,37 +13,13 @@ import (
 	"github.com/stripe/stripe-go/v81"
 )
 
-type SubscriptionStripePayRequest struct {
-	ExpectedPriceAmount *float64 `json:"expected_price_amount"`
-	PlanId              int      `json:"plan_id"`
-}
-
 func SubscriptionRequestStripePay(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
 	}
 
-	var req SubscriptionStripePayRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-
-	plan, err := model.GetSubscriptionPurchasePlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := plan.CheckExpectedPrice(req.ExpectedPriceAmount, false); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if msg := saleWindowErrorMessage(plan); msg != "" {
-		common.ApiErrorMsg(c, msg)
+	req, plan, payMoney := subscriptionPaymentQuote(c, model.PaymentProviderStripe)
+	if plan == nil {
 		return
 	}
 	if plan.StripePriceId == "" {
@@ -70,26 +46,14 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		return
 	}
 
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
-
 	params := &stripe.CheckoutSessionParams{
 		ExpiresAt:  stripe.Int64(time.Now().Unix() + model.SubscriptionPendingOrderTTLSeconds),
-		SuccessURL: stripe.String(paymentReturnPath("/wallet")),
-		CancelURL:  stripe.String(paymentReturnPath("/wallet")),
+		SuccessURL: stripe.String(paymentReturnPath("/api/subscription/stripe/return?session_id={CHECKOUT_SESSION_ID}")),
+		CancelURL:  stripe.String(paymentReturnPath("/my-wallet?tab=subscription")),
 		LineItems: []*stripe.CheckoutSessionLineItemParams{
 			{
 				Price:    stripe.String(plan.StripePriceId),
-				Quantity: stripe.Int64(1),
+				Quantity: stripe.Int64(int64(req.Quantity)),
 			},
 		},
 		Mode: stripe.String(string(stripe.CheckoutSessionModeSubscription)),
@@ -103,9 +67,10 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 
 	order := &model.SubscriptionOrder{
 		QuotedPlan:      plan,
+		Quantity:        req.Quantity,
 		UserId:          userId,
 		PlanId:          plan.Id,
-		Money:           plan.PriceAmount,
+		Money:           payMoney,
 		TradeNo:         stripeTradeNo(checkout.ID),
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,
@@ -123,4 +88,10 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 			"pay_link": checkout.URL,
 		},
 	})
+}
+
+// The return URL only identifies the local order. Fulfillment still requires
+// the verified Stripe webhook and the order status API checks its owner.
+func SubscriptionStripeReturn(c *gin.Context) {
+	c.Redirect(http.StatusFound, subscriptionReturnURL(stripeTradeNo(c.Query("session_id"))))
 }

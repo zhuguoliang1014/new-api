@@ -41,6 +41,7 @@ function record(paid: number, reserved = 0): PlanRecord {
     paid_count: paid,
     reserved_count: reserved,
     remaining_count: Math.max(0, 30 - paid - reserved),
+    max_order_quantity: Math.max(0, 30 - paid - reserved),
     sold_out: paid >= 30,
     sales_unavailable: paid + reserved >= 30,
   }
@@ -208,4 +209,163 @@ test('limited stock explains the difference between paid sales and remaining pla
 test('zero reservations do not add an unnecessary inventory label', () => {
   render(<PlanSalesStatus record={record(6)} />)
   expect(screen.queryByText(/Payment reservations:/)).not.toBeInTheDocument()
+})
+
+test('quantity tracks stock, multiplies the price and bonus, and submits the quoted unit price', async () => {
+  const offer = record(26, 1)
+  offer.plan.price_cny = 19.99
+  offer.plan.freeze_cards = 2
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      message: 'success',
+      url: 'https://pay.example/submit.php',
+      data: {},
+    },
+  })
+  const submit = vi
+    .spyOn(HTMLFormElement.prototype, 'submit')
+    .mockImplementation(() => {})
+  const props = { onOpenChange: vi.fn(), enableEpay: true, plan: offer }
+  const view = render(<LocalSubscriptionPurchaseDialog {...props} open />)
+  const input = screen.getByRole('spinbutton', { name: 'Purchase quantity' })
+  const more = screen.getByRole('button', { name: 'Increase quantity' })
+  const pay = screen.getByRole('button', { name: /Confirm Payment/ })
+  expect(input).toHaveValue(1)
+  expect(input).toHaveAttribute('max', '3')
+  expect(
+    screen.getByRole('button', { name: 'Decrease quantity' })
+  ).toBeDisabled()
+  await user.click(more)
+  await user.click(input)
+  await user.keyboard('{ArrowUp}')
+  expect(input).toHaveValue(3)
+  expect(more).toBeDisabled()
+  expect(pay).toHaveTextContent('59.97')
+  expect(screen.getByText('6 cards')).toBeVisible()
+  for (const value of ['', '4', '1.5', '0']) {
+    await user.clear(input)
+    if (value) await user.type(input, value)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(pay).toBeDisabled()
+  }
+  await user.clear(input)
+  await user.type(input, '3')
+  await user.click(pay)
+  expect(post).toHaveBeenCalledWith('/api/subscription/epay/pay', {
+    plan_id: 1,
+    expected_price_cny: 19.99,
+    payment_method: 'alipay',
+    quantity: 3,
+  })
+  expect(submit).toHaveBeenCalledOnce()
+  view.rerender(<LocalSubscriptionPurchaseDialog {...props} open={false} />)
+  view.rerender(<LocalSubscriptionPurchaseDialog {...props} open />)
+  expect(screen.getByRole('spinbutton')).toHaveValue(1)
+})
+
+test('a server limit of one hides the quantity control', () => {
+  const plan = record(0)
+  plan.max_order_quantity = 1
+  render(
+    <LocalSubscriptionPurchaseDialog
+      open
+      plan={plan}
+      enableEpay
+      onOpenChange={() => {}}
+    />
+  )
+  expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Confirm Payment/ })).toBeEnabled()
+})
+
+test('the legacy checkout recomputes wallet affordability and blocks invalid quantities for every method', async () => {
+  const user = userEvent.setup()
+  const plan = record(0)
+  plan.plan.allow_balance_pay = true
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SubscriptionPurchaseDialog
+        open
+        onOpenChange={() => {}}
+        plan={plan}
+        userQuota={500000}
+        enableStripe
+        enableCreem
+        enableWaffoPancake
+        enableOnlineTopUp
+        epayMethods={[{ type: 'alipay', name: 'Alipay' }]}
+      />
+    </QueryClientProvider>
+  )
+  const balance = screen.getByRole('button', { name: 'Pay with Balance' })
+  expect(balance).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Increase quantity' }))
+  expect(balance).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Stripe' })).toBeEnabled()
+  await user.clear(screen.getByRole('spinbutton'))
+  for (const name of [
+    'Pay with Balance',
+    'Stripe',
+    'Creem',
+    'Waffo Pancake',
+    'Pay',
+  ]) {
+    expect(screen.getByRole('button', { name })).toBeDisabled()
+  }
+})
+
+test('paying by QR replaces the payment dialog with the quick freeze prompt for this order', async () => {
+  const user = userEvent.setup()
+  const offer = record(0)
+  offer.plan.freeze_cards = 1
+  const onOpenChange = vi.fn()
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { trade_no: 'QR_ORDER', pay_url: 'https://pay.example/checkout' },
+    },
+  })
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        paid: true,
+        plan_title: 'Limited plan',
+        quantity: 2,
+        quick_freeze: { max_quantity: 2, use_freeze_card: true },
+        subscription_ids: [10, 9],
+        freeze_cards: 2,
+        freeze_cards_granted: 2,
+        freeze_policy: { allowed: false, calendar_available: true },
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LocalSubscriptionPurchaseDialog
+        open
+        plan={offer}
+        enableHupijiao
+        onOpenChange={onOpenChange}
+      />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Increase quantity' }))
+  await user.click(screen.getByRole('button', { name: /Confirm Payment/ }))
+  expect(post).toHaveBeenCalledWith(
+    '/api/subscription/hupijiao/pay',
+    { plan_id: 1, expected_price_cny: 7, quantity: 2 },
+    expect.anything()
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Use 2 cards and freeze' })
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith(
+    '/api/subscription/order/QR_ORDER/status',
+    expect.anything()
+  )
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Keep active' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
 })

@@ -83,7 +83,7 @@ func transitionUnpaidOrder(tradeNo, provider, status string, replacement *TopUp)
 			if !plan.Enabled {
 				return common.NewMessage("Subscription plan is not enabled")
 			}
-			if err := checkSubscriptionSaleCapacityTx(tx, plan); err != nil {
+			if err := checkSubscriptionSaleCapacityTx(tx, plan, subscription.Quantity); err != nil {
 				return err
 			}
 			subscription.Id = 0

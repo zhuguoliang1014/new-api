@@ -205,3 +205,114 @@ func (p *SubscriptionPlan) ValidateFreezeCards() error {
 	}
 	return nil
 }
+
+// A missing offer means the client should finish checkout without a dialog.
+type SubscriptionQuickFreeze struct {
+	MaxQuantity   int  `json:"max_quantity"`
+	UseFreezeCard bool `json:"use_freeze_card"`
+}
+
+// SubscriptionIDs only contains active grants linked to this paid order.
+type SubscriptionOrderReceipt struct {
+	Paid               bool                     `json:"paid"`
+	Quantity           int                      `json:"quantity"`
+	PlanTitle          string                   `json:"plan_title"`
+	FreezeCardsGranted int                      `json:"freeze_cards_granted"`
+	FreezeCards        int                      `json:"freeze_cards"`
+	FreezePolicy       SubscriptionFreezePolicy `json:"freeze_policy"`
+	SubscriptionIDs    []int                    `json:"subscription_ids"`
+	QuickFreeze        *SubscriptionQuickFreeze `json:"quick_freeze,omitempty"`
+}
+
+func GetSubscriptionOrderReceipt(order *SubscriptionOrder) (*SubscriptionOrderReceipt, error) {
+	if order == nil || order.Id <= 0 || order.Status != common.TopUpStatusSuccess {
+		return nil, ErrSubscriptionOrderStatusInvalid
+	}
+	now := common.GetTimestamp()
+	receipt := &SubscriptionOrderReceipt{Paid: true, Quantity: order.Quantity, FreezePolicy: GetSubscriptionFreezePolicy(now), SubscriptionIDs: []int{}}
+	if order.PlanSnapshot == "" {
+		return receipt, nil
+	}
+	plan, err := subscriptionPlanFromSnapshot(order.PlanSnapshot, nil)
+	if err != nil {
+		return nil, err
+	}
+	receipt.PlanTitle = plan.Title
+	if plan.FreezeCards <= 0 {
+		return receipt, nil
+	}
+	var subs []UserSubscription
+	if err := DB.Select("id", "status", "end_time", "freeze_cards_granted").
+		Where("user_id = ? AND subscription_order_id = ? AND freeze_cards_granted > 0", order.UserId, order.Id).
+		Order("id desc").Find(&subs).Error; err != nil {
+		return nil, err
+	}
+	for _, sub := range subs {
+		receipt.FreezeCardsGranted += sub.FreezeCardsGranted
+		if sub.Status == "active" && sub.EndTime > now {
+			receipt.SubscriptionIDs = append(receipt.SubscriptionIDs, sub.Id)
+		}
+	}
+	var user User
+	if err := DB.Select("freeze_cards").First(&user, order.UserId).Error; err != nil {
+		return nil, err
+	}
+	receipt.FreezeCards = user.FreezeCards
+	if order.Quantity < 2 || len(receipt.SubscriptionIDs) == 0 {
+		return receipt, nil
+	}
+	offer := SubscriptionQuickFreeze{MaxQuantity: len(receipt.SubscriptionIDs), UseFreezeCard: !receipt.FreezePolicy.Allowed}
+	if offer.UseFreezeCard {
+		offer.MaxQuantity = min(offer.MaxQuantity, user.FreezeCards)
+		if offer.MaxQuantity <= 0 {
+			return receipt, nil
+		}
+	}
+
+	// Grants are ordered newest first. Use the first ID issued in this batch,
+	// including frozen copies, so neither this order nor a later purchase can
+	// make a first purchase look like a repeat, even within the same second.
+	firstGrantID := subs[len(subs)-1].Id
+	prior := DB.Select("id").Where("user_id = ? AND plan_id = ? AND id < ?", order.UserId, order.PlanId, firstGrantID).
+		Where("status = ? AND end_time > ?", "active", now).
+		Where("amount_total <= 0 OR amount_used < amount_total").
+		Limit(1).Find(&UserSubscription{})
+	if prior.Error != nil {
+		return nil, prior.Error
+	}
+	if prior.RowsAffected > 0 {
+		receipt.QuickFreeze = &offer
+	}
+	return receipt, nil
+}
+
+// Freeze a fixed selection atomically. Replays target the same IDs even if
+// another tab has already frozen some of them or paid for the same plan.
+func FreezeSubscriptionOrder(userID int, tradeNo string, ids []int, useCards bool) error {
+	if userID <= 0 || tradeNo == "" || len(ids) == 0 || len(ids) > MaxSubscriptionOrderQuantity {
+		return common.NewMessage("Invalid parameters")
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var order SubscriptionOrder
+		if err := tx.Select("id", "quantity").Where("trade_no = ? AND user_id = ? AND status = ?", tradeNo, userID, common.TopUpStatusSuccess).First(&order).Error; err != nil || len(ids) > order.Quantity {
+			return ErrSubscriptionOrderNotFound
+		}
+		var matches int64
+		if err := tx.Model(&UserSubscription{}).Where("user_id = ? AND subscription_order_id = ? AND freeze_cards_granted > 0 AND id IN ?", userID, order.Id, ids).Count(&matches).Error; err != nil {
+			return err
+		}
+		if matches != int64(len(ids)) {
+			return common.NewMessage("Invalid parameters")
+		}
+		for _, id := range ids {
+			if _, err := setUserSubscriptionFrozenTx(tx, userID, id, true, common.GetTimestamp, useCards); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		refreshSubscriptionUserGroupCache(userID, "subscription order freeze")
+	}
+	return err
+}

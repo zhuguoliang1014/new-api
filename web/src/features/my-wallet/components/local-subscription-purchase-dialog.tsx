@@ -1,42 +1,26 @@
-// Local fork subscription purchase dialog. Independent of new-api's upstream
-// SubscriptionPurchaseDialog; composes the shared native payment form behavior.
-// Balance redemption is not offered in this view.
-
-import { Crown, CalendarClock, Package } from 'lucide-react'
-import { useState } from 'react'
+import { Crown } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { GroupBadge } from '@/components/group-badge'
+import { Dialog } from '@/components/dialog'
 import { HupijiaoPaymentDialog } from '@/components/payment/hupijiao-payment-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Separator } from '@/components/ui/separator'
 import {
   paySubscriptionEpay,
   paySubscriptionHupijiao,
 } from '@/features/subscriptions/api'
-import { FreezeCardGift } from '@/features/subscriptions/components/freeze-card-gift'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
-import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
-import { usePromotionClock } from '@/features/subscriptions/hooks/use-promotion-clock'
-import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
-import { getPromotionQuote } from '@/features/subscriptions/lib/promotion'
-import { getPlanSalesState } from '@/features/subscriptions/lib/sales'
+import { SubscriptionOrderResult } from '@/features/subscriptions/components/subscription-order-result'
+import { SubscriptionOrderSummary } from '@/features/subscriptions/components/subscription-order-summary'
+import { useSubscriptionCheckout } from '@/features/subscriptions/hooks/use-subscription-checkout'
 import type { PlanRecord } from '@/features/subscriptions/types'
 import {
   AlipayServiceFee,
   CheckoutConfirmButton,
   CheckoutPaymentMethods,
 } from '@/features/wallet/components/payment-checkout-controls'
-import { submitPaymentForm } from '@/features/wallet/lib'
-import { formatCnyCurrencyAmount } from '@/lib/currency'
-import { formatQuota } from '@/lib/format'
+import { submitPaymentForm } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
 
 interface Props {
@@ -64,62 +48,56 @@ export function LocalSubscriptionPurchaseDialog({
 }: Props) {
   const { t } = useTranslation()
   const [paying, setPaying] = useState(false)
+  const submitting = useRef(false)
   const [hupijiaoPaymentOpen, setHupijiaoPaymentOpen] = useState(false)
   const [hupijiaoPayment, setHupijiaoPayment] = useState<{
     order_id?: string
     qrcode_url?: string
     pay_url?: string
-    trade_no?: string
+    trade_no: string
+    amount: number
     create_time?: number
   } | null>(null)
 
-  const now = usePromotionClock(!!planRecord?.plan.discount_ends_at)
-  const quotedRecord = planRecord ? getPromotionQuote(planRecord, now) : null
-  const plan = quotedRecord?.plan
+  const checkout = useSubscriptionCheckout(planRecord, open)
+  const { plan, sales, unitCny, totalCny, totalLabel } = checkout
   if (!plan) return null
-
-  const sales = getPlanSalesState(planRecord)
-  const priceCNY = Number(plan.price_cny || 0)
-  const totalAmount = Number(plan.total_amount || 0)
-  const hasOnlinePayment = (!!enableEpay || !!enableHupijiao) && priceCNY > 0
+  const hasOnlinePayment = (!!enableEpay || !!enableHupijiao) && unitCny > 0
   const limitReached =
     (purchaseLimit || 0) > 0 && (purchaseCount || 0) >= (purchaseLimit || 0)
-
-  const displayPriceCNY = formatCnyCurrencyAmount(priceCNY, {
-    digitsLarge: 2,
-    digitsSmall: 2,
-    abbreviate: false,
-  })
+  const disabled = limitReached || sales.unavailable || !checkout.valid
 
   const handleOnlinePayment = async () => {
-    if (sales.unavailable) return
+    if (disabled || submitting.current) return
+    submitting.current = true
     setPaying(true)
     try {
       if (enableEpay) {
         const res = await paySubscriptionEpay({
-          plan_id: plan.id,
-          expected_price_cny: priceCNY,
+          ...checkout.request,
+          expected_price_cny: unitCny,
           payment_method: 'alipay',
         })
         if (res.message !== 'success' || !res.url) {
           handleServerError(res, t('Payment request failed'))
           return
         }
-        submitPaymentForm(res.url, res.data || {})
+        submitPaymentForm(res.url, res.data || {}, '_self')
         toast.success(t('Payment initiated'))
         onOpenChange(false)
         return
       }
       const res = await paySubscriptionHupijiao({
-        plan_id: plan.id,
-        expected_price_cny: priceCNY,
+        ...checkout.request,
+        expected_price_cny: unitCny,
       })
-      if (res.success && res.data?.pay_url) {
+      if (res.success && res.data?.pay_url && res.data.trade_no) {
         setHupijiaoPayment({
           order_id: res.data.order_id,
           qrcode_url: res.data.qrcode_url,
           pay_url: res.data.pay_url,
           trade_no: res.data.trade_no,
+          amount: totalCny,
           create_time: Math.floor(Date.now() / 1000),
         })
         setHupijiaoPaymentOpen(true)
@@ -130,127 +108,80 @@ export function LocalSubscriptionPurchaseDialog({
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
     } finally {
+      submitting.current = false
       setPaying(false)
     }
   }
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle className='flex items-center gap-2'>
-              <Crown className='h-5 w-5' />
-              {t('Purchase Subscription')}
-            </DialogTitle>
-          </DialogHeader>
+      <Dialog
+        open={open && !hupijiaoPayment}
+        onOpenChange={(next) => {
+          if (!paying) onOpenChange(next)
+        }}
+        title={
+          <>
+            <Crown className='text-primary size-5' aria-hidden='true' />
+            {t('Purchase Subscription')}
+          </>
+        }
+        titleClassName='flex items-center gap-2'
+        contentClassName='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-md'
+        bodyClassName='space-y-3.5'
+        footer={
+          hasOnlinePayment ? (
+            <CheckoutConfirmButton
+              onClick={() => void handleOnlinePayment()}
+              loading={paying}
+              disabled={disabled}
+              amountLabel={checkout.valid ? totalLabel : undefined}
+            />
+          ) : undefined
+        }
+      >
+        <SubscriptionOrderSummary
+          checkout={checkout}
+          paying={paying}
+          selectableGroups={selectableGroups}
+        />
+        <PlanSalesStatus record={planRecord} />
+        {sales.unavailable && (
+          <Alert>
+            <AlertDescription>
+              {sales.soldOut ? t('Sold Out') : t('Places reserved')}
+            </AlertDescription>
+          </Alert>
+        )}
+        {limitReached && (
+          <Alert variant='destructive'>
+            <AlertDescription>
+              {t('Purchase limit reached')} ({purchaseCount}/{purchaseLimit})
+            </AlertDescription>
+          </Alert>
+        )}
 
-          <div className='space-y-3 sm:space-y-4'>
-            <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:space-y-3 sm:p-4'>
-              <div className='flex justify-between'>
-                <span className='text-muted-foreground text-sm'>
-                  {t('Plan Name')}
-                </span>
-                <span className='max-w-[200px] truncate text-sm font-medium'>
-                  {plan.title}
-                </span>
-              </div>
-              <div className='flex items-center justify-between'>
-                <span className='text-muted-foreground text-sm'>
-                  {t('Validity Period')}
-                </span>
-                <span className='flex items-center gap-1 text-sm'>
-                  <CalendarClock className='h-3.5 w-3.5' />
-                  {formatDuration(plan, t)}
-                </span>
-              </div>
-              {formatResetPeriod(plan, t) !== t('No Reset') && (
-                <div className='flex justify-between'>
-                  <span className='text-muted-foreground text-sm'>
-                    {t('Reset Period')}
-                  </span>
-                  <span className='text-sm'>{formatResetPeriod(plan, t)}</span>
-                </div>
-              )}
-              <div className='flex items-center justify-between'>
-                <span className='text-muted-foreground text-sm'>
-                  {t('Received amount')}
-                </span>
-                <span className='flex items-center gap-1 text-sm'>
-                  <Package className='h-3.5 w-3.5' />
-                  {totalAmount > 0 ? formatQuota(totalAmount) : t('Unlimited')}
-                </span>
-              </div>
-              {plan.upgrade_group && (
-                <div className='flex items-center justify-between'>
-                  <span className='text-muted-foreground text-sm'>
-                    {t('Upgrade Group')}
-                  </span>
-                  <GroupBadge group={plan.upgrade_group} />
-                </div>
-              )}
-              <Separator />
-              <SubscriptionAllowedGroups
-                groups={plan.allowed_groups}
-                selectableGroups={selectableGroups}
-                showInstructions
-              />
-              <Separator />
-              <div className='flex items-center justify-between'>
-                <span className='text-sm font-medium'>{t('Amount Due')}</span>
-                <span className='text-primary text-lg font-bold'>
-                  {displayPriceCNY}
-                </span>
-              </div>
-            </div>
-
-            <FreezeCardGift count={plan.freeze_cards} />
-            <PlanSalesStatus record={planRecord} />
-            {sales.unavailable && (
-              <Alert>
-                <AlertDescription>
-                  {sales.soldOut ? t('Sold Out') : t('Places reserved')}
-                </AlertDescription>
-              </Alert>
-            )}
-            {limitReached && (
-              <Alert variant='destructive'>
-                <AlertDescription>
-                  {t('Purchase limit reached')} ({purchaseCount}/{purchaseLimit}
-                  )
-                </AlertDescription>
-              </Alert>
-            )}
-
-            {hasOnlinePayment && (
-              <div className='space-y-4 border-t pt-4'>
-                <CheckoutPaymentMethods
-                  value='alipay'
-                  alipayEnabled={hasOnlinePayment}
-                  chainEnabled={false}
-                  alipayLabel={hupijiaoPaymentMethodName}
-                  disabled={paying || limitReached || sales.unavailable}
-                />
-                <AlipayServiceFee amount={priceCNY} />
-                <CheckoutConfirmButton
-                  onClick={() => void handleOnlinePayment()}
-                  loading={paying}
-                  disabled={limitReached || sales.unavailable}
-                  amountLabel={displayPriceCNY}
-                />
-              </div>
-            )}
-            {!hasOnlinePayment && (
-              <Alert>
-                <AlertDescription>
-                  {t(
-                    'Online payment is not enabled. Please contact the administrator.'
-                  )}
-                </AlertDescription>
-              </Alert>
-            )}
+        {hasOnlinePayment && (
+          <div className='space-y-4 border-t pt-4'>
+            <CheckoutPaymentMethods
+              value='alipay'
+              alipayEnabled={hasOnlinePayment}
+              chainEnabled={false}
+              alipayLabel={hupijiaoPaymentMethodName}
+              disabled={paying || disabled}
+            />
+            <AlipayServiceFee amount={totalCny} />
           </div>
-        </DialogContent>
+        )}
+        {!hasOnlinePayment && (
+          <Alert>
+            <AlertDescription>
+              {t(
+                'Online payment is not enabled. Please contact the administrator.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
       </Dialog>
 
       <HupijiaoPaymentDialog
@@ -258,17 +189,31 @@ export function LocalSubscriptionPurchaseDialog({
         onOpenChange={(o) => {
           setHupijiaoPaymentOpen(o)
           if (!o) {
+            setHupijiaoPayment(null)
             onOpenChange(false)
           }
         }}
         payment={hupijiaoPayment}
-        amount={priceCNY}
+        amount={hupijiaoPayment?.amount}
         onExpired={() => {
           setHupijiaoPaymentOpen(false)
           setHupijiaoPayment(null)
           toast.error(t('Order expired, please order again'))
         }}
       />
+      {hupijiaoPayment && (
+        <SubscriptionOrderResult
+          key={hupijiaoPayment.trade_no}
+          tradeNo={hupijiaoPayment.trade_no}
+          qrCheckout
+          onPaid={() => setHupijiaoPaymentOpen(false)}
+          onClose={() => {
+            setHupijiaoPayment(null)
+            setHupijiaoPaymentOpen(false)
+            if (open) onOpenChange(false)
+          }}
+        />
+      )}
     </>
   )
 }

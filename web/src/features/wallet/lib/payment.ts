@@ -61,16 +61,15 @@ function isSafariBrowser(): boolean {
  */
 export function submitPaymentForm(
   url: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  target?: '_self' | '_blank'
 ): void {
   const form = document.createElement('form')
   form.action = url
   form.method = 'POST'
 
   // Don't open in new tab for Safari
-  if (!isSafariBrowser()) {
-    form.target = '_blank'
-  }
+  form.target = target ?? (isSafariBrowser() ? '_self' : '_blank')
 
   // Add form parameters
   Object.entries(params).forEach(([key, value]) => {

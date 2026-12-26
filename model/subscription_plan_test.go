@@ -240,6 +240,176 @@ func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				return counts[p.Id]
 			}
+			t.Run("multi_purchase", func(t *testing.T) {
+				buyer := User{Username: "multi-buyer", AffCode: "multi-buyer", Quota: 5000000, Group: "default"}
+				require.NoError(t, db.Create(&buyer).Error)
+				p := newPlan(5)
+				p.FreezeCards, p.PriceCNY, p.DiscountRate, p.DiscountEndsAt = 2, 9.99, common.GetPointer(0.8), common.GetTimestamp()+3600
+				require.NoError(t, db.Save(p).Error)
+				// An older copy of the same plan must never be selected by the prompt.
+				old := UserSubscription{UserId: buyer.Id, PlanId: p.Id, Status: "active", EndTime: common.GetTimestamp() + 3600, FreezeCardsGranted: 1}
+				require.NoError(t, db.Create(&old).Error)
+				order := newOrder(p, PaymentProviderEpay, "three")
+				order.UserId, order.Quantity, order.Money = buyer.Id, 3, 7.99
+				require.Error(t, order.Insert(), "a single unit price cannot pay for three")
+				order.Money = 23.97
+				require.NoError(t, order.Insert())
+				assert.Equal(t, SubscriptionSalesCounts{Reserved: 3}, salesFor(p))
+				_, err := PurchaseSubscriptionsWithBalance(buyer.Id, p.Id, 3, common.GetPointer(0.8))
+				require.Error(t, err)
+				assert.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error { return ValidateSubscriptionSalesLimitTx(tx, p.Id, 2, 0) }), ErrSubscriptionSalesLimitTooLow)
+				require.NoError(t, db.Model(p).Updates(map[string]any{"freeze_cards": 0, "title": "edited", "total_amount": 999}).Error)
+				for range 2 {
+					require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "paid", PaymentProviderEpay, "alipay"))
+				}
+				assert.Equal(t, SubscriptionSalesCounts{Sold: 3}, salesFor(p))
+				paid := GetSubscriptionOrderByTradeNo(order.TradeNo)
+				receipt, err := GetSubscriptionOrderReceipt(paid)
+				require.NoError(t, err)
+				require.Len(t, receipt.SubscriptionIDs, 3)
+				assert.Equal(t, &SubscriptionQuickFreeze{MaxQuantity: 3, UseFreezeCard: !receipt.FreezePolicy.Allowed}, receipt.QuickFreeze)
+				assert.NotContains(t, receipt.SubscriptionIDs, old.Id)
+				assert.Equal(t, "limited plan", receipt.PlanTitle)
+				assert.Equal(t, 6, receipt.FreezeCards)
+				assert.Equal(t, 6, receipt.FreezeCardsGranted)
+				rows, err := subscriptionPurchaseRows(receipt.SubscriptionIDs)
+				require.NoError(t, err)
+				require.Len(t, rows, 3)
+				for _, row := range rows {
+					assert.EqualValues(t, 1000, row.AmountTotal)
+					assert.InDelta(t, 7.99, row.Money, 1e-9)
+				}
+				var grant UserSubscription
+				require.NoError(t, db.First(&grant, receipt.SubscriptionIDs[0]).Error)
+				assert.Equal(t, 2, grant.FreezeCardsGranted)
+				fact, err := verifyFinanceGrant(db, &grant)
+				require.NoError(t, err)
+				assert.Equal(t, "7.99", fact.Paid)
+				assert.Error(t, FreezeSubscriptionOrder(user.Id, paid.TradeNo, receipt.SubscriptionIDs, true))
+				assert.Error(t, FreezeSubscriptionOrder(buyer.Id, paid.TradeNo, []int{receipt.SubscriptionIDs[0], old.Id}, true))
+				if !receipt.FreezePolicy.Allowed {
+					assert.Error(t, FreezeSubscriptionOrder(buyer.Id, paid.TradeNo, receipt.SubscriptionIDs, false))
+					require.NoError(t, db.Model(&buyer).UpdateColumn("freeze_cards", 1).Error)
+					assert.Error(t, FreezeSubscriptionOrder(buyer.Id, paid.TradeNo, receipt.SubscriptionIDs, true))
+					unchanged, err := GetSubscriptionOrderReceipt(paid)
+					require.NoError(t, err)
+					assert.Equal(t, 1, unchanged.FreezeCards)
+					assert.Equal(t, &SubscriptionQuickFreeze{MaxQuantity: 1, UseFreezeCard: true}, unchanged.QuickFreeze)
+					assert.Len(t, unchanged.SubscriptionIDs, 3)
+					require.NoError(t, db.Model(&buyer).UpdateColumn("freeze_cards", 6).Error)
+				}
+				for range 2 {
+					require.NoError(t, FreezeSubscriptionOrder(buyer.Id, paid.TradeNo, receipt.SubscriptionIDs[:2], true))
+				}
+				remaining, err := GetSubscriptionOrderReceipt(paid)
+				require.NoError(t, err)
+				assert.Equal(t, receipt.SubscriptionIDs[2:], remaining.SubscriptionIDs)
+				if !receipt.FreezePolicy.Allowed {
+					assert.Equal(t, 4, remaining.FreezeCards)
+				}
+				tradeNo, err := PurchaseSubscriptionsWithBalance(buyer.Id, p.Id, 2, common.GetPointer(0.8))
+				require.NoError(t, err)
+				balance := GetSubscriptionOrderByTradeNo(tradeNo)
+				require.NotNil(t, balance)
+				assert.Equal(t, 1.6, balance.Money)
+				assert.Equal(t, 2, balance.Quantity)
+				assert.Equal(t, SubscriptionSalesCounts{Sold: 5}, salesFor(p))
+				var copies int64
+				require.NoError(t, db.Model(&UserSubscription{}).Where("subscription_order_id = ?", balance.Id).Count(&copies).Error)
+				assert.EqualValues(t, 2, copies)
+				require.NoError(t, db.First(&buyer, buyer.Id).Error)
+				assert.Equal(t, 4200000, buyer.Quota)
+				p = newPlan(0)
+				require.NoError(t, db.Model(p).Update("max_purchase_per_user", 3).Error)
+				for _, quantity := range []int{-1, 0, 2, MaxSubscriptionOrderQuantity + 1} {
+					_, err := PurchaseSubscriptionsWithBalance(buyer.Id, p.Id, quantity, nil)
+					assert.Error(t, err)
+				}
+				assert.Empty(t, salesFor(p))
+			})
+			t.Run("quick_freeze_requires_usable_prior_copy", func(t *testing.T) {
+				buyer := User{Username: "prompt-buyer", AffCode: "prompt-buyer", Quota: 5000000, Group: "default"}
+				require.NoError(t, db.Create(&buyer).Error)
+				p := newPlan(0)
+				require.NoError(t, db.Model(p).Update("freeze_cards", 1).Error)
+				now := common.GetTimestamp()
+				// The same title on a different plan and another user's grant must not qualify.
+				require.NoError(t, db.Create(&[]UserSubscription{
+					{UserId: buyer.Id, PlanId: newPlan(0).Id, Status: "active", EndTime: now + 3600},
+					{UserId: user.Id, PlanId: p.Id, Status: "active", EndTime: now + 3600},
+				}).Error)
+				buy := func(quantity int) *SubscriptionOrder {
+					t.Helper()
+					tradeNo, err := PurchaseSubscriptionsWithBalance(buyer.Id, p.Id, quantity, nil)
+					require.NoError(t, err)
+					return GetSubscriptionOrderByTradeNo(tradeNo)
+				}
+				read := func(order *SubscriptionOrder) *SubscriptionOrderReceipt {
+					t.Helper()
+					receipt, err := GetSubscriptionOrderReceipt(order)
+					require.NoError(t, err)
+					return receipt
+				}
+				first := buy(2)
+				assert.Nil(t, read(first).QuickFreeze)
+				single := buy(1)
+				assert.Nil(t, read(single).QuickFreeze)
+				repeat := buy(2)
+				assert.Nil(t, read(first).QuickFreeze, "a later order cannot turn a first purchase into a repeat")
+				require.NoError(t, db.Model(&UserSubscription{}).Where("subscription_order_id = ?", first.Id).Update("amount_used", 1000).Error)
+				for _, tc := range []struct {
+					status    string
+					end, used int64
+					prompt    bool
+				}{
+					{"active", now + 3600, 999, true},
+					{"active", now + 3600, 1000, false},
+					{"active", now - 1, 0, false},
+					{"frozen", now + 3600, 0, false},
+					{"cancelled", now + 3600, 0, false},
+					{"active", now + 3600, 0, true},
+				} {
+					require.NoError(t, db.Model(&UserSubscription{}).Where("subscription_order_id = ?", single.Id).Updates(map[string]any{
+						"status": tc.status, "end_time": tc.end, "amount_used": tc.used,
+					}).Error)
+					assert.Equal(t, tc.prompt, read(repeat).QuickFreeze != nil, "%+v", tc)
+				}
+				require.NoError(t, db.Model(&UserSubscription{}).Where("subscription_order_id = ?", repeat.Id).Update("status", "frozen").Error)
+				assert.Nil(t, read(repeat).QuickFreeze)
+				require.NoError(t, db.Model(p).Update("freeze_cards", 0).Error)
+				assert.Nil(t, read(buy(2)).QuickFreeze, "cards left in the wallet do not count as a gift on this order")
+			})
+			t.Run("paid_units_must_match_checkout", func(t *testing.T) {
+				p := newPlan(3)
+				order := newOrder(p, PaymentProviderCreem, "units")
+				order.Quantity, order.Money = 3, 3
+				require.NoError(t, order.Insert())
+				require.Error(t, CompleteSubscriptionOrder(order.TradeNo, "paid", PaymentProviderCreem, "", 1))
+				assert.Equal(t, SubscriptionSalesCounts{Reserved: 3}, salesFor(p))
+				require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "paid", PaymentProviderCreem, "", 3))
+				assert.Equal(t, SubscriptionSalesCounts{Sold: 3}, salesFor(p))
+			})
+			t.Run("batch_checkout_at_stock_limit", func(t *testing.T) {
+				buyer := User{Username: "batch-buyer", AffCode: "batch-buyer", Group: "default"}
+				require.NoError(t, db.Create(&buyer).Error)
+				p := newPlan(MaxSubscriptionOrderQuantity)
+				p.FreezeCards, p.PriceCNY = 1, 0.01
+				require.NoError(t, db.Save(p).Error)
+				order := newOrder(p, SubscriptionPaymentProviderHupijiao, "full-stock")
+				order.UserId, order.Quantity, order.Money = buyer.Id, MaxSubscriptionOrderQuantity, 1
+				require.NoError(t, order.Insert())
+				require.Error(t, CompleteHupijiaoSubscriptionOrder(order.TradeNo, 0.99, ""))
+				assert.Equal(t, SubscriptionSalesCounts{Reserved: MaxSubscriptionOrderQuantity}, salesFor(p))
+				for range 2 {
+					require.NoError(t, CompleteHupijiaoSubscriptionOrder(order.TradeNo, 1, "verified"))
+				}
+				receipt, err := GetSubscriptionOrderReceipt(GetSubscriptionOrderByTradeNo(order.TradeNo))
+				require.NoError(t, err)
+				require.Len(t, receipt.SubscriptionIDs, MaxSubscriptionOrderQuantity)
+				assert.Nil(t, receipt.QuickFreeze)
+				assert.Equal(t, MaxSubscriptionOrderQuantity, receipt.FreezeCards)
+				assert.Equal(t, SubscriptionSalesCounts{Sold: MaxSubscriptionOrderQuantity}, salesFor(p))
+			})
 			t.Run("promotion_order_terms_and_zero_stock", func(t *testing.T) {
 				p := newPlan(1)
 				p.DiscountRate = common.GetPointer(0.8)

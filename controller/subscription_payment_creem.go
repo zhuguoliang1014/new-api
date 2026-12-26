@@ -1,8 +1,6 @@
 package controller
 
 import (
-	"bytes"
-	"io"
 	"net/http"
 	"time"
 
@@ -15,47 +13,13 @@ import (
 	"github.com/thanhpk/randstr"
 )
 
-type SubscriptionCreemPayRequest struct {
-	ExpectedPriceAmount *float64 `json:"expected_price_amount"`
-	PlanId              int      `json:"plan_id"`
-}
-
 func SubscriptionRequestCreemPay(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
 	}
 
-	var req SubscriptionCreemPayRequest
-
-	// Keep body for debugging consistency (like RequestCreemPay)
-	bodyBytes, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Creem failed to read subscription payment request error=%q", err.Error()))
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "read query error"})
-		return
-	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
-		paymentError(c, common.NewMessage("Invalid parameters"))
-		return
-	}
-
-	plan, err := model.GetSubscriptionPurchasePlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := plan.CheckExpectedPrice(req.ExpectedPriceAmount, false); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if msg := saleWindowErrorMessage(plan); msg != "" {
-		common.ApiErrorMsg(c, msg)
+	req, plan, payMoney := subscriptionPaymentQuote(c, model.PaymentProviderCreem)
+	if plan == nil {
 		return
 	}
 	if plan.CreemProductId == "" {
@@ -78,27 +42,16 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		return
 	}
 
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
-
 	reference := "sub-creem-ref-" + randstr.String(6)
 	referenceId := "sub_ref_" + common.Sha1([]byte(reference+time.Now().String()+user.Username))
 
 	// create pending order first
 	order := &model.SubscriptionOrder{
 		QuotedPlan:      plan,
+		Quantity:        req.Quantity,
 		UserId:          userId,
 		PlanId:          plan.Id,
-		Money:           plan.PriceAmount,
+		Money:           payMoney,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodCreem,
 		PaymentProvider: model.PaymentProviderCreem,
@@ -121,11 +74,13 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		currency = "USD"
 	}
 	product := &CreemProduct{
-		ProductId: plan.CreemProductId,
-		Name:      plan.Title,
-		Price:     plan.PriceAmount,
-		Currency:  currency,
-		Quota:     0,
+		ProductId:  plan.CreemProductId,
+		Name:       plan.Title,
+		Price:      payMoney,
+		Units:      req.Quantity,
+		SuccessURL: subscriptionReturnURL(referenceId),
+		Currency:   currency,
+		Quota:      0,
 	}
 
 	checkoutUrl, err := genCreemLink(c.Request.Context(), referenceId, product, user.Email, user.Username)

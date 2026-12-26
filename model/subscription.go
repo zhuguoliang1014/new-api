@@ -300,6 +300,7 @@ type SubscriptionOrder struct {
 	Id           int               `json:"id"`
 	UserId       int               `json:"user_id" gorm:"index"`
 	PlanId       int               `json:"plan_id" gorm:"index"`
+	Quantity     int               `json:"quantity" gorm:"type:int;not null;default:1"`
 	Money        float64           `json:"money"`
 
 	TradeNo         string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
@@ -320,6 +321,9 @@ func (o *SubscriptionOrder) Insert() error {
 }
 
 func (o *SubscriptionOrder) insertTx(tx *gorm.DB) error {
+	if o.Quantity == 0 { // Legacy internal callers create one subscription.
+		o.Quantity = 1
+	}
 	plan, err := lockSubscriptionSalePlanTx(tx, o.PlanId)
 	if err != nil {
 		return err
@@ -339,19 +343,30 @@ func (o *SubscriptionOrder) insertTx(tx *gorm.DB) error {
 	if ok, _ := plan.CheckSaleWindow(); !ok {
 		return common.NewMessage("Subscription plan is outside its sale window")
 	}
-	if err := checkSubscriptionSaleCapacityTx(tx, plan); err != nil {
+	if err := checkSubscriptionSaleCapacityTx(tx, plan, o.Quantity); err != nil {
 		return err
 	}
 	quote := plan.PurchaseQuote(quoteTime)
 	if quote.DiscountFactor(quoteTime) < 1 && (o.PaymentProvider == PaymentProviderStripe || o.PaymentProvider == PaymentProviderCreem) {
 		return common.NewMessage("Scheduled discounts require a payment method with dynamic pricing")
 	}
+	unitPrice := o.Money
+	if o.Quantity > 1 {
+		unitPrice = quote.PriceAmount
+		if (o.PaymentProvider == PaymentProviderEpay || o.PaymentProvider == PaymentProviderHupijiao) && quote.PriceCNY > 0 {
+			unitPrice = quote.PriceCNY
+		}
+		total, err := quote.PurchaseTotal(unitPrice, o.Quantity)
+		if err != nil || total != o.Money {
+			return common.NewMessage("Subscription plan changed. Please refresh and try again.")
+		}
+	}
 	if o.PaymentProvider == PaymentProviderChainUSDT {
 		// Freeze the plan's CNY purchase value; a token quote and collision
 		// increment are payment routing amounts, not entitlement value.
 		quote.freezePurchaseUnitValue(PaymentProviderEpay, quote.PriceCNY)
 	} else {
-		quote.freezePurchaseUnitValue(o.PaymentProvider, o.Money)
+		quote.freezePurchaseUnitValue(o.PaymentProvider, unitPrice)
 	}
 	if err := quote.validatePurchaseGroupPricing(); err != nil {
 		return err
@@ -380,10 +395,11 @@ func GetSubscriptionOrderByTradeNo(tradeNo string) *SubscriptionOrder {
 
 // User subscription instance
 type UserSubscription struct {
-	PlanSnapshot string `json:"-" gorm:"type:text"`
-	Id           int    `json:"id"`
-	UserId       int    `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
-	PlanId       int    `json:"plan_id" gorm:"index"`
+	SubscriptionOrderId int    `json:"-" gorm:"index;not null;default:0"`
+	PlanSnapshot        string `json:"-" gorm:"type:text"`
+	Id                  int    `json:"id"`
+	UserId              int    `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
+	PlanId              int    `json:"plan_id" gorm:"index"`
 
 	// Transactional receipt counters; spending is independent of the granting plan.
 	FreezeCardsGranted int `json:"freeze_cards_granted" gorm:"type:int;not null;default:0"`
@@ -627,6 +643,12 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 }
 
 func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, source string) (*UserSubscription, error) {
+	return grantSubscriptionsTx(tx, userId, plan, source, 0, 1)
+}
+
+// Each copy has independent quota and freeze state but shares a purchase
+// snapshot, start time and pre-upgrade group. Return the first for cache updates.
+func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, source string, orderId, quantity int) (*UserSubscription, error) {
 	if tx == nil {
 		return nil, errors.New("tx is nil")
 	}
@@ -637,6 +659,9 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, errors.New("invalid user id")
 	}
 	if err := plan.ValidateFreezeCards(); err != nil {
+		return nil, err
+	}
+	if err := plan.ValidatePurchaseQuantity(quantity); err != nil {
 		return nil, err
 	}
 	if plan.MaxPurchasePerUser > 0 {
@@ -692,6 +717,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, err
 	}
 	sub := &UserSubscription{
+		SubscriptionOrderId: orderId,
 		PlanSnapshot:        snapshot,
 		UserId:              userId,
 		PlanId:              plan.Id,
@@ -713,8 +739,9 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	// Both purchases and admin grants issue the configured cards in the same
 	// transaction as the subscription. Wallet top-ups never use this path.
 	if plan.FreezeCards > 0 && (source == "order" || source == "hupijiao" || source == PaymentMethodBalance || source == "admin") {
-		result := tx.Model(&User{}).Where("id = ? AND freeze_cards <= ?", userId, math.MaxInt32-plan.FreezeCards).
-			UpdateColumn("freeze_cards", gorm.Expr("freeze_cards + ?", plan.FreezeCards))
+		cards := plan.FreezeCards * quantity
+		result := tx.Model(&User{}).Where("id = ? AND freeze_cards <= ?", userId, math.MaxInt32-cards).
+			UpdateColumn("freeze_cards", gorm.Expr("freeze_cards + ?", cards))
 		if result.Error != nil {
 			return nil, result.Error
 		}
@@ -723,10 +750,14 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		}
 		sub.FreezeCardsGranted = plan.FreezeCards
 	}
-	if err := tx.Create(sub).Error; err != nil {
+	subs := make([]UserSubscription, quantity)
+	for i := range subs {
+		subs[i] = *sub
+	}
+	if err := tx.CreateInBatches(&subs, 25).Error; err != nil {
 		return nil, err
 	}
-	return sub, nil
+	return &subs[0], nil
 }
 
 func refreshSubscriptionUserGroupCache(userId int, operation string) {
@@ -735,10 +766,11 @@ func refreshSubscriptionUserGroupCache(userId int, operation string) {
 	}
 }
 
-// Complete a subscription order (idempotent). Creates a UserSubscription snapshot from the plan.
+// CompleteSubscriptionOrder issues each purchased copy once from the saved plan.
 // expectedPaymentProvider guards against cross-gateway callback attacks (empty skips the check).
 // actualPaymentMethod updates the order's PaymentMethod to reflect the real payment type used (empty skips update).
-func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedPaymentProvider string, actualPaymentMethod string) error {
+// Gateways that report the number of paid units must match the locked order.
+func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedPaymentProvider string, actualPaymentMethod string, paidQuantity ...int) error {
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
@@ -779,6 +811,9 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status == common.TopUpStatusSuccess {
 			return nil
 		}
+		if len(paidQuantity) > 0 && paidQuantity[0] != order.Quantity {
+			return common.NewMessage("Invalid subscription quantity")
+		}
 		closed, err := rejectClosedSubscriptionPaymentTx(tx, &order, order.Money, providerPayload)
 		if err != nil {
 			return err
@@ -797,7 +832,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", order.UserId).First(&userRow).Error; err != nil {
 			return err
 		}
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
+		subscription, err := grantSubscriptionsTx(tx, order.UserId, plan, "order", order.Id, order.Quantity)
 		if err != nil {
 			return err
 		}
@@ -996,7 +1031,7 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.M
 	return nil, nil
 }
 
-func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
+func calcSubscriptionBalanceQuota(priceAmount float64, quantity int) (int, error) {
 	if priceAmount <= 0 {
 		return 0, nil
 	}
@@ -1005,18 +1040,27 @@ func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
 	}
 	quota := decimal.NewFromFloat(priceAmount).
 		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
-		Ceil()
+		Ceil().Mul(decimal.NewFromInt(int64(quantity)))
 	return common.WalletQuotaFromDecimalStrict(quota)
 }
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
 func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*float64) error {
+	var expected *float64
+	if len(expectedPrice) > 0 {
+		expected = expectedPrice[0]
+	}
+	_, err := PurchaseSubscriptionsWithBalance(userId, planId, 1, expected)
+	return err
+}
+
+func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPrice *float64) (string, error) {
 	if userId <= 0 || planId <= 0 {
-		return errors.New("invalid userId or planId")
+		return "", errors.New("invalid userId or planId")
 	}
 
 	var logPlanTitle string
-	var logMoney float64
+	var order SubscriptionOrder
 	var chargedQuota int
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -1036,7 +1080,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 		if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
 			return common.NewMessage("This plan does not allow balance redemption")
 		}
-		if err := checkSubscriptionSaleCapacityTx(tx, plan); err != nil {
+		if err := checkSubscriptionSaleCapacityTx(tx, plan, quantity); err != nil {
 			return err
 		}
 
@@ -1049,12 +1093,14 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 			return err
 		}
 		plan = &quote
-		if len(expectedPrice) > 0 {
-			if err := plan.CheckExpectedPrice(expectedPrice[0], false); err != nil {
-				return err
-			}
+		if err := plan.CheckExpectedPrice(expectedPrice, false); err != nil {
+			return err
 		}
-		requiredQuota, err := calcSubscriptionBalanceQuota(plan.PriceAmount)
+		total, err := plan.PurchaseTotal(plan.PriceAmount, quantity)
+		if err != nil {
+			return err
+		}
+		requiredQuota, err := calcSubscriptionBalanceQuota(plan.PriceAmount, quantity)
 		if err != nil {
 			return err
 		}
@@ -1073,18 +1119,19 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 			}
 		}
 
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, PaymentMethodBalance)
+		snapshot, err := encodeSubscriptionPlan(plan)
 		if err != nil {
 			return err
 		}
 
 		now := common.GetTimestamp()
 		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
-		order := &SubscriptionOrder{
-			PlanSnapshot:    subscription.PlanSnapshot,
+		order = SubscriptionOrder{
+			PlanSnapshot:    snapshot,
+			Quantity:        quantity,
 			UserId:          userId,
 			PlanId:          plan.Id,
-			Money:           plan.PriceAmount,
+			Money:           total,
 			TradeNo:         tradeNo,
 			PaymentMethod:   PaymentMethodBalance,
 			PaymentProvider: PaymentProviderBalance,
@@ -1093,12 +1140,15 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 			CompleteTime:    now,
 			ProviderPayload: fmt.Sprintf("charged_quota=%d", requiredQuota),
 		}
-		if err := tx.Create(order).Error; err != nil {
+		if err := tx.Create(&order).Error; err != nil {
 			return err
 		}
 
+		subscription, err := grantSubscriptionsTx(tx, userId, plan, PaymentMethodBalance, order.Id, quantity)
+		if err != nil {
+			return err
+		}
 		logPlanTitle = plan.Title
-		logMoney = plan.PriceAmount
 		chargedQuota = requiredQuota
 		if subscription.PrevUserGroup != "" {
 			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
@@ -1106,7 +1156,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 		return nil
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if chargedQuota > 0 {
@@ -1119,10 +1169,10 @@ func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice ...*f
 	}
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Subscription purchased with balance, plan: {{plan}}, payment amount: {{amount}}, quota deducted: {{quota}}", map[string]any{
 		"plan":   logPlanTitle,
-		"amount": fmt.Sprintf("%.2f", logMoney),
+		"amount": fmt.Sprintf("%.2f", order.Money),
 		"quota":  chargedQuota,
 	}))
-	return nil
+	return order.TradeNo, nil
 }
 
 // GetAllActiveUserSubscriptions returns all active subscriptions for a user.

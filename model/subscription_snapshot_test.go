@@ -89,7 +89,9 @@ func TestOrderDeliversPurchasedSnapshotAfterPlanEditAndDeletion(t *testing.T) {
 	truncateTables(t)
 	plan := &SubscriptionPlan{Title: "Purchased GPT", Enabled: true, PriceAmount: 100, PriceCNY: 100, TotalAmount: 50000000, DurationUnit: "month", DurationValue: 1, AllowedChannelTypes: "1", BillingRatio: common.GetPointer(0.3), SalesLimit: 1}
 	require.NoError(t, DB.Create(plan).Error)
-	order := &SubscriptionOrder{UserId: 345, PlanId: plan.Id, TradeNo: "snapshot-paid", Money: 100, PaymentProvider: SubscriptionPaymentProviderHupijiao, Status: common.TopUpStatusPending}
+	buyer := User{Username: "snapshot-buyer", Status: common.UserStatusEnabled}
+	require.NoError(t, DB.Create(&buyer).Error)
+	order := &SubscriptionOrder{UserId: buyer.Id, PlanId: plan.Id, TradeNo: "snapshot-paid", Money: 100, PaymentProvider: SubscriptionPaymentProviderHupijiao, Status: common.TopUpStatusPending}
 	require.NoError(t, order.Insert())
 	require.NoError(t, DB.Model(plan).Updates(map[string]any{"title": "New product", "billing_ratio": 0.9, "total_amount": 1, "allowed_channel_types": "14"}).Error)
 	require.NoError(t, DB.Delete(plan).Error)

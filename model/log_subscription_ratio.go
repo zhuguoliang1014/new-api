@@ -51,24 +51,10 @@ func PopulateSubscriptionPurchaseRatios(logs []*Log, rechargeUnitPrice float64) 
 	if len(ids) == 0 {
 		return nil
 	}
-	type purchase struct {
-		ID, UserID      int
-		AmountTotal     int64
-		Money           float64
-		PaymentProvider string
-	}
-	bases := make(map[int]purchase)
+	bases := make(map[int]subscriptionPurchaseRow)
 	counts := make(map[int]int)
 	for start := 0; start < len(ids); start += 500 {
-		var purchases []purchase
-		// A timestamp match is usable only when both the grant and the paid
-		// order are unambiguous. Do not substitute today's plan price or quota.
-		err := DB.Table("user_subscriptions AS s").
-			Select("s.id, s.user_id, s.amount_total, o.money, o.payment_provider").
-			Joins("JOIN subscription_orders AS o ON o.user_id = s.user_id AND o.plan_id = s.plan_id AND o.complete_time = s.created_at").
-			Where("s.id IN ? AND o.status = ?", ids[start:min(start+500, len(ids))], common.TopUpStatusSuccess).
-			Where("(SELECT COUNT(*) FROM user_subscriptions AS siblings WHERE siblings.user_id = s.user_id AND siblings.plan_id = s.plan_id AND siblings.created_at = s.created_at) = 1").
-			Scan(&purchases).Error
+		purchases, err := subscriptionPurchaseRows(ids[start:min(start+500, len(ids))])
 		if err != nil {
 			return err
 		}
@@ -109,4 +95,28 @@ func PopulateSubscriptionPurchaseRatios(logs []*Log, rechargeUnitPrice float64) 
 
 func positiveFinite(value float64) bool {
 	return value > 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+// Use the exact receipt for new purchases. Preserve the unambiguous timestamp
+// fallback only for historical subscriptions that have no order link.
+type subscriptionPurchaseRow struct {
+	ID, UserID, Quantity int
+	AmountTotal          int64
+	Money                float64
+	PaymentProvider      string
+}
+
+func subscriptionPurchaseRows(ids []int) ([]subscriptionPurchaseRow, error) {
+	var rows []subscriptionPurchaseRow
+	err := DB.Table("user_subscriptions AS s").
+		Select("s.id, s.user_id, s.amount_total, o.money, o.quantity, o.payment_provider").
+		Joins(`JOIN subscription_orders AS o ON o.user_id = s.user_id AND o.plan_id = s.plan_id AND
+			(o.id = s.subscription_order_id OR (s.subscription_order_id = 0 AND o.quantity = 1 AND o.complete_time = s.created_at))`).
+		Where("s.id IN ? AND o.status = ? AND o.quantity > 0", ids, common.TopUpStatusSuccess).
+		Where("s.subscription_order_id > 0 OR (SELECT COUNT(*) FROM user_subscriptions AS siblings WHERE siblings.user_id = s.user_id AND siblings.plan_id = s.plan_id AND siblings.created_at = s.created_at) = 1").
+		Scan(&rows).Error
+	for i := range rows {
+		rows[i].Money /= float64(rows[i].Quantity)
+	}
+	return rows, err
 }

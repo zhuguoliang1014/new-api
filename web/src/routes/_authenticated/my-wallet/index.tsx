@@ -22,6 +22,11 @@ import { z } from 'zod'
 import { MyWallet } from '@/features/my-wallet'
 
 const myWalletSearchSchema = z.object({
+  subscription_order: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,255}$/)
+    .optional()
+    .catch(undefined),
   demo: z.literal('usdt').optional(),
   tab: z
     .enum(['recharge', 'usdt', 'subscription', 'code', 'affiliate'])
@@ -39,12 +44,16 @@ export const Route = createFileRoute('/_authenticated/my-wallet/')({
 })
 
 function RouteComponent() {
-  const { tab, demo } = Route.useSearch()
+  const { tab, demo, subscription_order: order } = Route.useSearch()
   const navigate = Route.useNavigate()
   return (
     <MyWallet
       previewUSDT={demo === 'usdt'}
       initialTab={tab === 'affiliate' ? undefined : tab}
+      subscriptionOrder={order}
+      onOrderClose={() =>
+        void navigate({ search: { tab: 'subscription', demo }, replace: true })
+      }
       onTabChange={(nextTab) =>
         void navigate({ search: { tab: nextTab, demo }, replace: true })
       }

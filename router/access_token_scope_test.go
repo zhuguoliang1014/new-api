@@ -78,6 +78,7 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/epay/notify",
 	"GET /api/subscription/epay/notify",
 	"POST /api/subscription/epay/notify",
+	"GET /api/subscription/stripe/return",
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
 

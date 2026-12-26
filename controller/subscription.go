@@ -2,6 +2,8 @@ package controller
 
 import (
 	"errors"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +45,7 @@ func subscriptionOrderCreationError(err error) error {
 // ---- Shared types ----
 
 type SubscriptionPlanDTO struct {
+	MaxOrderQuantity    int                    `json:"max_order_quantity"`
 	DiscountPriceCNY    float64                `json:"discount_price_cny"`
 	DiscountPriceAmount float64                `json:"discount_price_amount"`
 	RegularPriceCNY     float64                `json:"regular_price_cny"`
@@ -63,7 +66,12 @@ func newSubscriptionPlanDTO(plan model.SubscriptionPlan, soldCount int64) Subscr
 		totalAmountUSD = float64(plan.TotalAmount) / common.QuotaPerUnit
 	}
 	discountCNY, discountAmount := plan.PromotionPrices()
+	maxQuantity := model.MaxSubscriptionOrderQuantity
+	if plan.MaxPurchasePerUser > 0 {
+		maxQuantity = 1
+	}
 	return SubscriptionPlanDTO{
+		MaxOrderQuantity:    maxQuantity,
 		DiscountPriceCNY:    discountCNY,
 		DiscountPriceAmount: discountAmount,
 		RegularPriceCNY:     plan.PriceCNY,
@@ -96,6 +104,7 @@ func buildSubscriptionPlanDTOs(plans []model.SubscriptionPlan) ([]SubscriptionPl
 			record.RemainingCount = max(0, int64(p.SalesLimit)-record.SoldCount-sales.Reserved)
 			record.SoldOut = record.SoldCount >= int64(p.SalesLimit)
 			record.SalesUnavailable = record.RemainingCount == 0
+			record.MaxOrderQuantity = int(min(int64(record.MaxOrderQuantity), record.RemainingCount))
 		}
 		result = append(result, record)
 	}
@@ -124,9 +133,83 @@ func UpdateSubscriptionPriority(c *gin.Context) {
 	common.ApiSuccess(c, nil)
 }
 
-type SubscriptionBalancePayRequest struct {
-	ExpectedPriceAmount *float64 `json:"expected_price_amount"`
+type SubscriptionPayRequest struct {
 	PlanId              int      `json:"plan_id"`
+	Quantity            int      `json:"quantity,omitempty"`
+	PaymentMethod       string   `json:"payment_method,omitempty"`
+	ExpectedPriceAmount *float64 `json:"expected_price_amount,omitempty"`
+	ExpectedPriceCNY    *float64 `json:"expected_price_cny,omitempty"`
+}
+
+func bindSubscriptionPayment(c *gin.Context) (*SubscriptionPayRequest, bool) {
+	req := SubscriptionPayRequest{Quantity: 1}
+	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return nil, false
+	}
+	if req.Quantity < 1 || req.Quantity > model.MaxSubscriptionOrderQuantity {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid subscription quantity"))
+		return nil, false
+	}
+	return &req, true
+}
+
+// Expected prices are always unit prices. Only the server computes a checkout total.
+func subscriptionPaymentQuote(c *gin.Context, provider string) (*SubscriptionPayRequest, *model.SubscriptionPlan, float64) {
+	req, ok := bindSubscriptionPayment(c)
+	if !ok {
+		return nil, nil, 0
+	}
+	plan, err := model.GetSubscriptionPurchasePlanById(req.PlanId)
+	if err != nil {
+		common.ApiError(c, err)
+		return nil, nil, 0
+	}
+	if !plan.Enabled {
+		common.ApiErrorT(c, "Subscription plan is not enabled")
+		return nil, nil, 0
+	}
+	if msg := saleWindowErrorMessage(plan); msg != "" {
+		common.ApiErrorMsg(c, msg)
+		return nil, nil, 0
+	}
+	cny := provider == model.PaymentProviderEpay || provider == model.PaymentProviderHupijiao
+	expected, unit := req.ExpectedPriceAmount, plan.PriceAmount
+	if cny {
+		expected, unit = req.ExpectedPriceCNY, plan.PriceCNY
+		if provider == model.PaymentProviderEpay && unit == 0 {
+			unit = plan.PriceAmount // Legacy plans without a CNY price.
+		}
+		if unit < 0.01 {
+			common.ApiErrorT(c, "Plan amount is too low")
+			return nil, nil, 0
+		}
+	}
+	if err := plan.CheckExpectedPrice(expected, cny); err != nil {
+		common.ApiError(c, err)
+		return nil, nil, 0
+	}
+	total, err := plan.PurchaseTotal(unit, req.Quantity)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		return nil, nil, 0
+	}
+	if plan.MaxPurchasePerUser > 0 {
+		count, err := model.CountUserSubscriptionsByPlan(c.GetInt("id"), plan.Id)
+		if err != nil {
+			common.ApiError(c, err)
+			return nil, nil, 0
+		}
+		if count >= int64(plan.MaxPurchasePerUser) {
+			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
+			return nil, nil, 0
+		}
+	}
+	return req, plan, total
+}
+
+func subscriptionReturnURL(tradeNo string) string {
+	return paymentReturnPath("/my-wallet?tab=subscription&subscription_order=" + url.QueryEscape(tradeNo))
 }
 
 // ---- User APIs ----
@@ -254,17 +337,16 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	var req SubscriptionBalancePayRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
-		common.ApiErrorT(c, "Invalid parameters")
+	req, ok := bindSubscriptionPayment(c)
+	if !ok {
 		return
 	}
-
-	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId, req.ExpectedPriceAmount); err != nil {
+	tradeNo, err := model.PurchaseSubscriptionsWithBalance(userId, req.PlanId, req.Quantity, req.ExpectedPriceAmount)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, nil)
+	common.ApiSuccess(c, gin.H{"trade_no": tradeNo})
 }
 
 // ---- Admin APIs ----
@@ -837,4 +919,22 @@ func AdminDeleteUserSubscription(c *gin.Context) {
 		return
 	}
 	subscriptionChangeSuccess(c, msg)
+}
+
+func FreezeSubscriptionOrder(c *gin.Context) {
+	var req struct {
+		SubscriptionIDs []int `json:"subscription_ids" binding:"required,min=1,dive,gt=0"`
+		UseFreezeCard   bool  `json:"use_freeze_card"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.SubscriptionIDs) > model.MaxSubscriptionOrderQuantity {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	userID := c.GetInt("id")
+	if err := model.FreezeSubscriptionOrder(userID, c.Param("trade_no"), req.SubscriptionIDs, req.UseFreezeCard); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordLog(userID, model.LogTypeSystem, common.NewMessage("Subscription freeze state updated: subscription {{id}}, status {{status}}", map[string]any{"id": req.SubscriptionIDs, "status": "frozen"}))
+	common.ApiSuccess(c, nil)
 }

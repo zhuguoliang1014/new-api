@@ -17,48 +17,13 @@ import (
 	"github.com/samber/lo"
 )
 
-type SubscriptionEpayPayRequest struct {
-	ExpectedPriceCNY *float64 `json:"expected_price_cny"`
-	PlanId           int      `json:"plan_id"`
-	PaymentMethod    string   `json:"payment_method"`
-}
-
 func SubscriptionRequestEpay(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
 	}
 
-	var req SubscriptionEpayPayRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-
-	plan, err := model.GetSubscriptionPurchasePlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := plan.CheckExpectedPrice(req.ExpectedPriceCNY, true); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if msg := saleWindowErrorMessage(plan); msg != "" {
-		common.ApiErrorMsg(c, msg)
-		return
-	}
-	// The local plan has a separate CNY sale price. Epay always charges CNY;
-	// keep the historical amount fallback for plans without that field.
-	payMoney := plan.PriceAmount
-	if plan.PriceCNY > 0 {
-		payMoney = plan.PriceCNY
-	}
-	if payMoney < 0.01 {
-		common.ApiErrorT(c, "Plan amount is too low")
+	req, plan, payMoney := subscriptionPaymentQuote(c, model.PaymentProviderEpay)
+	if plan == nil {
 		return
 	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
@@ -67,18 +32,6 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
@@ -103,6 +56,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 
 	order := &model.SubscriptionOrder{
 		QuotedPlan:      plan,
+		Quantity:        req.Quantity,
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           payMoney,
@@ -231,7 +185,7 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	}
 	if !epayCallbackPartnerMatches(client, params) {
 		logger.LogWarn(c.Request.Context(), common.LogText("Epay webhook partner id mismatch path=%q client_ip=%s callback_pid=%q", c.Request.RequestURI, c.ClientIP(), params["pid"]))
-		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
+		c.Redirect(http.StatusFound, paymentReturnPath("/my-wallet?pay=fail"))
 		return
 	}
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
@@ -241,7 +195,7 @@ func SubscriptionEpayReturn(c *gin.Context) {
 			c.Redirect(http.StatusFound, paymentReturnPath("/my-wallet?pay=fail"))
 			return
 		}
-		c.Redirect(http.StatusFound, paymentReturnPath("/my-wallet?pay=success"))
+		c.Redirect(http.StatusFound, subscriptionReturnURL(verifyInfo.ServiceTradeNo))
 		return
 	}
 	c.Redirect(http.StatusFound, paymentReturnPath("/my-wallet?pay=pending"))

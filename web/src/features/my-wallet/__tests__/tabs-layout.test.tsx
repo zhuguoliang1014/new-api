@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -168,3 +168,66 @@ it('offers U payment inside online recharge instead of a separate tab', async ()
     screen.queryByRole('tab', { name: 'Crypto recharge' })
   ).not.toBeInTheDocument()
 })
+
+it.each([false, true])(
+  'keeps the subscription tab active on return, prompting only for an eligible repeat purchase (%s)',
+  async (shouldPrompt) => {
+    const user = userEvent.setup()
+    const close = vi.fn()
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      let data: unknown = []
+      if (url === '/api/user/self') {
+        data = { id: 7, username: 'buyer', quota: 0 }
+      }
+      if (url === '/api/user/topup/info') data = { enable_online_topup: false }
+      if (url === '/api/subscription/order/ORDER_1/status') {
+        data = {
+          paid: true,
+          quantity: 2,
+          quick_freeze: shouldPrompt
+            ? { max_quantity: 2, use_freeze_card: true }
+            : undefined,
+          subscription_ids: [81, 80],
+          freeze_cards_granted: 2,
+          freeze_cards: 2,
+          plan_title: 'Monthly Pro',
+          freeze_policy: { allowed: false, calendar_available: true },
+        }
+      }
+      return { data: { success: true, data } }
+    })
+    const client = new QueryClient()
+    const wallet = (order?: string) => (
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <MyWallet
+            initialTab={order ? 'recharge' : 'subscription'}
+            subscriptionOrder={order}
+            onOrderClose={close}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>
+    )
+    const view = render(wallet('ORDER_1'))
+    expect(screen.getByRole('tab', { name: 'Subscription' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    if (shouldPrompt) {
+      await user.click(
+        await screen.findByRole('button', { name: 'Keep active' })
+      )
+    }
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    view.rerender(wallet())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Subscription' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(put).not.toHaveBeenCalled()
+  }
+)

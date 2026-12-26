@@ -67,6 +67,7 @@ export const subscriptionPlanSchema = z.object({
 export type SubscriptionPlan = z.infer<typeof subscriptionPlanSchema>
 
 export interface PlanRecord {
+  max_order_quantity?: number
   discount_price_cny?: number
   discount_price_amount?: number
   regular_price_cny?: number
@@ -124,6 +125,7 @@ export interface PlanPayload {
 }
 
 export interface SubscriptionPayRequest {
+  quantity?: number
   expected_price_cny?: number
   expected_price_amount?: number
   plan_id: number
@@ -203,3 +205,21 @@ export type SubscriptionsDialogType =
   | 'update'
   | 'toggle-status'
   | 'reset-subscriptions'
+
+export interface PaidSubscriptionOrder {
+  paid: true
+  plan_title: string
+  quantity: number
+  freeze_cards_granted: number
+  freeze_cards: number
+  freeze_policy: SubscriptionFreezePolicy
+  subscription_ids: number[]
+  quick_freeze?: {
+    max_quantity: number
+    use_freeze_card: boolean
+  }
+}
+
+export type SubscriptionOrderStatus =
+  | PaidSubscriptionOrder
+  | { paid: false; status: string }

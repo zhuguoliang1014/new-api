@@ -78,6 +78,24 @@ type releasedFreezeSubscription struct {
 
 func (releasedFreezeSubscription) TableName() string { return "freeze_test_user_subscriptions" }
 
+// Schema before quantity and the exact order-to-grant link were introduced.
+type releasedSubscriptionOrder struct {
+	Id              int
+	UserId          int `gorm:"index"`
+	PlanId          int `gorm:"index"`
+	Money           float64
+	PlanSnapshot    string `gorm:"type:text"`
+	TradeNo         string `gorm:"unique;type:varchar(255);index"`
+	PaymentMethod   string `gorm:"type:varchar(50)"`
+	PaymentProvider string `gorm:"type:varchar(50);default:''"`
+	Status          string
+	CreateTime      int64
+	CompleteTime    int64
+	ProviderPayload string `gorm:"type:text"`
+}
+
+func (releasedSubscriptionOrder) TableName() string { return "freeze_test_subscription_orders" }
+
 func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -122,7 +140,7 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			common.SetDatabaseTypes(dbType, dbType)
 			initCol()
 			t.Cleanup(func() {
-				require.NoError(t, db.Migrator().DropTable(&SubscriptionPreConsumeRecord{}, &UserSubscription{}, &SubscriptionPlan{}, &User{}))
+				require.NoError(t, db.Migrator().DropTable(&SubscriptionPreConsumeRecord{}, &SubscriptionOrder{}, &UserSubscription{}, &SubscriptionPlan{}, &User{}))
 				if dialect == "postgres" {
 					require.NoError(t, db.Exec("DROP SCHEMA subscription_freeze_test CASCADE").Error)
 				}
@@ -140,19 +158,22 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			t.Logf("%s version: %s", dialect, version)
 			for _, upgrade := range []bool{false, true} {
 				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
-					require.NoError(t, db.Migrator().DropTable(&UserSubscription{}))
+					require.NoError(t, db.Migrator().DropTable(&UserSubscription{}, &SubscriptionOrder{}))
 					if upgrade {
-						require.NoError(t, db.AutoMigrate(&releasedFreezeSubscription{}))
+						require.NoError(t, db.AutoMigrate(&releasedFreezeSubscription{}, &releasedSubscriptionOrder{}))
+						require.NoError(t, db.Create(&releasedSubscriptionOrder{TradeNo: "single", UserId: 9, PlanId: 1, Money: 7.5, Status: common.TopUpStatusSuccess}).Error)
 						require.NoError(t, db.Create(&releasedFreezeSubscription{Id: 80, UserId: 9, PlanId: 1, Status: "active", EndTime: 2000000000, AmountTotal: 1234, AmountUsed: 345, NextResetTime: 1900000000, UpgradeGroup: "pro", PrevUserGroup: "default", AllowWalletOverflow: true}).Error)
 					}
 					for pass := range 2 {
 						recorder := &migrationSQLRecorder{}
-						require.NoError(t, db.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&UserSubscription{}))
+						require.NoError(t, db.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&UserSubscription{}, &SubscriptionOrder{}))
 						if pass == 1 {
 							assert.Empty(t, recorder.schemaMutations(), "restart must not alter the schema")
 						}
 					}
 					assert.True(t, db.Migrator().HasIndex(&UserSubscription{}, "idx_user_sub_active"))
+					assert.True(t, db.Migrator().HasIndex(&UserSubscription{}, "SubscriptionOrderId"))
+					assert.True(t, db.Migrator().HasIndex(&SubscriptionOrder{}, "TradeNo"))
 					if upgrade {
 						var preserved UserSubscription
 						require.NoError(t, db.First(&preserved, 80).Error)
@@ -163,6 +184,12 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 						assert.Equal(t, "pro", preserved.UpgradeGroup)
 						assert.True(t, preserved.AllowWalletOverflow)
 						assert.Zero(t, preserved.FrozenAt)
+						assert.Zero(t, preserved.SubscriptionOrderId)
+						var existing SubscriptionOrder
+						require.NoError(t, db.Where("trade_no = ?", "single").First(&existing).Error)
+						assert.Equal(t, 1, existing.Quantity)
+						assert.Equal(t, 7.5, existing.Money)
+						assert.Error(t, db.Create(&SubscriptionOrder{TradeNo: "single"}).Error)
 						require.NoError(t, db.Delete(&preserved).Error)
 					}
 				})

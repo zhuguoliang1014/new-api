@@ -198,7 +198,7 @@ func RequestHupijiaoPay(c *gin.Context) {
 	}
 
 	// 调用虎皮椒API创建支付订单
-	payLink, qrcodeUrl, openId, err := createHupijiaoPayment(tradeNo, payMoney, username)
+	payLink, qrcodeUrl, openId, err := createHupijiaoPayment(tradeNo, payMoney, username, resolveHupijiaoReturnURL())
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("虎皮椒API调用失败 trade_no=%s err=%v", tradeNo, err))
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -234,7 +234,7 @@ func RequestHupijiaoPay(c *gin.Context) {
 }
 
 // createHupijiaoPayment 调用虎皮椒API创建支付订单
-func createHupijiaoPayment(tradeNo string, amount float64, username string) (payUrl, qrcodeUrl, openId string, err error) {
+func createHupijiaoPayment(tradeNo string, amount float64, username string, returnURL string) (payUrl, qrcodeUrl, openId string, err error) {
 	// 构建请求参数
 	nonceStr := fmt.Sprintf("%d", time.Now().UnixNano())
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
@@ -247,7 +247,7 @@ func createHupijiaoPayment(tradeNo string, amount float64, username string) (pay
 		"title":          fmt.Sprintf("充值 - %s", username),
 		"time":           timestamp,
 		"notify_url":     resolveHupijiaoNotifyURL(),
-		"return_url":     resolveHupijiaoReturnURL(),
+		"return_url":     returnURL,
 		"nonce_str":      nonceStr,
 	}
 

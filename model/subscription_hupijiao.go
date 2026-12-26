@@ -26,6 +26,7 @@ func CompleteHupijiaoSubscriptionOrder(tradeNo string, amount float64, providerP
 
 	var order SubscriptionOrder
 	closedPayment := false
+	groupChanged := false
 
 	refCol := "`trade_no`"
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
@@ -69,8 +70,8 @@ func CompleteHupijiaoSubscriptionOrder(tradeNo string, amount float64, providerP
 		if math.IsNaN(amount) || math.IsInf(amount, 0) || amount <= 0 || math.IsNaN(order.Money) || math.IsInf(order.Money, 0) || order.Money <= 0 {
 			return errors.New("无效的支付金额")
 		}
-		// 金额验证（允许0.01元误差）
-		if order.Money < amount-0.01 || order.Money > amount+0.01 {
+		// Retain the historical one-cent tolerance only for single purchases.
+		if (order.Quantity > 1 && order.Money != amount) || order.Money < amount-0.01 || order.Money > amount+0.01 {
 			return fmt.Errorf("金额不匹配: 期望%.2f, 实际%.2f", order.Money, amount)
 		}
 
@@ -97,11 +98,15 @@ func CompleteHupijiaoSubscriptionOrder(tradeNo string, amount float64, providerP
 		if err != nil {
 			return err
 		}
-		_, err = CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "hupijiao")
+		if err := lockForUpdate(tx).Select("id").First(&User{}, order.UserId).Error; err != nil {
+			return err
+		}
+		sub, err := grantSubscriptionsTx(tx, order.UserId, plan, "hupijiao", order.Id, order.Quantity)
 		if err != nil {
 			return fmt.Errorf("创建订阅失败: %w", err)
 		}
 
+		groupChanged = sub.PrevUserGroup != ""
 		if err := upsertSubscriptionTopUpTx(tx, &order); err != nil {
 			return err
 		}
@@ -118,5 +123,8 @@ func CompleteHupijiaoSubscriptionOrder(tradeNo string, amount float64, providerP
 		return err
 	}
 
+	if groupChanged {
+		refreshSubscriptionUserGroupCache(order.UserId, "subscription payment completion")
+	}
 	return nil
 }

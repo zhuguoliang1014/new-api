@@ -150,7 +150,8 @@ func RepayTopUpOrder(c *gin.Context) {
 		}
 		amount *= 100
 	}
-	if model.GetSubscriptionOrderByTradeNo(order.TradeNo) == nil {
+	subscription := model.GetSubscriptionOrderByTradeNo(order.TradeNo)
+	if subscription == nil {
 		quota, err := common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(amount).Div(decimal.NewFromInt(100)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 		if err != nil || quota <= 0 {
 			common.ApiErrorMsg(c, "订单额度无效")
@@ -166,7 +167,11 @@ func RepayTopUpOrder(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	payURL, qrURL, openID, err := createHupijiaoPayment(replacement.TradeNo, replacement.Money, c.GetString("username"))
+	returnURL := resolveHupijiaoReturnURL()
+	if subscription != nil {
+		returnURL = subscriptionReturnURL(replacement.TradeNo)
+	}
+	payURL, qrURL, openID, err := createHupijiaoPayment(replacement.TradeNo, replacement.Money, c.GetString("username"), returnURL)
 	if err != nil {
 		common.ApiErrorMsg(c, "创建支付失败，请刷新订单后重试")
 		return

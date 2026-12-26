@@ -44,7 +44,12 @@ func completeEpayPaidOrder(tradeNo, method, paidMoney, payload, callerIP string)
 		}
 		money = topUp.Money
 	}
-	if money <= 0 || math.IsNaN(money) || math.IsInf(money, 0) || amount.Sub(decimal.NewFromFloat(money)).Abs().GreaterThan(decimal.RequireFromString("0.01")) {
+	// Preserve the legacy tolerance only for top-ups and single subscriptions.
+	tolerance := decimal.RequireFromString("0.01")
+	if order != nil && order.Quantity > 1 {
+		tolerance = decimal.Zero
+	}
+	if money <= 0 || math.IsNaN(money) || math.IsInf(money, 0) || amount.Sub(decimal.NewFromFloat(money)).Abs().GreaterThan(tolerance) {
 		return false, fmt.Errorf("epay payment amount does not match order")
 	}
 	if order != nil {

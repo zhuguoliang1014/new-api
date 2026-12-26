@@ -54,11 +54,13 @@ type CreemPayRequest struct {
 }
 
 type CreemProduct struct {
-	ProductId string  `json:"productId"`
-	Name      string  `json:"name"`
-	Price     float64 `json:"price"`
-	Currency  string  `json:"currency"`
-	Quota     int64   `json:"quota"`
+	Units      int     `json:"-"`
+	SuccessURL string  `json:"-"`
+	ProductId  string  `json:"productId"`
+	Name       string  `json:"name"`
+	Price      float64 `json:"price"`
+	Currency   string  `json:"currency"`
+	Quota      int64   `json:"quota"`
 }
 
 type CreemAdaptor struct {
@@ -311,7 +313,11 @@ func handleCheckoutCompleted(c *gin.Context, event *CreemWebhookEvent) {
 	// Try complete subscription order first
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
-	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(event), model.PaymentProviderCreem, ""); err == nil {
+	units := event.Object.Units
+	if units == 0 { // Older checkouts omitted units for a single product.
+		units = 1
+	}
+	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(event), model.PaymentProviderCreem, "", units); err == nil {
 		logger.LogInfo(c.Request.Context(), common.LogText("Creem subscription order processed trade_no=%s creem_order_id=%s", referenceId, event.Object.Order.Id))
 		c.Status(http.StatusOK)
 		return
@@ -368,9 +374,11 @@ func handleCheckoutCompleted(c *gin.Context, event *CreemWebhookEvent) {
 }
 
 type CreemCheckoutRequest struct {
-	ProductId string `json:"product_id"`
-	RequestId string `json:"request_id"`
-	Customer  struct {
+	Units      int    `json:"units,omitempty"`
+	SuccessURL string `json:"success_url,omitempty"`
+	ProductId  string `json:"product_id"`
+	RequestId  string `json:"request_id"`
+	Customer   struct {
 		Email string `json:"email"`
 	} `json:"customer"`
 	Metadata map[string]string `json:"metadata,omitempty"`
@@ -395,8 +403,10 @@ func genCreemLink(ctx context.Context, referenceId string, product *CreemProduct
 
 	// 构建请求数据，确保包含用户邮箱
 	requestData := CreemCheckoutRequest{
-		ProductId: product.ProductId,
-		RequestId: referenceId, // 这个作为订单ID传递给Creem
+		Units:      product.Units,
+		SuccessURL: product.SuccessURL,
+		ProductId:  product.ProductId,
+		RequestId:  referenceId, // 这个作为订单ID传递给Creem
 		Customer: struct {
 			Email string `json:"email"`
 		}{

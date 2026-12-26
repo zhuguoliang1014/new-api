@@ -183,7 +183,7 @@ func completeChainSubscriptionTx(tx *gorm.DB, topUp *TopUp, chain ChainUSDTOrder
 	if err := lockForUpdate(tx).Select("id").Take(&user, order.UserId).Error; err != nil {
 		return "", "", err
 	}
-	subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
+	subscription, err := grantSubscriptionsTx(tx, order.UserId, plan, "order", order.Id, order.Quantity)
 	if err != nil {
 		return "", "", err
 	}
