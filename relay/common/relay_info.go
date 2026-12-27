@@ -147,6 +147,9 @@ type RelayInfo struct {
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
+	// Keep the reservation open for tasks that can still be repriced or refunded.
+	SubscriptionTaskPending       bool
+	SubscriptionRemainderCredited int
 	// SubscriptionUsesPlanRatio freezes the selected restricted plan's rate across retries.
 	SubscriptionUsesPlanRatio            bool
 	SubscriptionBillingRatio             float64

@@ -1682,7 +1682,7 @@ type SubscriptionPreConsumeRecord struct {
 	GroupBillingRule  string             `json:"group_billing_rule" gorm:"type:varchar(16)"`
 	GroupRates        map[string]float64 `json:"group_rates" gorm:"serializer:json;type:text"`
 	PurchaseUnitValue *float64           `json:"purchase_unit_value"`
-	Status            string             `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	Status            string             `json:"status" gorm:"type:varchar(32);index"` // reserved/settled/refunded; legacy consumed
 	CreatedAt         int64              `json:"created_at" gorm:"bigint"`
 	UpdatedAt         int64              `json:"updated_at" gorm:"bigint;index"`
 }
@@ -1934,7 +1934,7 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 				GroupRates:               groupRates,
 				PurchaseUnitValue:        returnValue.PurchaseUnitValue,
 				PurchaseBalanceUnitPrice: returnValue.PurchaseBalanceUnitPrice,
-				Status:                   "consumed",
+				Status:                   "reserved",
 			}
 			if err := tx.Create(record).Error; err != nil {
 				var dup SubscriptionPreConsumeRecord
@@ -2004,6 +2004,15 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 
 // RefundSubscriptionPreConsume is idempotent and refunds pre-consumed subscription quota by requestId.
 func RefundSubscriptionPreConsume(requestId string) error {
+	return RefundSubscriptionReservation(requestId, 0)
+}
+
+// RefundSubscriptionReservation releases additional reservations before making
+// the subscription eligible for a remainder transfer, in the same transaction.
+func RefundSubscriptionReservation(requestId string, extraReserved int) error {
+	if extraReserved < 0 {
+		return errors.New("negative subscription reservation")
+	}
 	if strings.TrimSpace(requestId) == "" {
 		return errors.New("requestId is empty")
 	}
@@ -2013,15 +2022,16 @@ func RefundSubscriptionPreConsume(requestId string) error {
 			Where("request_id = ?", requestId).First(&record).Error; err != nil {
 			return err
 		}
-		if record.Status == "refunded" {
+		if record.Status == "refunded" || record.Status == "settled" {
 			return nil
 		}
-		if record.PreConsumed <= 0 {
-			record.Status = "refunded"
-			return tx.Save(&record).Error
+		if record.PreConsumed < 0 || record.PreConsumed > math.MaxInt64-int64(extraReserved) {
+			return errors.New("invalid subscription reservation amount")
 		}
-		if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
-			return err
+		if amount := record.PreConsumed + int64(extraReserved); amount > 0 {
+			if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -amount); err != nil {
+				return err
+			}
 		}
 		record.Status = "refunded"
 		return tx.Save(&record).Error
@@ -2194,19 +2204,50 @@ func UpdateUserSubscriptionPriorities(userId int, items []SubscriptionPriorityIt
 // a positive delta that exceeds the remaining allowance fills the subscription
 // to AmountTotal and logs the uncovered part so subsequent requests do not keep
 // passing small pre-consumes on an unexhausted plan.
-func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied int64, err error) {
+func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (int64, error) {
+	settlement, err := SettleSubscriptionReservation("", userSubscriptionId, delta)
+	return settlement.Applied, err
+}
+
+// Keep the wallet transfer separate from the delta charged to the request.
+type SubscriptionSettlement struct {
+	Applied           int64
+	RemainderCredited int
+}
+
+// SettleSubscriptionReservation closes the hold together with the final charge.
+// An empty request ID applies only a delta (e.g. while a task is still running).
+func SettleSubscriptionReservation(requestID string, userSubscriptionId int, delta int64) (SubscriptionSettlement, error) {
 	if userSubscriptionId <= 0 {
-		return 0, errors.New("invalid userSubscriptionId")
+		return SubscriptionSettlement{}, errors.New("invalid userSubscriptionId")
 	}
-	if delta == 0 {
-		return 0, nil
+	if delta == 0 && requestID == "" {
+		return SubscriptionSettlement{}, nil
 	}
-	err = DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
+	var sub UserSubscription
+	var settlement SubscriptionSettlement
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if requestID != "" {
+			result := tx.Model(&SubscriptionPreConsumeRecord{}).
+				Where("request_id = ? AND user_subscription_id = ? AND status = ?", requestID, userSubscriptionId, "reserved").
+				Update("status", "settled")
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				if delta == 0 {
+					return nil // already closed or a task submitted before holds were tracked
+				}
+				return errors.New("subscription reservation is not open")
+			}
+		}
 		if err := lockForUpdate(tx).
 			Where("id = ?", userSubscriptionId).
 			First(&sub).Error; err != nil {
 			return err
+		}
+		if delta == 0 {
+			return nil
 		}
 		charge := delta
 		if charge > 0 {
@@ -2217,15 +2258,21 @@ func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied i
 			charge = min(charge, max(limit-max(sub.AmountUsed, 0), 0))
 		}
 		newUsed := max(sub.AmountUsed+charge, 0)
-		applied = newUsed - sub.AmountUsed
+		settlement.Applied = newUsed - sub.AmountUsed
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
 	})
 	if err != nil {
-		return 0, err
+		return SubscriptionSettlement{}, err
 	}
-	if delta > 0 && applied < delta {
-		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", userSubscriptionId, delta-applied))
+	if delta > 0 && settlement.Applied < delta {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", userSubscriptionId, delta-settlement.Applied))
 	}
-	return applied, nil
+	// A transfer is independent of the request charge. Failure must never
+	// retry the charge or prevent a later maintenance pass from succeeding.
+	settlement.RemainderCredited, err = sub.creditRemainderIfDue()
+	if err != nil {
+		common.SysError(common.LogText("subscription %d remainder processing failed: %v", sub.Id, err))
+	}
+	return settlement, nil
 }

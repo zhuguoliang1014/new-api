@@ -118,6 +118,17 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
+// Release the hold only once the final charge or refund has succeeded. A
+// failed refund must keep the pre-consumed amount out of remainder transfers.
+func closeTaskSubscriptionReservation(task *model.Task) {
+	if !taskIsSubscription(task) || task.PrivateData.WalletRequestID == "" {
+		return
+	}
+	if _, err := model.SettleSubscriptionReservation(task.PrivateData.WalletRequestID, task.PrivateData.SubscriptionId, 0); err != nil {
+		common.SysError(common.LogText("failed to close subscription reservation for task %s: %v", task.TaskID, err))
+	}
+}
+
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
@@ -320,6 +331,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task quota failed, task %s: %s", task.TaskID, err.Error()))
 	}
+	closeTaskSubscriptionReservation(task)
 	return true
 }
 

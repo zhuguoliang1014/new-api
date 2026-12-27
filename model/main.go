@@ -372,6 +372,7 @@ func migrateDB() error {
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
+		&SubscriptionRemainderCredit{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
 		&OAuthSignupReward{},

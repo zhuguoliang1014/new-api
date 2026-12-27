@@ -37,6 +37,7 @@ import {
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { LogEventSummary } from '../log-event-summary'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 vi.mock('@lobehub/icons', () => ({}))
@@ -303,6 +304,37 @@ test.each([false, true])(
     ).toBeVisible()
   }
 )
+
+test('system logs show the exact subscription credit in the viewer language', async () => {
+  i18n.addResourceBundle('zh', 'translation', zh.translation)
+  const log = makeLog(
+    {
+      content_parts: [
+        {
+          key: 'The remaining {{quota}} from subscription #{{id}} was automatically added to your balance.',
+          params: { quota: '＄0.030002', id: 42 },
+        },
+      ],
+    },
+    4
+  )
+  render(
+    <I18nextProvider i18n={i18n}>
+      <UsageLogsProvider>
+        <LogEventSummary log={log} />
+      </UsageLogsProvider>
+    </I18nextProvider>
+  )
+  expect(
+    screen.getByText(
+      'The remaining ＄0.030002 from subscription #42 was automatically added to your balance.'
+    )
+  ).toBeVisible()
+  await act(() => i18n.changeLanguage('zh'))
+  expect(
+    screen.getByText('订阅 #42 的剩余额度 ＄0.030002 已自动转入你的余额。')
+  ).toBeVisible()
+})
 
 test('top-up content_parts render in the viewer language', async () => {
   i18n.addResourceBundle('zh', 'translation', {

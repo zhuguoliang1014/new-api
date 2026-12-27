@@ -22,8 +22,9 @@ import (
 func setupSubscriptionSettleTables(t *testing.T) {
 	t.Helper()
 	truncate(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}, &model.SubscriptionRemainderCredit{}))
 	t.Cleanup(func() {
+		model.DB.Exec("DELETE FROM subscription_remainder_credits")
 		model.DB.Exec("DELETE FROM subscription_pre_consume_records")
 		model.DB.Exec("DELETE FROM subscription_plans")
 		_ = model.PurgeSubscriptionPlanCache()
@@ -270,4 +271,131 @@ func TestRecalculateTaskQuota_SubscriptionOverrunCapsPlan(t *testing.T) {
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeConsume, log.Type)
 	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+}
+
+func TestSubscriptionRemainderAfterSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		pre, actual int
+		async, fail bool
+		retryRefund bool
+	}{
+		{name: "exact", pre: 60_000, actual: 60_000},
+		{name: "extra charge", pre: 10_000, actual: 60_000},
+		{name: "partial refund", pre: 70_000, actual: 60_000},
+		{name: "async success", pre: 60_000, actual: 60_000, async: true},
+		{name: "async failure", pre: 60_000, async: true, fail: true},
+		{name: "async refund retry", pre: 60_000, async: true, fail: true, retryRefund: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupSubscriptionSettleTables(t)
+			const id, total, remaining = 905, 5_000_000, 75_001
+			seedUser(t, id, 100)
+			seedToken(t, id, id, "remainder-token", 100_000)
+			sub := seedSubscriptionPlanAndInstance(t, id, total, total-remaining, false, time.Hour)
+			c := newBillingTestContext(t)
+			info := &relaycommon.RelayInfo{
+				UserId: id, TokenId: id, TokenKey: "remainder-token", RequestId: "remainder-settle", UsingGroup: model.DefaultSubscriptionGroup,
+				UserSetting: dto.UserSetting{BillingPreference: "subscription_first", QuotaWarningEnabled: common.GetPointer(false)},
+			}
+			require.Nil(t, PreConsumeBilling(c, tc.pre, info))
+			require.Equal(t, sub.Id, info.SubscriptionId)
+			require.NoError(t, model.ProcessSubscriptionRemainders(1))
+			assert.Equal(t, 100, getUserQuota(t, id), "no transfer while a request can be refunded")
+			if tc.async {
+				info.SubscriptionTaskPending = true
+				require.NoError(t, SettleBilling(c, info, tc.pre))
+				require.NoError(t, model.ProcessSubscriptionRemainders(1))
+				assert.Equal(t, 100, getUserQuota(t, id), "task submission is not terminal")
+				seedChannel(t, id)
+				task := makeTask(id, id, tc.pre, id, BillingSourceSubscription, sub.Id)
+				task.PrivateData.WalletRequestID = info.RequestId
+				task.PrivateData.BillingContext.PerCallBilling = true
+				task.Status = model.TaskStatusSuccess
+				if tc.fail {
+					task.Status = model.TaskStatusFailure
+				}
+				require.NoError(t, model.DB.Create(task).Error)
+				if tc.retryRefund {
+					require.NoError(t, model.DB.Exec(`CREATE TRIGGER block_subscription_refund BEFORE UPDATE OF amount_used ON user_subscriptions
+						WHEN NEW.amount_used < OLD.amount_used BEGIN SELECT RAISE(ABORT, 'refund failed'); END`).Error)
+					t.Cleanup(func() { model.DB.Exec("DROP TRIGGER IF EXISTS block_subscription_refund") })
+				}
+				finalizeTerminalTask(t.Context(), &mockAdaptor{}, task, &relaycommon.TaskInfo{Status: string(task.Status)})
+				if tc.retryRefund {
+					require.Equal(t, tc.pre, task.Quota)
+					require.NoError(t, model.ProcessSubscriptionRemainders(1))
+					require.Equal(t, 100, getUserQuota(t, id), "a failed refund still blocks the transfer")
+					require.NoError(t, model.DB.Exec("DROP TRIGGER block_subscription_refund").Error)
+					require.True(t, RefundTaskQuota(t.Context(), task, "retry"))
+					var record model.SubscriptionPreConsumeRecord
+					require.NoError(t, model.DB.Where("request_id = ?", info.RequestId).First(&record).Error)
+					assert.Equal(t, "settled", record.Status)
+				}
+			} else {
+				require.NoError(t, SettleBilling(c, info, tc.actual))
+				require.NoError(t, info.Billing.Settle(tc.actual))
+				assert.EqualValues(t, tc.actual-tc.pre, info.SubscriptionPostDelta)
+				other := model.NewLogOther()
+				appendBillingInfo(info, other)
+				assert.EqualValues(t, tc.actual, other.Snapshot()["subscription_consumed"])
+				assert.EqualValues(t, 0, other.Snapshot()["subscription_remain"])
+			}
+			if tc.fail {
+				assert.EqualValues(t, total-remaining, getSubscriptionUsed(t, sub.Id))
+				assert.Equal(t, 100, getUserQuota(t, id))
+			} else {
+				assert.EqualValues(t, total, getSubscriptionUsed(t, sub.Id))
+				assert.Equal(t, 15_101, getUserQuota(t, id))
+			}
+			assert.Equal(t, 100_000-tc.actual, getTokenRemainQuota(t, id))
+			require.NoError(t, model.ProcessSubscriptionRemainders(1))
+			logs, count, err := model.GetUserLogs(id, model.LogFilter{Type: model.LogTypeSystem}, 0, 10)
+			require.NoError(t, err)
+			if tc.fail {
+				assert.Zero(t, count)
+				return
+			}
+			require.EqualValues(t, 1, count)
+			require.Len(t, logs, 1)
+			assert.Contains(t, logs[0].Content, "0.030002")
+			assert.Contains(t, logs[0].Other, `"content_parts"`)
+			assert.Contains(t, logs[0].Other, `"credited_quota":15001`)
+			assert.Zero(t, logs[0].Quota, "the transfer is not another usage charge")
+		})
+	}
+}
+
+func TestSubscriptionRemainderWaitsForOtherReservations(t *testing.T) {
+	setupSubscriptionSettleTables(t)
+	const id, total = 906, 5_000_000
+	seedUser(t, id, 0)
+	sub := seedSubscriptionPlanAndInstance(t, id, total, total-80_000, false, time.Hour)
+	const group = model.DefaultSubscriptionGroup
+	_, err := model.PreConsumeUserSubscription("first", id, group, 0, 20_000, 0)
+	require.NoError(t, err)
+	_, err = model.PreConsumeUserSubscription("second", id, group, 0, 10_000, 0)
+	require.NoError(t, err)
+	require.NoError(t, model.PostConsumeUserSubscriptionDelta(sub.Id, 30_000))
+	_, err = model.SettleSubscriptionReservation("first", sub.Id, 0)
+	require.NoError(t, err)
+	require.NoError(t, model.ProcessSubscriptionRemainders(1))
+	assert.Zero(t, getUserQuota(t, id), "another request can still refund its reservation")
+	for range 2 {
+		require.NoError(t, model.RefundSubscriptionReservation("second", 30_000))
+	}
+	require.NoError(t, model.ProcessSubscriptionRemainders(1))
+	assert.EqualValues(t, total-60_000, getSubscriptionUsed(t, sub.Id))
+	assert.Zero(t, getUserQuota(t, id))
+
+	// A new charge can use the refunded points. A late refund of a settled
+	// request must not reopen the exhausted plan or create another transfer.
+	_, err = model.PreConsumeUserSubscription("third", id, group, 0, 40_000, 0)
+	require.NoError(t, err)
+	_, err = model.SettleSubscriptionReservation("third", sub.Id, 0)
+	require.NoError(t, err)
+	require.NoError(t, model.RefundSubscriptionPreConsume("first"))
+	require.NoError(t, model.ProcessSubscriptionRemainders(1))
+	assert.EqualValues(t, total, getSubscriptionUsed(t, sub.Id))
+	assert.Equal(t, 20_000, getUserQuota(t, id))
 }

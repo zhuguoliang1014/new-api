@@ -681,3 +681,142 @@ func TestSubscriptionReservationPricingMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionRemainderDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := map[string]string{"sqlite": "local", "mysql": os.Getenv("TEST_MYSQL_DSN"), "postgres": os.Getenv("TEST_POSTGRES_DSN")}[dialect]
+			if dsn == "" {
+				t.Skip("isolated test database not configured")
+			}
+			oldPath, oldDB, oldLog := common.SQLitePath, DB, LOG_DB
+			oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			oldUnit := common.QuotaPerUnit
+			common.SQLitePath = filepath.Join(t.TempDir(), "remainder.db")
+			common.QuotaPerUnit = 500_000
+			t.Cleanup(func() {
+				common.SQLitePath, DB, LOG_DB = oldPath, oldDB, oldLog
+				common.QuotaPerUnit = oldUnit
+				common.SetDatabaseTypes(oldMainType, oldLogType)
+				initCol()
+			})
+			t.Setenv("REMAINDER_TEST_DSN", dsn)
+			db, kind, err := chooseDB("REMAINDER_TEST_DSN", false)
+			require.NoError(t, err)
+			require.Equal(t, dialect, string(kind))
+			DB, LOG_DB = db, db
+			common.SetDatabaseTypes(kind, kind)
+			initCol()
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+			sqlDB.SetMaxOpenConns(4)
+			versionSQL := "SELECT version()"
+			if dialect == "sqlite" {
+				versionSQL = "SELECT sqlite_version()"
+				sqlDB.SetMaxOpenConns(1)
+			}
+			var version string
+			require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+			t.Logf("%s version: %s", dialect, version)
+			tables := []any{&User{}, &UserSubscription{}, &SubscriptionPreConsumeRecord{}, &Log{}, &SubscriptionRemainderCredit{}}
+			for _, table := range tables {
+				require.False(t, db.Migrator().HasTable(table), "use a fresh, isolated test database")
+			}
+			useUserCacheMiniRedis(t)
+			now := GetDBTimestamp()
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+					t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
+					if upgrade {
+						// The previous schema differs only by the absence of the receipt table.
+						require.NoError(t, db.AutoMigrate(tables[:4]...))
+						require.NoError(t, db.Create(&SubscriptionPreConsumeRecord{RequestId: "old", Status: "consumed", PreConsumed: 123}).Error)
+					}
+					for range 2 {
+						require.NoError(t, db.AutoMigrate(tables...))
+					}
+					assert.True(t, db.Migrator().HasIndex(&SubscriptionRemainderCredit{}, "LogPending"))
+					if !upgrade {
+						return
+					}
+					var old SubscriptionPreConsumeRecord
+					require.NoError(t, db.Where("request_id = ?", "old").First(&old).Error)
+					assert.EqualValues(t, 123, old.PreConsumed)
+					require.Error(t, db.Create(&SubscriptionPreConsumeRecord{RequestId: "old"}).Error)
+					user := createReserveTestUser(t, 37)
+					require.NoError(t, populateUserCache(user))
+					newSub := func(total, used int64, status string) UserSubscription {
+						return UserSubscription{UserId: user.Id, AmountTotal: total, AmountUsed: used, StartTime: now - 60, EndTime: now + 3600, Status: status}
+					}
+					subs := []UserSubscription{
+						newSub(5_000_000, 4_975_000, "active"),   // 99.5%, exactly five cents
+						newSub(5_000_000, 4_974_999, "active"),   // still rounds to 99%
+						newSub(20_000_000, 19_950_000, "active"), // no sweeping ten cents or more
+						newSub(50_000, 49_999, "active"),         // single point
+						newSub(50_000, 50_000, "active"),
+						newSub(0, 10_000, "active"),
+						newSub(50_000, 49_999, "frozen"),
+						newSub(50_000, 49_999, "cancelled"),
+						newSub(50_000, 49_999, "active"),
+						newSub(50_000, 49_999, "active"),
+					}
+					subs[8].EndTime, subs[9].NextResetTime = now-1, now-1
+					require.NoError(t, db.Create(&subs).Error)
+					var group sync.WaitGroup
+					for range 2 {
+						group.Go(func() { assert.NoError(t, ProcessSubscriptionRemainders(1)) })
+					}
+					group.Wait()
+					assert.Equal(t, 25_038, getUserQuotaFromDB(t, user.Id))
+					cache, err := cacheGetUserBase(user.Id)
+					require.NoError(t, err)
+					assert.Equal(t, 25_038, cache.Quota)
+					for i, sub := range subs {
+						want := sub.AmountUsed
+						if i == 0 || i == 3 {
+							want = sub.AmountTotal
+						}
+						require.NoError(t, db.First(&sub, sub.Id).Error)
+						assert.Equal(t, want, sub.AmountUsed, "subscription %d", i)
+					}
+					logs, n, err := GetUserLogs(user.Id, LogFilter{Type: LogTypeSystem}, 0, 10)
+					require.NoError(t, err)
+					assert.EqualValues(t, 2, n)
+					require.Len(t, logs, 2)
+					assert.NotEqual(t, logs[0].RequestId, logs[1].RequestId)
+
+					// When a balance cannot be increased, the subscription must keep all its points.
+					tail := newSub(50_000, 49_990, "active")
+					require.NoError(t, db.Create(&tail).Error)
+					require.NoError(t, db.Model(&user).Update("quota", common.MaxWalletQuota).Error)
+					require.ErrorIs(t, ProcessSubscriptionRemainders(2), ErrTopUpQuotaLimitExceeded)
+					require.NoError(t, db.First(&tail, tail.Id).Error)
+					assert.EqualValues(t, 49_990, tail.AmountUsed)
+					assert.Equal(t, common.MaxWalletQuota, getUserQuotaFromDB(t, user.Id))
+					require.NoError(t, db.Model(&user).Update("quota", 25_038).Error)
+
+					// A failed independent log write is retried without replaying the transfer.
+					separate, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+					require.NoError(t, err)
+					logConn, err := separate.DB()
+					require.NoError(t, err)
+					logConn.SetMaxOpenConns(1)
+					LOG_DB = separate
+					common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+					t.Cleanup(func() { LOG_DB = db; common.SetLogDatabaseType(kind); require.NoError(t, logConn.Close()) })
+					require.Error(t, ProcessSubscriptionRemainders(2), "log database not yet migrated")
+					assert.Equal(t, 25_048, getUserQuotaFromDB(t, user.Id))
+					require.NoError(t, separate.AutoMigrate(&Log{}))
+					require.NoError(t, ProcessSubscriptionRemainders(2))
+					require.NoError(t, db.Model(&SubscriptionRemainderCredit{}).Where("user_subscription_id = ?", tail.Id).Update("log_pending", true).Error)
+					require.NoError(t, ProcessSubscriptionRemainders(2))
+					_, n, err = GetUserLogs(user.Id, LogFilter{Type: LogTypeSystem}, 0, 10)
+					require.NoError(t, err)
+					assert.EqualValues(t, 1, n)
+					assert.Equal(t, 25_048, getUserQuotaFromDB(t, user.Id))
+				})
+			}
+		})
+	}
+}

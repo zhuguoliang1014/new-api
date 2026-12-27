@@ -553,7 +553,7 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 
 		userSetting := relayInfo.UserSetting
 		usedBefore := relayInfo.SubscriptionAmountUsedAfterPreConsume - relayInfo.SubscriptionPreConsumed
-		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
+		usedAfter := relayInfo.SubscriptionUsedAfterSettlement()
 		remaining := relayInfo.SubscriptionAmountTotal - usedAfter
 		if !quotaReminderDue(userSetting, relayInfo.SubscriptionAmountTotal-usedBefore, remaining) {
 			return

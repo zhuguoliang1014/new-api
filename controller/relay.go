@@ -855,6 +855,7 @@ func executeTaskSubmissionWith(
 	stage = "settle"
 	diagnostics.durable(task)
 	diagnostics.settleStart(task, result.Quota)
+	relayInfo.SubscriptionTaskPending = !immediateTerminal
 
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 		common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))

@@ -101,6 +101,9 @@ func runSubscriptionQuotaResetOnce() {
 			break
 		}
 	}
+	if err := model.ProcessSubscriptionRemainders(subscriptionResetBatchSize); err != nil {
+		logger.LogWarn(ctx, common.LogText("subscription remainder processing failed: %v", err))
+	}
 	lastCleanup := time.Unix(subscriptionCleanupLast.Load(), 0)
 	if time.Since(lastCleanup) >= subscriptionCleanupInterval {
 		if _, err := model.CleanupSubscriptionPreConsumeRecords(7 * 24 * 3600); err == nil {

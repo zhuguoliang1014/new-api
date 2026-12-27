@@ -26,3 +26,12 @@ type BillingSettler interface {
 	// （例如任务重试换到更贵的渠道）：钱包余额不足时返回额度不足，不记为欠费。
 	ReserveBeforeSubmit(targetQuota int) error
 }
+
+// SubscriptionUsedAfterSettlement includes points transferred to the wallet
+// without attributing them to the model request.
+func (info *RelayInfo) SubscriptionUsedAfterSettlement() int64 {
+	if info.SubscriptionRemainderCredited > 0 {
+		return info.SubscriptionAmountTotal
+	}
+	return info.SubscriptionAmountUsedAfterPreConsume + info.SubscriptionPostDelta
+}

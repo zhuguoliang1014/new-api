@@ -178,7 +178,7 @@ it('switches frozen status, summary and freeze date labels to Chinese', async ()
 
   const dialog = within(screen.getByRole('dialog'))
   expect(await dialog.findByText('已冻结')).toBeVisible()
-  expect(dialog.getByText('1 已冻结')).toBeVisible()
+  expect(dialog.getByText('1 个已冻结')).toBeVisible()
   expect(dialog.getByText(/冻结于/)).toHaveTextContent(
     new Date(frozenAt * 1000).toLocaleDateString('zh')
   )
