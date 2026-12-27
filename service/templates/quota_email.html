@@ -1,0 +1,17 @@
+{{define "mobileStyles"}}.hero-pad h1{font-size:23px!important;}.quota-amount{font-size:30px!important;}{{end}}
+{{define "preview"}}{{index .Text "amount_label"}} {{.Remaining}} · {{index .Text "intro"}}{{end}}
+{{define "content" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff8ed;border:1px solid #f1dfba;border-radius:10px;table-layout:fixed;">
+  <tr><td class="balance-pad" align="center" style="padding:22px;">
+    <p style="margin:0 0 8px;color:#805a23;font-size:13px;line-height:20px;">{{index .Text "amount_label"}}</p>
+    <p class="quota-amount" style="margin:0;color:#855313;font-size:36px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;word-break:break-word;">{{.Remaining}}</p>
+    <p style="margin:10px 0 0;color:#816c4d;font-size:12px;line-height:20px;">{{index .Text "snapshot_note"}}</p>
+  </td></tr>
+</table>
+{{- end}}
+{{define "note" -}}
+{{if .AccountURL}}<p style="margin:14px 0 0;color:#637469;font-size:12px;line-height:20px;text-align:center;">
+  {{index .Text "link_fallback"}}<br>
+  <a href="{{.AccountURL}}" style="color:{{.Color}};word-break:break-all;">{{.AccountURL}}</a>
+</p>{{end}}
+{{- end}}

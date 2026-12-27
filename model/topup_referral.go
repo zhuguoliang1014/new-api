@@ -76,7 +76,13 @@ func creditPaymentReferralTx(tx *gorm.DB, topUp *TopUp) error {
 	if result.RowsAffected == 0 {
 		return nil
 	}
-	return tx.Model(topUp).Updates(map[string]any{
+	if err := tx.Model(topUp).Updates(map[string]any{
 		"referral_user_id": buyer.InviterId, "referral_quota": reward, "referral_percent": percent,
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	queueCustomerEventTx(tx, buyer.InviterId, topUp.TradeNo, WalletCreditEmailSnapshot{
+		Kind: EmailReferralCredited, Amount: walletCreditEmailAmount(reward),
+	})
+	return nil
 }

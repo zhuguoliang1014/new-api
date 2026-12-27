@@ -2,9 +2,7 @@ package service
 
 import (
 	"bytes"
-	_ "embed"
 	"errors"
-	"html/template"
 	"net/url"
 	"sync"
 	"time"
@@ -15,16 +13,12 @@ import (
 	"gorm.io/gorm"
 )
 
-//go:embed templates/wallet_credit_email.html
-var walletCreditEmailHTML string
-
-var walletCreditTemplate = template.Must(template.New("wallet_credit_email").Parse(walletCreditEmailHTML))
 var walletCreditEmailOnce sync.Once
 
 type walletCreditEmailView struct {
-	Snapshot                                                      model.WalletCreditEmailSnapshot
-	Text                                                          map[string]string
-	Color, Dark, Light, AccountURL, GrantedAt, ExpiresAt, Subject string
+	walletEmailView
+	Snapshot                    model.WalletCreditEmailSnapshot
+	Light, GrantedAt, ExpiresAt string
 }
 
 func RenderWalletCreditEmail(snapshot model.WalletCreditEmailSnapshot) (string, string, error) {
@@ -36,21 +30,28 @@ func RenderWalletCreditEmail(snapshot model.WalletCreditEmailSnapshot) (string, 
 		return "", "", errors.New("invalid wallet credit mail site URL")
 	}
 	account.Path, account.RawQuery, account.Fragment = "/dashboard", "", ""
-	text := make(map[string]string)
-	for _, key := range []string{"html_lang", "account_notice", "greeting", "total", "permanent", "temporary", "payment_amount", "reference", "granted_at", "expiry", "validity", "expiry_note", "source", "admin", "type", "permanent_valid", "temporary_valid", "notice_topup", "notice_permanent", "notice_temporary", "button_topup", "button_permanent", "button_temporary", "snapshot_note", "footer", "support", "account_service"} {
+	view := walletCreditEmailView{
+		walletEmailView: newWalletEmailView(snapshot.Language, snapshot.SystemName),
+		Snapshot:        snapshot,
+		Light:           "#edf8f1",
+	}
+	view.AccountURL = account.String()
+	view.BadgeIcon = "✓"
+	text := view.Text
+	for _, key := range []string{"greeting", "total", "permanent", "temporary", "payment_amount", "reference", "granted_at", "expiry", "validity", "expiry_note", "source", "admin", "type", "permanent_valid", "temporary_valid", "notice_topup", "notice_permanent", "notice_temporary", "snapshot_note", "support"} {
 		text[key] = i18n.Translate(snapshot.Language, "wallet_credit_email."+key, map[string]any{"SystemName": snapshot.SystemName})
 	}
 	for _, key := range []string{"title", "intro", "badge", "amount_label"} {
 		text[key] = i18n.Translate(snapshot.Language, "wallet_credit_email."+snapshot.Kind+"_"+key)
 	}
-	location := time.FixedZone("UTC+8", 8*60*60)
-	view := walletCreditEmailView{Snapshot: snapshot, Text: text, Color: "#14804a", Dark: "#10663c", Light: "#edf8f1", AccountURL: account.String(), GrantedAt: time.Unix(snapshot.GrantedAt, 0).In(location).Format("2006-01-02 15:04") + " (UTC+8)"}
+	text["button"] = i18n.Translate(snapshot.Language, "wallet_credit_email.button_"+snapshot.Kind)
+	view.GrantedAt = emailTime(snapshot.GrantedAt)
 	if snapshot.Kind == "permanent" {
 		view.Color, view.Dark, view.Light = "#117b76", "#0f625e", "#eef8f6"
 	}
 	if snapshot.Kind == "temporary" {
 		view.Color, view.Dark, view.Light = "#a36717", "#855313", "#fff7e9"
-		view.ExpiresAt = time.Unix(snapshot.ExpiresAt, 0).In(location).Format("2006-01-02 15:04") + " (UTC+8)"
+		view.ExpiresAt = emailTime(snapshot.ExpiresAt)
 	}
 	view.Subject = i18n.Translate(snapshot.Language, "wallet_credit_email.subject", map[string]any{"SystemName": snapshot.SystemName, "Title": text["title"], "Amount": snapshot.Amount})
 	var body bytes.Buffer
@@ -61,6 +62,7 @@ func RenderWalletCreditEmail(snapshot model.WalletCreditEmailSnapshot) (string, 
 }
 
 func ProcessWalletCreditEmails() error {
+	var nextSend time.Time
 	for range 20 {
 		entries, err := model.ClaimWalletCreditEmails(common.EmailProviderName(), 1)
 		if err != nil {
@@ -70,6 +72,12 @@ func ProcessWalletCreditEmails() error {
 			break
 		}
 		entry := entries[0]
+		// Leave room for interactive verification mail during a burst of
+		// scheduled reminders. Check eligibility after waiting, not before.
+		if entry.Provider == "resend" {
+			time.Sleep(time.Until(nextSend))
+			nextSend = time.Now().Add(time.Second)
+		}
 		outcome := deliverWalletCreditEmail(entry)
 		if err := model.FinishWalletCreditEmail(entry, outcome); err != nil {
 			return err
@@ -90,7 +98,11 @@ func deliverWalletCreditEmail(entry model.WalletCreditEmail) string {
 	if err != nil {
 		return "retry"
 	}
-	if user.Status != common.UserStatusEnabled || model.NormalizeEmail(user.Email) != model.NormalizeEmail(snapshot.Recipient) {
+	eligible, err := snapshot.PrepareForDelivery(user)
+	if err != nil {
+		return "retry"
+	}
+	if !eligible {
 		return "skipped"
 	}
 	subject, body := entry.Subject, entry.HTML
@@ -98,7 +110,12 @@ func deliverWalletCreditEmail(entry model.WalletCreditEmail) string {
 		// Older snapshots may carry an empty or English UI language. Keep any
 		// already-rendered payload unchanged for idempotent delivery retries.
 		snapshot.Language = EmailLanguage
-		subject, body, err = RenderWalletCreditEmail(snapshot)
+		switch snapshot.Kind {
+		case "topup", "permanent", "temporary":
+			subject, body, err = RenderWalletCreditEmail(snapshot)
+		default:
+			subject, body, err = renderCustomerEmail(snapshot)
+		}
 		if err != nil {
 			return "failed"
 		}
@@ -131,7 +148,14 @@ func StartWalletCreditEmailTask() {
 		go func() {
 			ticker := time.NewTicker(10 * time.Second)
 			defer ticker.Stop()
+			var nextCheck time.Time
 			for {
+				if time.Now().After(nextCheck) {
+					if err := model.QueueUpcomingExpiryEmails(); err != nil {
+						common.SysError("customer expiry reminder scan failed")
+					}
+					nextCheck = time.Now().Add(time.Minute)
+				}
 				if err := ProcessWalletCreditEmails(); err != nil {
 					common.SysError("wallet credit email worker failed")
 				}

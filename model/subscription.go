@@ -757,6 +757,12 @@ func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, sourc
 	if err := tx.CreateInBatches(&subs, 25).Error; err != nil {
 		return nil, err
 	}
+	if orderId > 0 {
+		queueCustomerEventTx(tx, userId, strconv.Itoa(orderId), WalletCreditEmailSnapshot{
+			Kind: EmailSubscriptionPurchased, PlanTitle: plan.Title, PlanID: plan.Id,
+			Quantity: quantity, GrantedAt: nowUnix, ExpiresAt: endUnix,
+		})
+	}
 	return &subs[0], nil
 }
 
@@ -1580,6 +1586,12 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 	for userId := range userIds {
 		cacheGroup := ""
 		err := DB.Transaction(func(tx *gorm.DB) error {
+			// The update covers all due copies for this user, including any
+			// outside the discovery batch. Only notify recent transitions.
+			var ending []UserSubscription
+			if err := lockForUpdate(tx).Where("user_id = ? AND status = ? AND end_time > ? AND end_time <= ?", userId, "active", now-noticeMaxLag, now).Find(&ending).Error; err != nil {
+				return err
+			}
 			res := tx.Model(&UserSubscription{}).
 				Where("user_id = ? AND status = ? AND end_time > 0 AND end_time <= ?", userId, "active", now).
 				Updates(map[string]any{
@@ -1590,6 +1602,10 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 				return res.Error
 			}
 			expiredCount += int(res.RowsAffected)
+			for i := range ending {
+				sub := &ending[i]
+				queueCustomerEventTx(tx, userId, subscriptionNoticeKey(sub, sub.EndTime), subscriptionNotice(tx, EmailSubscriptionExpired, sub))
+			}
 
 			// If there's an active upgraded subscription, keep current group.
 			var activeSub UserSubscription
@@ -1725,7 +1741,15 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	sub.AmountUsed = 0
 	sub.LastResetTime = base.Unix()
 	sub.NextResetTime = next
-	return tx.Save(sub).Error
+	if err := tx.Save(sub).Error; err != nil {
+		return err
+	}
+	if sub.AmountTotal > 0 && sub.EndTime > now && sub.LastResetTime > now-noticeMaxLag {
+		queueCustomerEventTx(tx, sub.UserId, subscriptionNoticeKey(sub, sub.LastResetTime), WalletCreditEmailSnapshot{
+			Kind: EmailSubscriptionReset, PlanID: sub.PlanId, PlanTitle: plan.Title, GrantedAt: sub.LastResetTime,
+		})
+	}
+	return nil
 }
 
 // PreConsumeUserSubscription pre-consumes from any active subscription total quota.

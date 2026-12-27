@@ -888,15 +888,16 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	newUser := *user
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
 	}
 	// Updates(struct) ignores zero values. Match that behavior when deciding
 	// whether this request actually changes authentication-sensitive state;
 	// partial self-profile updates intentionally leave role/status/group empty.
+	statusChanged := newUser.Status != 0 && current.Status != newUser.Status
 	authChanged := (updatePassword && current.Password != newUser.Password) ||
 		(newUser.Role != 0 && current.Role != newUser.Role) ||
-		(newUser.Status != 0 && current.Status != newUser.Status) ||
+		statusChanged ||
 		(newUser.Group != "" && current.Group != newUser.Group)
 	if authChanged {
 		newUser.AuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
@@ -918,7 +919,13 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	).Updates(newUser).Error; err != nil {
 		return err
 	}
-	return tx.First(user, user.Id).Error
+	if err = tx.First(user, user.Id).Error; err != nil {
+		return err
+	}
+	if statusChanged {
+		queueAccountStatusEmailTx(tx, user)
+	}
+	return nil
 }
 
 func (user *User) Edit(updatePassword bool) error {

@@ -329,3 +329,33 @@ func TestWalletCreditEmailSMTPRetainsUncertainDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomerEmailDeliveryAfterAccountStatusChanges(t *testing.T) {
+	user := setupWalletCreditEmailTest(t)
+	require.NoError(t, model.DB.First(user, user.Id).Error)
+	var subjects []string
+	http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+		var mail struct{ Subject, HTML string }
+		require.NoError(t, common.DecodeJson(request.Body, &mail))
+		assert.NotEmpty(t, request.Header.Get("Idempotency-Key"))
+		assert.Contains(t, mail.HTML, `lang="zh-CN"`)
+		assert.NotContains(t, mail.HTML, "receiver@example.com")
+		assert.NotContains(t, mail.HTML, "auth_version")
+		subjects = append(subjects, mail.Subject)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"sent"}`))}, nil
+	})
+	setStatus := func(status int) {
+		t.Helper()
+		user.Status = status
+		require.NoError(t, user.Update(false))
+	}
+	setStatus(common.UserStatusDisabled)
+	setStatus(common.UserStatusDisabled)
+	require.NoError(t, service.ProcessWalletCreditEmails())
+	setStatus(common.UserStatusEnabled)
+	setStatus(common.UserStatusDisabled)
+	setStatus(common.UserStatusEnabled)
+	require.NoError(t, service.ProcessWalletCreditEmails())
+	require.NoError(t, service.ProcessWalletCreditEmails())
+	assert.Equal(t, []string{"[AI Proxy] 您的账户已停用", "[AI Proxy] 您的账户已恢复使用"}, subjects)
+}

@@ -200,3 +200,114 @@ func TestNotificationLanguageOnlyForcesChineseForEmail(t *testing.T) {
 		assert.Equal(t, "en", notificationLanguage(dto.UserSetting{NotifyType: channel, Language: "en"}))
 	}
 }
+
+func TestQuotaReminderEmail(t *testing.T) {
+	previousName, previousAddress := common.SystemName, system_setting.ServerAddress
+	t.Cleanup(func() { common.SystemName, system_setting.ServerAddress = previousName, previousAddress })
+	common.SystemName, system_setting.ServerAddress = "AiProxy", "https://example.com/"
+
+	for _, tc := range []struct {
+		channel, titleKey, remaining, subject, label, button string
+	}{
+		{"", i18n.MsgNotifySubscriptionQuotaLowTitle, "＄0.000000", "[AiProxy] 您的订阅额度即将用尽", "剩余订阅额度", "查看订阅与余额"},
+		{dto.NotifyTypeEmail, i18n.MsgNotifyQuotaLowTitle, "¥1.234567", "[AiProxy] 您的额度即将用尽", "钱包余额", "前往钱包充值"},
+	} {
+		t.Run(tc.titleKey, func(t *testing.T) {
+			setting := dto.UserSetting{NotifyType: tc.channel, Language: "en"}
+			notice, err := quotaReminderNotification(setting, tc.titleKey, tc.remaining)
+			require.NoError(t, err)
+			assert.Equal(t, dto.NotifyTypeQuotaExceed, notice.Type)
+			assert.Equal(t, tc.subject, notice.Title)
+			for _, want := range []string{`<html lang="zh-CN">`, "<title>" + tc.subject + "</title>", "账户通知", "<h1", tc.label, tc.remaining, tc.button, "本邮件由 AiProxy 自动发送"} {
+				assert.Contains(t, notice.Content, want)
+			}
+			assert.Equal(t, 2, strings.Count(notice.Content, `href="https://example.com/wallet"`))
+			assert.Contains(t, notice.Content, `>https://example.com/wallet</a>`)
+			assert.NotContains(t, notice.Content, "充值成功")
+			assert.NotContains(t, notice.Content, "quota_email.")
+			assert.NotContains(t, notice.Content, "ZgotmplZ")
+		})
+	}
+}
+
+func TestQuotaReminderEmailEscapesTextAndOmitsInvalidLinks(t *testing.T) {
+	previousName, previousAddress := common.SystemName, system_setting.ServerAddress
+	t.Cleanup(func() { common.SystemName, system_setting.ServerAddress = previousName, previousAddress })
+	common.SystemName = "<Brand>\r\nNotice"
+	for _, address := range []string{"", "javascript:alert(1)", "https://user@example.com"} {
+		system_setting.ServerAddress = address
+		notice, err := quotaReminderNotification(dto.UserSetting{}, i18n.MsgNotifyQuotaLowTitle, "<b>1.000000")
+		require.NoError(t, err)
+		assert.NotContains(t, notice.Title, "\r")
+		assert.NotContains(t, notice.Title, "\n")
+		assert.Contains(t, notice.Content, "&lt;Brand&gt;")
+		assert.Contains(t, notice.Content, "&lt;b&gt;1.000000")
+		assert.NotContains(t, notice.Content, "href=")
+		assert.NotContains(t, notice.Content, "复制下方链接")
+	}
+}
+
+func TestQuotaReminderNonEmailPayloads(t *testing.T) {
+	previousAddress := system_setting.ServerAddress
+	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
+	system_setting.ServerAddress = "https://example.com"
+	const title, remaining, link = "Your subscription quota is running low", "$2.50", "https://example.com/wallet"
+	for _, tc := range []struct {
+		channel, content string
+		values           []any
+	}{
+		{dto.NotifyTypeBark, title + ", remaining quota: $2.50. Please top up soon", []any{title, remaining}},
+		{dto.NotifyTypeGotify, title + ". Your remaining quota is $2.50. Please top up soon.", []any{title, remaining}},
+		{dto.NotifyTypeWebhook, title + ". Your remaining quota is $2.50. Top up soon to keep using the service.<br/>Top-up link: <a href='" + link + "'>" + link + "</a>", []any{title, remaining, link, link}},
+	} {
+		t.Run(tc.channel, func(t *testing.T) {
+			notice, err := quotaReminderNotification(dto.UserSetting{NotifyType: tc.channel, Language: "en"}, i18n.MsgNotifySubscriptionQuotaLowTitle, remaining)
+			require.NoError(t, err)
+			assert.Equal(t, dto.NewNotify(dto.NotifyTypeQuotaExceed, title, tc.content, tc.values), notice)
+		})
+	}
+}
+
+func TestCustomerEmailTemplates(t *testing.T) {
+	for _, tc := range []struct {
+		kind, title, detail, path string
+	}{
+		{model.EmailSubscriptionPurchased, "订阅套餐购买成功", "购买份数", "/my-wallet?tab=subscription"},
+		{model.EmailSubscriptionExpiring, "订阅套餐即将到期", "到期时间", "/my-wallet?tab=subscription"},
+		{model.EmailSubscriptionExpired, "订阅套餐已到期", "到期时间", "/my-wallet?tab=subscription"},
+		{model.EmailSubscriptionReset, "订阅额度已重置", "重置时间", "/my-wallet?tab=subscription"},
+		{model.EmailGiftExpiring, "临时赠送额度即将过期", "$3.50", "/dashboard"},
+		{model.EmailReferralCredited, "邀请返利已到账", "待转额度", "/referrals"},
+		{model.EmailAccountDisabled, "您的账户已停用", "已停用", ""},
+		{model.EmailAccountEnabled, "您的账户已恢复使用", "已恢复", "/dashboard"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			snapshot := model.WalletCreditEmailSnapshot{Kind: tc.kind, SystemName: "AiProxy", SiteURL: "https://example.com/", Amount: "$3.50", PlanTitle: "<b>Plan</b>", Quantity: 2, GrantedAt: 1796365800, ExpiresAt: 1798957800}
+			for _, lang := range []string{"zh-CN", "zh-TW", "en"} {
+				snapshot.Language = lang
+				subject, html, err := renderCustomerEmail(snapshot)
+				require.NoError(t, err)
+				if lang == "zh-CN" {
+					assert.Equal(t, "[AiProxy] "+tc.title, subject)
+					assert.Contains(t, html, tc.detail)
+				}
+				assert.Contains(t, html, "<title>"+subject+"</title>")
+				assert.Contains(t, html, "(UTC&#43;8)")
+				assert.NotContains(t, html, "customer_email.")
+				assert.NotContains(t, html, "ZgotmplZ")
+				if tc.path == "" {
+					assert.NotContains(t, html, "href=")
+				} else {
+					assert.Contains(t, html, `href="https://example.com`+tc.path+`"`)
+				}
+				if strings.HasPrefix(tc.kind, "subscription_") {
+					assert.Contains(t, html, "&lt;b&gt;Plan&lt;/b&gt;")
+				}
+			}
+			snapshot.SiteURL = "javascript:alert(1)"
+			_, html, err := renderCustomerEmail(snapshot)
+			require.NoError(t, err)
+			assert.NotContains(t, html, "href=")
+		})
+	}
+}

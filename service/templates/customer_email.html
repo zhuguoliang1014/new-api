@@ -1,0 +1,17 @@
+{{define "mobileStyles"}}.hero-pad h1{font-size:23px!important;}.mail-highlight{font-size:24px!important;}.mail-detail{display:block!important;width:auto!important;padding:0!important;text-align:left!important;}.mail-detail-value{padding:4px 0 12px!important;}{{end}}
+{{define "preview"}}{{.Highlight}} · {{index .Text "intro"}}{{end}}
+{{define "content" -}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f9f8;border:1px solid #e2e8e4;border-radius:10px;table-layout:fixed;">
+  <tr><td class="balance-pad" style="padding:22px;">
+    <p style="margin:0 0 6px;color:#66766d;font-size:13px;line-height:20px;">{{.Label}}</p>
+    <p class="mail-highlight" style="margin:0;color:{{.Dark}};font-size:28px;line-height:1.35;font-weight:700;overflow-wrap:anywhere;word-break:break-word;">{{.Highlight}}</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;padding-top:12px;border-top:1px solid #e2e8e4;table-layout:fixed;">
+    {{range .Details}}<tr>
+      <td class="mail-detail" width="38%" style="padding:5px 0;color:#66766d;font-size:13px;line-height:20px;">{{.Label}}</td>
+      <td class="mail-detail mail-detail-value" align="right" style="padding:5px 0;color:#23382c;font-size:14px;line-height:20px;font-weight:600;">{{.Value}}</td>
+    </tr>{{end}}
+    </table>
+  </td></tr>
+</table>
+{{- end}}
+{{define "note"}}{{end}}

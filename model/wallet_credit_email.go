@@ -19,8 +19,8 @@ import (
 
 const WalletCreditEmailMaxAttempts = 8
 
-// WalletCreditEmail is an outbox entry committed with the wallet credit. Its
-// snapshot is immutable so retries cannot report a later account balance.
+// WalletCreditEmail is the shared customer mail outbox. The original table
+// and receipt format are retained so in-flight wallet credits survive upgrades.
 type WalletCreditEmail struct {
 	ID             int64  `gorm:"primaryKey"`
 	EventKey       string `gorm:"type:varchar(64);not null;uniqueIndex"`
@@ -53,6 +53,10 @@ type WalletCreditEmailSnapshot struct {
 	Reference     string `json:"reference,omitempty"`
 	GrantedAt     int64  `json:"granted_at"`
 	ExpiresAt     int64  `json:"expires_at,omitempty"`
+	PlanID        int    `json:"plan_id,omitempty"`
+	PlanTitle     string `json:"plan_title,omitempty"`
+	Quantity      int    `json:"quantity,omitempty"`
+	AuthVersion   int64  `json:"auth_version,omitempty"`
 }
 
 func walletCreditEmailAmount(quota int) string {
@@ -78,10 +82,6 @@ func enqueueWalletCreditEmailTx(tx *gorm.DB, user *User, amount int, key string,
 	if strings.TrimSpace(user.Email) == "" {
 		return nil
 	}
-	recipient, err := mail.ParseAddress(strings.TrimSpace(user.Email))
-	if err != nil || recipient.Address != strings.TrimSpace(user.Email) {
-		return nil
-	}
 	userID := user.Id
 	now := common.GetTimestamp()
 	permanent, temporary := user.Quota, 0
@@ -97,14 +97,30 @@ func enqueueWalletCreditEmailTx(tx *gorm.DB, user *User, amount int, key string,
 			}
 		}
 	}
-	snapshot.Recipient = recipient.Address
 	snapshot.Language = user.GetSetting().Language
-	snapshot.SystemName = common.SystemName
-	snapshot.SiteURL = strings.TrimRight(system_setting.ServerAddress, "/")
 	snapshot.Amount = walletCreditEmailAmount(amount)
 	snapshot.Permanent = walletCreditEmailAmount(permanent)
 	snapshot.Temporary = walletCreditEmailAmount(temporary)
 	snapshot.Total = walletCreditEmailAmount(permanent + temporary)
+	return insertEmailTx(tx, user, emailEventKey(key), "pending", snapshot)
+}
+
+func emailEventKey(key string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+func insertEmailTx(tx *gorm.DB, user *User, eventKey, status string, snapshot WalletCreditEmailSnapshot) error {
+	email := strings.TrimSpace(user.Email)
+	recipient, err := mail.ParseAddress(email)
+	if err != nil || recipient.Address != email {
+		return nil
+	}
+	snapshot.Recipient = recipient.Address
+	common.OptionMapRWMutex.RLock()
+	snapshot.SystemName = strings.NewReplacer("\r", " ", "\n", " ").Replace(common.SystemName)
+	snapshot.SiteURL = strings.TrimRight(system_setting.ServerAddress, "/")
+	common.OptionMapRWMutex.RUnlock()
+	now := common.GetTimestamp()
 	if snapshot.GrantedAt == 0 {
 		snapshot.GrantedAt = now
 	}
@@ -112,7 +128,7 @@ func enqueueWalletCreditEmailTx(tx *gorm.DB, user *User, amount int, key string,
 	if err != nil {
 		return err
 	}
-	entry := WalletCreditEmail{EventKey: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), UserID: userID, Snapshot: string(payload), Status: "pending", CreatedAt: now, NextAttemptAt: now}
+	entry := WalletCreditEmail{EventKey: eventKey, UserID: user.Id, Snapshot: string(payload), Status: status, CreatedAt: now, NextAttemptAt: now}
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_key"}}, DoNothing: true}).Create(&entry).Error
 }
 
@@ -122,8 +138,11 @@ func enqueueWalletCreditEmailTx(tx *gorm.DB, user *User, amount int, key string,
 func ClaimWalletCreditEmails(provider string, limit int) ([]WalletCreditEmail, error) {
 	now := common.GetTimestamp()
 	var candidates []WalletCreditEmail
-	due := "((status = ? AND next_attempt_at <= ?) OR (status = ? AND lease_until <= ?))"
-	if err := DB.Where(due, "pending", now, "sending", now).Order("id").Limit(min(max(limit, 1), 20)).Find(&candidates).Error; err != nil {
+	// The previous worker only recognizes pending wallet credits. It must not
+	// claim newer event types while both releases are live during a rollout.
+	ready := []string{"pending", "queued"}
+	due := "((status IN ? AND next_attempt_at <= ?) OR (status = ? AND lease_until <= ?))"
+	if err := DB.Where(due, ready, now, "sending", now).Order("id").Limit(min(max(limit, 1), 20)).Find(&candidates).Error; err != nil {
 		return nil, err
 	}
 	claimed := make([]WalletCreditEmail, 0, len(candidates))
@@ -144,7 +163,7 @@ func ClaimWalletCreditEmails(provider string, limit int) ([]WalletCreditEmail, e
 		}
 		token := common.NewRequestId()
 		result := DB.Model(&WalletCreditEmail{}).Where("id = ? AND attempts = ?", entry.ID, entry.Attempts).
-			Where(due, "pending", now, "sending", now).
+			Where(due, ready, now, "sending", now).
 			Updates(map[string]any{"status": status, "attempts": entry.Attempts + 1, "first_attempt_at": first, "lease_until": now + 120, "lease_token": token, "provider": provider})
 		if result.Error != nil {
 			return nil, result.Error
