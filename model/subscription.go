@@ -1181,7 +1181,15 @@ func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPric
 	return order.TradeNo, nil
 }
 
-// GetAllActiveUserSubscriptions returns all active subscriptions for a user.
+// Exhaustion affects availability, not the stored status: a reset or refund
+// can restore the quota of a still-active subscription.
+const subscriptionHasQuotaSQL = "(amount_total <= 0 OR amount_used < amount_total)"
+
+func (s *UserSubscription) hasRemainingQuota() bool {
+	return s.AmountTotal <= 0 || s.AmountUsed < s.AmountTotal
+}
+
+// GetAllActiveUserSubscriptions lists the user's currently usable subscriptions.
 func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
@@ -1189,6 +1197,7 @@ func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 	now := common.GetTimestamp()
 	var subs []UserSubscription
 	err := DB.Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+		Where(subscriptionHasQuotaSQL).
 		Order("end_time desc, id desc").
 		Find(&subs).Error
 	if err != nil {
@@ -1305,14 +1314,16 @@ func buildSubscriptionSummariesWithDB(db *gorm.DB, subs []UserSubscription) []Su
 	return result
 }
 
-// GetInactiveUserSubscriptionsPaginated returns paginated expired/cancelled subscriptions for a user.
+// GetInactiveUserSubscriptionsPaginated lists expired, cancelled and exhausted
+// subscriptions. A paused subscription with quota stays in the frozen list.
 func GetInactiveUserSubscriptionsPaginated(userId int, pageInfo *common.PageInfo) ([]SubscriptionSummary, int64, error) {
 	if userId <= 0 {
 		return nil, 0, errors.New("invalid userId")
 	}
 	now := common.GetTimestamp()
 	query := DB.Model(&UserSubscription{}).
-		Where("user_id = ? AND status <> ? AND (status != ? OR end_time <= ?)", userId, "frozen", "active", now)
+		Where("user_id = ?", userId).
+		Where("NOT ((status = ? OR (status = ? AND end_time > ?)) AND "+subscriptionHasQuotaSQL+")", "frozen", "active", now)
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -1323,8 +1334,7 @@ func GetInactiveUserSubscriptionsPaginated(userId int, pageInfo *common.PageInfo
 	}
 
 	var subs []UserSubscription
-	err := DB.Where("user_id = ? AND status <> ? AND (status != ? OR end_time <= ?)", userId, "frozen", "active", now).
-		Order("end_time desc, id desc").
+	err := query.Order("end_time desc, id desc").
 		Offset(pageInfo.GetStartIdx()).
 		Limit(pageInfo.GetPageSize()).
 		Find(&subs).Error

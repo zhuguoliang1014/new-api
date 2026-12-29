@@ -6,7 +6,8 @@ import {
   Layers,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { formatQuota } from '@/lib/format'
+
+import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -26,19 +27,32 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusBadge } from '@/components/status-badge'
+import {
+  getWalletSubscriptionStatus,
+  subscriptionUsagePercent,
+} from '@/features/subscriptions/lib/availability'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
+
 import { useSubscriptionHistory } from '../hooks/use-subscription-history'
 
 interface SubscriptionHistoryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onResume: (id: number) => void
+  busy: boolean
+  nowSec: number
 }
 
 export function SubscriptionHistoryDialog({
   open,
   onOpenChange,
+  onResume,
+  busy,
+  nowSec,
 }: SubscriptionHistoryDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const {
     records,
     total,
@@ -57,7 +71,7 @@ export function SubscriptionHistoryDialog({
         <DialogHeader>
           <DialogTitle>{t('Subscription History')}</DialogTitle>
           <DialogDescription>
-            {t('View your expired and cancelled subscriptions')}
+            {t('View exhausted, expired and cancelled subscriptions.')}
           </DialogDescription>
         </DialogHeader>
 
@@ -71,7 +85,7 @@ export function SubscriptionHistoryDialog({
               ]}
               value={pageSize.toString()}
               onValueChange={(value) =>
-                value !== null && handlePageSizeChange(parseInt(value))
+                value !== null && handlePageSizeChange(Number(value))
               }
             >
               <SelectTrigger className='h-9 w-[92px] sm:w-32'>
@@ -88,34 +102,54 @@ export function SubscriptionHistoryDialog({
           </div>
 
           <ScrollArea className='h-[calc(100dvh-15rem)] pr-3 sm:h-[420px] sm:pr-4'>
-            {loading ? (
+            {loading && (
               <div className='space-y-2'>
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <div key={i} className='rounded-lg border border-dashed p-3'>
+                {['first', 'second', 'third', 'fourth', 'fifth'].map((key) => (
+                  <div
+                    key={key}
+                    className='rounded-lg border border-dashed p-3'
+                  >
                     <Skeleton className='h-4 w-40' />
                     <Skeleton className='mt-2 h-3 w-32' />
                     <Skeleton className='mt-2.5 h-1.5 w-full' />
                   </div>
                 ))}
               </div>
-            ) : records.length === 0 ? (
+            )}
+            {!loading && records.length === 0 && (
               <div className='text-muted-foreground flex h-[320px] flex-col items-center justify-center text-center'>
                 <p className='text-sm font-medium'>
                   {t('No subscription records')}
                 </p>
               </div>
-            ) : (
+            )}
+            {!loading && records.length > 0 && (
               <div className='space-y-2'>
                 {records.map((record) => {
                   const subscription = record.subscription
-                  const isCancelled = subscription.status === 'cancelled'
+                  const status = getWalletSubscriptionStatus(
+                    subscription,
+                    nowSec
+                  )
                   const totalAmount = Number(subscription.amount_total || 0)
                   const usedAmount = Number(subscription.amount_used || 0)
-                  const usagePercent =
-                    totalAmount > 0
-                      ? Math.round((usedAmount / totalAmount) * 100)
-                      : 0
+                  const usagePercent = subscriptionUsagePercent(subscription)
                   const planTitle = record.plan_title || ''
+                  const nextReset = subscription.next_reset_time ?? 0
+                  const hasReset =
+                    status === 'exhausted' &&
+                    nextReset > 0 &&
+                    nextReset < subscription.end_time
+                  const paused = subscription.status === 'frozen'
+                  let statusLabel = t('Expired')
+                  let dateLabel = t('Expired at')
+                  if (status === 'cancelled') {
+                    statusLabel = t('Cancelled')
+                    dateLabel = t('Cancelled at')
+                  } else if (status === 'exhausted') {
+                    statusLabel = t('Exhausted')
+                    dateLabel = hasReset ? t('Next reset') : t('Until')
+                  }
 
                   return (
                     <div
@@ -127,34 +161,42 @@ export function SubscriptionHistoryDialog({
                           <span className='truncate text-sm font-semibold'>
                             {planTitle || t('Subscription')}
                           </span>
-                          {isCancelled ? (
-                            <StatusBadge
-                              label={t('Cancelled')}
-                              variant='neutral'
-                              copyable={false}
-                            />
-                          ) : (
-                            <StatusBadge
-                              label={t('Expired')}
-                              variant='neutral'
-                              copyable={false}
-                            />
-                          )}
+                          <StatusBadge
+                            label={statusLabel}
+                            variant='neutral'
+                            copyable={false}
+                          />
                         </div>
 
-                        <div className='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
-                          <span className='text-muted-foreground inline-flex items-center gap-1'>
-                            <CalendarClock className='size-3.5' />
-                            {isCancelled
-                              ? t('Cancelled at')
-                              : t('Expired at')}{' '}
-                            <span className='text-foreground/80'>
-                              {new Date(
-                                subscription.end_time * 1000
-                              ).toLocaleDateString()}
+                        {!paused && (
+                          <div className='mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
+                            <span className='text-muted-foreground inline-flex items-center gap-1'>
+                              <CalendarClock className='size-3.5' />
+                              {dateLabel}{' '}
+                              <span className='text-foreground/80'>
+                                {hasReset
+                                  ? new Date(nextReset * 1000).toLocaleString(
+                                      locale
+                                    )
+                                  : new Date(
+                                      subscription.end_time * 1000
+                                    ).toLocaleDateString(locale)}
+                              </span>
                             </span>
-                          </span>
-                        </div>
+                          </div>
+                        )}
+                        {/* A settlement can use the last quota after the reset clock was paused. */}
+                        {paused && hasReset && (
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            className='mt-2'
+                            disabled={busy}
+                            onClick={() => onResume(subscription.id)}
+                          >
+                            {t('Resume quota resets')}
+                          </Button>
+                        )}
 
                         {totalAmount > 0 ? (
                           <div className='mt-2.5'>
@@ -165,7 +207,7 @@ export function SubscriptionHistoryDialog({
                                 {formatQuota(totalAmount)}
                               </span>
                               <span className='tabular-nums'>
-                                {usagePercent}%
+                                {formatNumber(usagePercent, locale)}%
                               </span>
                             </div>
                             <Progress value={usagePercent} className='h-1.5' />

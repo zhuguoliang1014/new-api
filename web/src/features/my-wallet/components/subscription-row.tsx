@@ -34,6 +34,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
+import {
+  getWalletSubscriptionStatus,
+  subscriptionUsagePercent,
+} from '@/features/subscriptions/lib/availability'
 import type { UserSubscriptionRecord } from '@/features/subscriptions/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
@@ -78,10 +82,9 @@ export function SubscriptionRow({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !draggable || freezePending })
-  const isExpired = subscription.end_time <= nowSec
-  const isCancelled = subscription.status === 'cancelled'
-  const isActive = subscription.status === 'active' && !isExpired
-  const isFrozen = subscription.status === 'frozen'
+  const status = getWalletSubscriptionStatus(subscription, nowSec)
+  const isActive = status === 'active'
+  const isFrozen = status === 'frozen'
   let statusVariant: 'success' | 'info' | 'neutral' = 'neutral'
   let statusLabel = t('Expired')
   let endLabel = t('Expired at')
@@ -93,7 +96,10 @@ export function SubscriptionRow({
     statusVariant = 'success'
     statusLabel = t('Active')
     endLabel = t('Until')
-  } else if (isCancelled) {
+  } else if (status === 'exhausted') {
+    statusLabel = t('Exhausted')
+    endLabel = t('Until')
+  } else if (status === 'cancelled') {
     statusLabel = t('Cancelled')
     endLabel = t('Cancelled at')
   }
@@ -101,8 +107,7 @@ export function SubscriptionRow({
   const usedAmount = Number(subscription.amount_used || 0)
   const remainingAmount =
     totalAmount > 0 ? Math.max(0, totalAmount - usedAmount) : 0
-  const usagePercent =
-    totalAmount > 0 ? Math.round((usedAmount / totalAmount) * 100) : 0
+  const usagePercent = subscriptionUsagePercent(subscription)
   const remainingDays = Math.max(
     0,
     Math.ceil(
@@ -179,7 +184,7 @@ export function SubscriptionRow({
             </span>
           </div>
           <Progress
-            value={Math.min(100, Math.max(0, usagePercent))}
+            value={usagePercent}
             aria-label={t('Used Quota')}
             className={cn(
               'gap-0 [&_[data-slot=progress-track]]:h-2',

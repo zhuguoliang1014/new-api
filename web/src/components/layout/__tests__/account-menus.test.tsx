@@ -190,6 +190,19 @@ it('shows the subscription count before opening and lists only active unexpired 
       },
     },
     {
+      plan_title: 'Spent plan',
+      subscription: {
+        id: 5,
+        user_id: 7,
+        plan_id: 5,
+        status: 'active',
+        start_time: now - 3600,
+        end_time: now + 86400,
+        amount_total: 500_000,
+        amount_used: 500_000,
+      },
+    },
+    {
       plan_title: 'Expired plan',
       subscription: {
         id: 4,
@@ -221,12 +234,27 @@ it('shows the subscription count before opening and lists only active unexpired 
     within(panel).queryByRole('progressbar', { name: 'Unlimited plan' })
   ).not.toBeInTheDocument()
   expect(within(panel).queryByText('Frozen plan')).not.toBeInTheDocument()
+  expect(within(panel).queryByText('Spent plan')).not.toBeInTheDocument()
   expect(within(panel).queryByText('Expired plan')).not.toBeInTheDocument()
 })
 
 it('keeps a frozen subscription discoverable when none are active', async () => {
   renderMenus({
     subscriptions: [
+      {
+        plan_title: 'Spent while paused',
+        subscription: {
+          id: 2,
+          plan_id: 2,
+          user_id: 7,
+          status: 'frozen',
+          start_time: 100,
+          frozen_at: 120,
+          end_time: 150,
+          amount_total: 1000,
+          amount_used: 1000,
+        },
+      },
       {
         plan_title: 'Paused',
         subscription: {

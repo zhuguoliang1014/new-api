@@ -146,6 +146,40 @@ test.each(['business', 'network'])(
   }
 )
 
+test('omits spent plans from both displayed and saved order while retaining fractional and unlimited quota', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const { data } = renderSubscriptions('subscription_first', 3)
+  data.subscriptions[0].subscription.amount_total = 0
+  data.subscriptions[1].subscription.amount_used = 1000
+  data.subscriptions[2].subscription.amount_total = 136_110_000
+  data.subscriptions[2].subscription.amount_used = 135_934_850
+  const list = await screen.findByRole('list', {
+    name: 'Subscription deduction order',
+  })
+  expect(getSubscriptionRows(list)).toHaveLength(2)
+  expect(screen.getByText('2 active')).toBeVisible()
+  expect(within(list).queryByText('Plan 2')).not.toBeInTheDocument()
+  expect(within(list).getByText('Unlimited')).toBeVisible()
+  expect(within(list).getByText('$0.3503')).toBeVisible()
+  expect(within(list).getByText(/99.87%/)).toBeVisible()
+  await userEvent.click(
+    within(list).getByRole('button', { name: 'Move Plan 1 up' })
+  )
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledExactlyOnceWith(
+      '/api/subscription/self/priority',
+      {
+        items: [
+          { id: 1, priority: 2 },
+          { id: 3, priority: 1 },
+        ],
+      }
+    )
+  )
+})
+
 test('saves keyboard ordering once, disables conflicting changes, and reloads the persisted order', async () => {
   let resolve!: (value: unknown) => void
   const put = vi.spyOn(api, 'put').mockImplementation(
@@ -189,16 +223,12 @@ test('saves keyboard ordering once, disables conflicting changes, and reloads th
   data.subscriptions[0].subscription.user_priority = 2
   data.subscriptions[1].subscription.user_priority = 1
   await act(async () => resolve({ data: { success: true } }))
-  expect(
-    within(getSubscriptionRows(list)[0]).getByText('Plan 1')
-  ).toBeVisible()
+  expect(within(getSubscriptionRows(list)[0]).getByText('Plan 1')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   )
-  expect(
-    within(getSubscriptionRows(list)[0]).getByText('Plan 1')
-  ).toBeVisible()
+  expect(within(getSubscriptionRows(list)[0]).getByText('Plan 1')).toBeVisible()
 })
 
 test('restores the persisted deduction order when saving fails and allows retry', async () => {
@@ -213,9 +243,7 @@ test('restores the persisted deduction order when saving fails and allows retry'
   const list = screen.getByRole('list', {
     name: 'Subscription deduction order',
   })
-  expect(
-    within(getSubscriptionRows(list)[0]).getByText('Plan 2')
-  ).toBeVisible()
+  expect(within(getSubscriptionRows(list)[0]).getByText('Plan 2')).toBeVisible()
   expect(move).toBeEnabled()
   put.mockResolvedValue({ data: { success: true } })
   await userEvent.click(move)

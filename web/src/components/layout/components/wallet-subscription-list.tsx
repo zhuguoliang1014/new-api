@@ -19,9 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { Progress } from '@/components/ui/progress'
+import { subscriptionUsagePercent } from '@/features/subscriptions/lib/availability'
 import type { UserSubscriptionRecord } from '@/features/subscriptions/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatQuota } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 
 export function WalletSubscriptionList(props: {
   records: UserSubscriptionRecord[]
@@ -32,7 +33,7 @@ export function WalletSubscriptionList(props: {
   if (props.records.length === 0) {
     return (
       <p className='text-muted-foreground px-3 pb-4 text-[11px]'>
-        {t('No subscription records')}
+        {t('No available subscriptions')}
       </p>
     )
   }
@@ -49,7 +50,7 @@ export function WalletSubscriptionList(props: {
         const total = Math.max(0, Number(subscription.amount_total) || 0)
         const used = Math.max(0, Number(subscription.amount_used) || 0)
         const remaining = Math.max(0, total - used)
-        const percent = total > 0 ? Math.min(100, (used / total) * 100) : 0
+        const percent = subscriptionUsagePercent(subscription)
 
         return (
           <li
@@ -61,7 +62,9 @@ export function WalletSubscriptionList(props: {
                 {title}
               </span>
               <span className='text-muted-foreground shrink-0 pt-0.5 text-[11px] tabular-nums'>
-                {total > 0 ? `${Math.round(percent)}%` : t('Unlimited')}
+                {total > 0
+                  ? `${formatNumber(percent, locale)}%`
+                  : t('Unlimited')}
               </span>
             </div>
             {total > 0 && (

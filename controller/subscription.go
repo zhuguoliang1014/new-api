@@ -254,7 +254,7 @@ func GetSubscriptionSelf(c *gin.Context) {
 		allSubscriptions = []model.SubscriptionSummary{}
 	}
 
-	// Get active subscriptions for backward compatibility
+	// Only include subscriptions with available quota in the deduction list.
 	activeSubscriptions, err := model.GetAllActiveUserSubscriptions(userId)
 	if err != nil {
 		activeSubscriptions = []model.SubscriptionSummary{}
@@ -262,8 +262,8 @@ func GetSubscriptionSelf(c *gin.Context) {
 
 	common.ApiSuccess(c, gin.H{
 		"billing_preference": pref,
-		"subscriptions":      activeSubscriptions, // all active subscriptions
-		"all_subscriptions":  allSubscriptions,    // all subscriptions including expired
+		"subscriptions":      activeSubscriptions,
+		"all_subscriptions":  allSubscriptions, // all subscriptions including expired
 		"freeze_cards":       user.FreezeCards,
 		"freeze_policy":      model.GetSubscriptionFreezePolicy(common.GetTimestamp()),
 	})

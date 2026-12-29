@@ -36,6 +36,10 @@ import {
   updateBillingPreference,
   setSubscriptionFrozen,
 } from '@/features/subscriptions/api'
+import {
+  compareSubscriptionPriority,
+  getWalletSubscriptionStatus,
+} from '@/features/subscriptions/lib/availability'
 import type {
   BillingPreference,
   PlanRecord,
@@ -68,7 +72,6 @@ export function MySubscriptionsCard({
   const [activeSubscriptions, setActiveSubscriptions] = useState<
     UserSubscriptionRecord[]
   >([])
-  const [activeOrder, setActiveOrder] = useState<number[]>([])
   const [plans, setPlans] = useState<PlanRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -107,26 +110,15 @@ export function MySubscriptionsCard({
     if (subRes.data) {
       const active = subRes.data.subscriptions || []
       const all = subRes.data.all_subscriptions || []
-      const order = [...active]
-        .sort((a, b) => {
-          const pa = a.subscription.user_priority ?? 0
-          const pb = b.subscription.user_priority ?? 0
-          if (pb !== pa) return pb - pa
-          const endDifference =
-            a.subscription.end_time - b.subscription.end_time
-          return endDifference || a.subscription.id - b.subscription.id
-        })
-        .map((item) => item.subscription.id)
       setBillingPreference(
         ['wallet_first', 'wallet_only'].includes(subRes.data.billing_preference)
           ? 'wallet_first'
           : 'subscription_first'
       )
-      setActiveSubscriptions(active)
+      setActiveSubscriptions([...active].sort(compareSubscriptionPriority))
       setAllSubscriptions(all)
       setFreezePolicy(subRes.data.freeze_policy)
       setFreezeCards(subRes.data.freeze_cards ?? 0)
-      setActiveOrder(order)
     }
     if (planRes.success) setPlans(planRes.data || [])
   }, [])
@@ -164,11 +156,6 @@ export function MySubscriptionsCard({
           if (subscription.status === 'active') updated.push({ subscription })
           return updated
         })
-        setActiveOrder((order) =>
-          subscription.status === 'active'
-            ? [...new Set([...order, subscription.id])]
-            : order.filter((id) => id !== subscription.id)
-        )
       }
       toast.success(
         result.input.frozen
@@ -199,31 +186,24 @@ export function MySubscriptionsCard({
   })
 
   const priorityMutation = useMutation({
-    mutationFn: async (input: { order: number[]; previousOrder: number[] }) => {
+    mutationFn: async (input: {
+      order: UserSubscriptionRecord[]
+      previousOrder: UserSubscriptionRecord[]
+    }) => {
       const response = await updateSubscriptionPriorities(
-        input.order.map((id, index) => ({
-          id,
+        input.order.map(({ subscription }, index) => ({
+          id: subscription.id,
           priority: input.order.length - index,
         }))
       )
       requireServerSuccess(response)
     },
     retry: false,
-    onSuccess: (_, input) => {
-      setActiveSubscriptions((records) =>
-        records.map((record) => ({
-          ...record,
-          subscription: {
-            ...record.subscription,
-            user_priority:
-              input.order.length - input.order.indexOf(record.subscription.id),
-          },
-        }))
-      )
+    onSuccess: () => {
       toast.success(t('Priority updated'))
     },
     onError: (error, input) => {
-      setActiveOrder(input.previousOrder)
+      setActiveSubscriptions(input.previousOrder)
       handleServerError(error)
     },
   })
@@ -269,29 +249,20 @@ export function MySubscriptionsCard({
     return new Map(plans.map((item) => [item.plan.id, item.plan.title]))
   }, [plans])
 
-  const orderedActive = useMemo(() => {
-    const map = new Map(
-      activeSubscriptions.map((item) => [item.subscription.id, item])
-    )
-    return activeOrder
-      .map((id) => map.get(id))
-      .filter(Boolean) as UserSubscriptionRecord[]
-  }, [activeOrder, activeSubscriptions])
-
-  const inactive = useMemo(() => {
-    const activeIds = new Set(
-      activeSubscriptions.map((item) => item.subscription.id)
-    )
-    return allSubscriptions.filter(
-      (item) =>
-        !activeIds.has(item.subscription.id) &&
-        item.subscription.status !== 'frozen'
-    )
-  }, [activeSubscriptions, allSubscriptions])
-
-  const frozenSubscriptions = allSubscriptions.filter(
-    (item) => item.subscription.status === 'frozen'
+  // All reorder controls and requests operate on the same visible rows.
+  const orderedActive = activeSubscriptions.filter(
+    ({ subscription }) =>
+      getWalletSubscriptionStatus(subscription, nowSec) === 'active'
   )
+  const activeOrder = orderedActive.map(({ subscription }) => subscription.id)
+  const frozenSubscriptions = allSubscriptions.filter(
+    ({ subscription }) =>
+      getWalletSubscriptionStatus(subscription, nowSec) === 'frozen'
+  )
+  const inactiveCount = allSubscriptions.filter(({ subscription }) => {
+    const status = getWalletSubscriptionStatus(subscription, nowSec)
+    return status !== 'active' && status !== 'frozen'
+  }).length
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -304,11 +275,19 @@ export function MySubscriptionsCard({
     }
   }
 
-  const saveOrder = (order: number[]) => {
-    if (busy || order.every((id, index) => id === activeOrder[index])) return
-    const previousOrder = activeOrder
-    setActiveOrder(order)
-    priorityMutation.mutate({ order, previousOrder })
+  const moveSubscription = (from: number, to: number) => {
+    if (
+      busy ||
+      from === to ||
+      from < 0 ||
+      to < 0 ||
+      to >= orderedActive.length
+    ) {
+      return
+    }
+    const order = arrayMove(orderedActive, from, to)
+    setActiveSubscriptions(order)
+    priorityMutation.mutate({ order, previousOrder: orderedActive })
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -316,12 +295,10 @@ export function MySubscriptionsCard({
     if (!over || active.id === over.id) return
     const oldIndex = activeOrder.indexOf(Number(active.id))
     const newIndex = activeOrder.indexOf(Number(over.id))
-    if (oldIndex < 0 || newIndex < 0) return
-    saveOrder(arrayMove(activeOrder, oldIndex, newIndex))
+    moveSubscription(oldIndex, newIndex)
   }
 
-  const activeCount = activeSubscriptions.length
-  const inactiveCount = inactive.length
+  const activeCount = orderedActive.length
   const draggable = activeOrder.length > 1
 
   if (loading || (freezeCards === null && refreshing)) {
@@ -562,9 +539,7 @@ export function MySubscriptionsCard({
                     }
                     draggable={draggable}
                     order={index + 1}
-                    onMove={(offset) =>
-                      saveOrder(arrayMove(activeOrder, index, index + offset))
-                    }
+                    onMove={(offset) => moveSubscription(index, index + offset)}
                     moveUpDisabled={busy || index === 0}
                     moveDownDisabled={busy || index === activeOrder.length - 1}
                     nowSec={nowSec}
@@ -601,7 +576,7 @@ export function MySubscriptionsCard({
               icon={Layers}
               title={
                 allSubscriptions.length > 0
-                  ? t('No Active')
+                  ? t('No available subscriptions')
                   : t('No subscription records')
               }
               className='min-h-0 py-6'
@@ -632,10 +607,18 @@ export function MySubscriptionsCard({
           }
         }}
       />
-      <SubscriptionHistoryDialog
-        open={historyDialogOpen}
-        onOpenChange={setHistoryDialogOpen}
-      />
+      {historyDialogOpen && (
+        <SubscriptionHistoryDialog
+          open={historyDialogOpen}
+          onOpenChange={setHistoryDialogOpen}
+          onResume={(id) => {
+            setHistoryDialogOpen(false)
+            handleFreeze(id, false)
+          }}
+          busy={busy}
+          nowSec={nowSec}
+        />
+      )}
     </section>
   )
 }

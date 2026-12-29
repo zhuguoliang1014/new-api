@@ -20,18 +20,34 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
-import type { SelfSubscriptionData } from '@/features/subscriptions/types'
+import type {
+  SelfSubscriptionData,
+  UserSubscription,
+} from '@/features/subscriptions/types'
 import { api } from '@/lib/api'
 
 import { MySubscriptionsCard } from '../my-subscriptions-card'
+
+beforeEach(() => {
+  // The history dialog's scroll area queries the Web Animations API.
+  if ('getAnimations' in Element.prototype) return
+  Object.defineProperty(Element.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+  return () => {
+    Reflect.deleteProperty(Element.prototype, 'getAnimations')
+  }
+})
 
 function renderSubscription(
   frozen: boolean,
   allowed: boolean,
   known = true,
-  cards = 0
+  cards = 0,
+  overrides: Partial<UserSubscription> = {}
 ) {
   const now = Math.floor(Date.now() / 1000)
   const data: SelfSubscriptionData = {
@@ -51,6 +67,7 @@ function renderSubscription(
           frozen_at: frozen ? now - 3600 : 0,
           amount_total: 1000,
           amount_used: 250,
+          ...overrides,
         },
       },
     ],
@@ -62,9 +79,22 @@ function renderSubscription(
     },
   }
   if (!frozen) data.subscriptions = data.all_subscriptions
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: { success: true, data: url === '/api/subscription/self' ? data : [] },
-  }))
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url.startsWith('/api/subscription/self/history?')) {
+      return {
+        data: {
+          success: true,
+          data: { total: 1, items: data.all_subscriptions },
+        },
+      }
+    }
+    return {
+      data: {
+        success: true,
+        data: url === '/api/subscription/self' ? data : [],
+      },
+    }
+  })
   render(
     <QueryClientProvider
       client={
@@ -76,6 +106,68 @@ function renderSubscription(
   )
   return data
 }
+
+it.each([
+  { frozen: false, used: 1000 },
+  { frozen: true, used: 1001 },
+])(
+  'shows a spent subscription only in history when frozen=$frozen',
+  async ({ frozen, used }) => {
+    renderSubscription(frozen, false, true, 1, { amount_used: used })
+    await screen.findByRole('region', { name: 'Freeze cards' })
+    expect(screen.queryByText('Pro')).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 active|1 frozen/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Freeze Pro|Resume Pro/ })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('No available subscriptions')).toBeVisible()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Subscription History (1)' })
+    )
+    const history = await screen.findByRole('dialog', {
+      name: 'Subscription History',
+    })
+    expect(await within(history).findByText('Pro')).toBeVisible()
+    expect(within(history).getByText('Exhausted')).toBeVisible()
+    expect(
+      within(history).queryByText(/Expired at|Frozen|Resume/)
+    ).not.toBeInTheDocument()
+  }
+)
+
+it('allows a paused recurring plan to resume its reset clock from history without spending a card', async () => {
+  const data = renderSubscription(true, false, true, 1, {
+    amount_used: 1000,
+    next_reset_time: Math.floor(Date.now() / 1000) + 3600,
+  })
+  const put = vi.spyOn(api, 'put').mockImplementation(async () => {
+    const sub = data.all_subscriptions[0].subscription
+    sub.status = 'active'
+    sub.frozen_at = 0
+    return { data: { success: true, data: sub } }
+  })
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Subscription History (1)' })
+  )
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Resume quota resets' })
+  )
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledExactlyOnceWith(
+      '/api/subscription/self/7/freeze',
+      { frozen: false }
+    )
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Freeze Pro' })
+  ).not.toBeInTheDocument()
+  data.all_subscriptions[0].subscription.amount_used = 0
+  data.subscriptions = data.all_subscriptions
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(
+    await screen.findByRole('button', { name: 'Freeze Pro' })
+  ).toBeEnabled()
+})
 
 it('disables freezing when the server reports a non-holiday', async () => {
   const put = vi.spyOn(api, 'put')

@@ -32,6 +32,10 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { MySubscriptionsSheet } from '@/features/my-wallet/components/my-subscriptions-sheet'
 import { getSelfSubscriptionFull } from '@/features/subscriptions/api'
+import {
+  compareSubscriptionPriority,
+  getWalletSubscriptionStatus,
+} from '@/features/subscriptions/lib/availability'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { getSelf } from '@/lib/api'
@@ -83,18 +87,13 @@ function WalletBalancePopover(props: { user: AuthUser }) {
   const activeSubscriptions = (subscriptions.data?.subscriptions ?? [])
     .filter(
       ({ subscription }) =>
-        subscription.status === 'active' && subscription.end_time > nowSec
+        getWalletSubscriptionStatus(subscription, nowSec) === 'active'
     )
-    .sort(
-      (a, b) =>
-        (b.subscription.user_priority ?? 0) -
-          (a.subscription.user_priority ?? 0) ||
-        a.subscription.end_time - b.subscription.end_time ||
-        a.subscription.id - b.subscription.id
-    )
+    .sort(compareSubscriptionPriority)
   const activeCount = activeSubscriptions.length
   const frozenCount = (subscriptions.data?.all_subscriptions ?? []).filter(
-    ({ subscription }) => subscription.status === 'frozen'
+    ({ subscription }) =>
+      getWalletSubscriptionStatus(subscription, nowSec) === 'frozen'
   ).length
   const frozenOnly = activeCount === 0 && frozenCount > 0
   const showCount = !subscriptions.isError && (activeCount > 0 || frozenOnly)

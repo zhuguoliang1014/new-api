@@ -196,6 +196,52 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			}
 			require.NoError(t, db.AutoMigrate(&User{}, &SubscriptionPlan{}, &SubscriptionPreConsumeRecord{}))
 			t.Run("freeze cards", func(t *testing.T) { testSubscriptionFreezeCards(t, db) })
+			t.Run("exhausted subscriptions move to history without spending cards", func(t *testing.T) {
+				user := User{Username: "quota-history", AffCode: "quota-history", FreezeCards: 1}
+				require.NoError(t, db.Create(&user).Error)
+				plan := SubscriptionPlan{Title: "Limited", QuotaResetPeriod: SubscriptionResetNever}
+				require.NoError(t, db.Create(&plan).Error)
+				snapshot, err := encodeSubscriptionPlan(&plan)
+				require.NoError(t, err)
+				holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix()
+				weekday := holiday + 9*86400
+				now := max(common.GetTimestamp(), weekday)
+				subs := []UserSubscription{
+					{UserId: user.Id, PlanId: plan.Id, PlanSnapshot: snapshot, Status: "active", EndTime: now + 7200, AmountTotal: 1000, AmountUsed: 1000},
+					{UserId: user.Id, PlanId: plan.Id, Status: "frozen", FrozenAt: now, EndTime: now + 3600, AmountTotal: 1000, AmountUsed: 1001},
+					{UserId: user.Id, PlanId: plan.Id, Status: "active", EndTime: now + 3600, AmountTotal: 1000, AmountUsed: 999},
+					{UserId: user.Id, PlanId: plan.Id, Status: "active", EndTime: now + 7200, AmountUsed: 1000},
+					{UserId: user.Id, PlanId: plan.Id, Status: "frozen", FrozenAt: now, EndTime: now + 3600, AmountTotal: 1000, AmountUsed: 999},
+					{UserId: user.Id, PlanId: plan.Id, Status: "expired", EndTime: now - 1, AmountTotal: 1000},
+					{UserId: user.Id + 100, PlanId: plan.Id, Status: "active", EndTime: now + 7200, AmountTotal: 1000, AmountUsed: 1000},
+				}
+				require.NoError(t, db.Create(&subs).Error)
+				for _, at := range []int64{holiday, weekday} {
+					err = db.Transaction(func(tx *gorm.DB) error {
+						_, err := setUserSubscriptionFrozenTx(tx, user.Id, subs[0].Id, true, func() int64 { return at }, true)
+						return err
+					})
+					assert.ErrorContains(t, err, "no quota left")
+				}
+				var saved UserSubscription
+				require.NoError(t, db.First(&saved, subs[0].Id).Error)
+				assert.Equal(t, "active", saved.Status)
+				assert.Zero(t, saved.FreezeCardsUsed)
+				require.NoError(t, db.First(&user, user.Id).Error)
+				assert.Equal(t, 1, user.FreezeCards)
+				active, err := GetAllActiveUserSubscriptions(user.Id)
+				require.NoError(t, err)
+				require.Len(t, active, 2)
+				assert.Equal(t, subs[3].Id, active[0].Subscription.Id)
+				assert.Equal(t, subs[2].Id, active[1].Subscription.Id)
+				for i, expected := range []int{subs[0].Id, subs[1].Id, subs[5].Id} {
+					page, total, err := GetInactiveUserSubscriptionsPaginated(user.Id, &common.PageInfo{Page: i + 1, PageSize: 1})
+					require.NoError(t, err)
+					assert.EqualValues(t, 3, total)
+					require.Len(t, page, 1)
+					assert.Equal(t, expected, page[0].Subscription.Id)
+				}
+			})
 			user := User{Username: "freeze-user", Group: "pro", AuthVersion: 1}
 			require.NoError(t, db.Create(&user).Error)
 			plan := SubscriptionPlan{Title: "Freeze plan", DurationUnit: SubscriptionDurationMonth, DurationValue: 1, QuotaResetPeriod: SubscriptionResetDaily, TotalAmount: 1000}
@@ -370,7 +416,7 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 				require.NoError(t, db.Create(&duePlan).Error)
 				InvalidateSubscriptionPlanCache(duePlan.Id)
 				t.Cleanup(func() { InvalidateSubscriptionPlanCache(duePlan.Id) })
-				due := UserSubscription{UserId: user.Id, PlanId: duePlan.Id, Status: "active", StartTime: holiday - 3600, EndTime: holiday + 30*86400, LastResetTime: holiday - 3600, NextResetTime: holiday, AmountTotal: 1000, AmountUsed: 317}
+				due := UserSubscription{UserId: user.Id, PlanId: duePlan.Id, Status: "active", StartTime: holiday - 3600, EndTime: holiday + 30*86400, LastResetTime: holiday - 3600, NextResetTime: holiday, AmountTotal: 1000, AmountUsed: 1000}
 				require.NoError(t, db.Create(&due).Error)
 				var saved *UserSubscription
 				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {

@@ -307,6 +307,12 @@ func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
 				if !receipt.FreezePolicy.Allowed {
 					assert.Equal(t, 4, remaining.FreezeCards)
 				}
+				require.NoError(t, db.Model(&UserSubscription{}).Where("id = ?", receipt.SubscriptionIDs[2]).Update("amount_used", 1000).Error)
+				exhausted, err := GetSubscriptionOrderReceipt(paid)
+				require.NoError(t, err)
+				assert.Empty(t, exhausted.SubscriptionIDs)
+				assert.Nil(t, exhausted.QuickFreeze)
+				assert.Equal(t, 6, exhausted.FreezeCardsGranted)
 				tradeNo, err := PurchaseSubscriptionsWithBalance(buyer.Id, p.Id, 2, common.GetPointer(0.8))
 				require.NoError(t, err)
 				balance := GetSubscriptionOrderByTradeNo(tradeNo)

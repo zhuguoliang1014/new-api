@@ -104,6 +104,17 @@ func setUserSubscriptionFrozenTx(tx *gorm.DB, userId, subscriptionId int, frozen
 		if sub.Status != "active" || sub.EndTime <= now {
 			return nil, errors.New("只能冻结有效订阅")
 		}
+		plan, err := getUserSubscriptionPlanTx(tx, &sub)
+		if err != nil {
+			return nil, err
+		}
+		// Check the locked quota after any due reset and before spending a card.
+		if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
+			return nil, err
+		}
+		if !sub.hasRemainingQuota() {
+			return nil, common.NewMessage("This subscription has no quota left and cannot be frozen.")
+		}
 		policy := GetSubscriptionFreezePolicy(now)
 		if !policy.Allowed {
 			if len(useFreezeCard) == 0 || !useFreezeCard[0] {
@@ -121,14 +132,6 @@ func setUserSubscriptionFrozenTx(tx *gorm.DB, userId, subscriptionId int, frozen
 				return nil, errors.New("冻结卡不足")
 			}
 			sub.FreezeCardsUsed++
-		}
-		plan, err := getUserSubscriptionPlanTx(tx, &sub)
-		if err != nil {
-			return nil, err
-		}
-		// Apply any quota reset already due before pausing the reset clock.
-		if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
-			return nil, err
 		}
 		sub.Status = "frozen"
 		sub.FrozenAt = now
@@ -212,7 +215,7 @@ type SubscriptionQuickFreeze struct {
 	UseFreezeCard bool `json:"use_freeze_card"`
 }
 
-// SubscriptionIDs only contains active grants linked to this paid order.
+// SubscriptionIDs only contains usable grants linked to this paid order.
 type SubscriptionOrderReceipt struct {
 	Paid               bool                     `json:"paid"`
 	Quantity           int                      `json:"quantity"`
@@ -242,14 +245,14 @@ func GetSubscriptionOrderReceipt(order *SubscriptionOrder) (*SubscriptionOrderRe
 		return receipt, nil
 	}
 	var subs []UserSubscription
-	if err := DB.Select("id", "status", "end_time", "freeze_cards_granted").
+	if err := DB.Select("id", "status", "end_time", "freeze_cards_granted", "amount_total", "amount_used").
 		Where("user_id = ? AND subscription_order_id = ? AND freeze_cards_granted > 0", order.UserId, order.Id).
 		Order("id desc").Find(&subs).Error; err != nil {
 		return nil, err
 	}
 	for _, sub := range subs {
 		receipt.FreezeCardsGranted += sub.FreezeCardsGranted
-		if sub.Status == "active" && sub.EndTime > now {
+		if sub.Status == "active" && sub.EndTime > now && sub.hasRemainingQuota() {
 			receipt.SubscriptionIDs = append(receipt.SubscriptionIDs, sub.Id)
 		}
 	}
@@ -275,7 +278,7 @@ func GetSubscriptionOrderReceipt(order *SubscriptionOrder) (*SubscriptionOrderRe
 	firstGrantID := subs[len(subs)-1].Id
 	prior := DB.Select("id").Where("user_id = ? AND plan_id = ? AND id < ?", order.UserId, order.PlanId, firstGrantID).
 		Where("status = ? AND end_time > ?", "active", now).
-		Where("amount_total <= 0 OR amount_used < amount_total").
+		Where(subscriptionHasQuotaSQL).
 		Limit(1).Find(&UserSubscription{})
 	if prior.Error != nil {
 		return nil, prior.Error
