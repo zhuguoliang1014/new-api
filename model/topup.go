@@ -57,6 +57,11 @@ type TopUpRecord struct {
 	OrderTitle      string `json:"order_title"`
 	PaymentCurrency string `json:"payment_currency"`
 
+	// Amount is the whole order's quota in USD. A zero unit amount means
+	// unlimited quota, while a missing one means the plan is unavailable.
+	SubscriptionQuantity   int      `json:"subscription_quantity,omitempty"`
+	SubscriptionUnitAmount *float64 `json:"subscription_unit_amount,omitempty"`
+
 	ChainBonusUSD       float64 `json:"chain_bonus_usd,omitempty"`
 	ChainAmountCNY      float64 `json:"chain_amount_cny,omitempty"`
 	ChainReviewRequired bool    `json:"chain_review_required,omitempty"`
@@ -189,7 +194,8 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 	}
 
 	var orders []SubscriptionOrder
-	if err := DB.Where("trade_no IN ?", tradeNos).Find(&orders).Error; err != nil {
+	if err := DB.Select("trade_no", "plan_id", "plan_snapshot", "quantity", "status", "complete_time", "payment_method", "payment_provider").
+		Where("trade_no IN ?", tradeNos).Find(&orders).Error; err != nil {
 		common.SysError("failed to load subscription orders for topup records: " + err.Error())
 		return records
 	}
@@ -202,16 +208,17 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 	seenPlanIds := map[int]bool{}
 	for _, order := range orders {
 		ordersByTradeNo[order.TradeNo] = order
-		if order.PlanId > 0 && !seenPlanIds[order.PlanId] {
+		// Only legacy orders without a purchase snapshot need the catalog.
+		if order.PlanSnapshot == "" && order.PlanId > 0 && !seenPlanIds[order.PlanId] {
 			seenPlanIds[order.PlanId] = true
 			planIds = append(planIds, order.PlanId)
 		}
 	}
 
-	plansById := map[int]SubscriptionPlan{}
+	plansById := map[int]*SubscriptionPlan{}
 	if len(planIds) > 0 {
-		var plans []SubscriptionPlan
-		if err := DB.Where("id IN ?", planIds).Find(&plans).Error; err != nil {
+		var plans []*SubscriptionPlan
+		if err := DB.Select("id", "title", "total_amount").Where("id IN ?", planIds).Find(&plans).Error; err != nil {
 			common.SysError("failed to load subscription plans for topup records: " + err.Error())
 		} else {
 			for _, plan := range plans {
@@ -228,18 +235,14 @@ func BuildTopUpRecords(topups []*TopUp) []TopUpRecord {
 		records[i].OrderType = "subscription"
 		records[i].Status = order.Status
 		records[i].CompleteTime = order.CompleteTime
-		// Default to empty so frontend can localize when the plan has no title;
-		// override with the plan title below when available.
-		records[i].OrderTitle = ""
-		if plan, ok := plansById[order.PlanId]; ok {
-			if strings.TrimSpace(plan.Title) != "" {
-				records[i].OrderTitle = plan.Title
-			}
-			// Subscription TopUp.Amount is typically 0 because the quota comes
-			// from the plan's TotalAmount field. Convert plan total quota to
-			// USD dollars to match the Amount semantics used for other order types.
-			if records[i].Amount == 0 && plan.TotalAmount > 0 && common.QuotaPerUnit > 0 {
-				records[i].Amount = decimal.NewFromInt(plan.TotalAmount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).InexactFloat64()
+		records[i].SubscriptionQuantity = max(1, order.Quantity)
+		if plan, err := subscriptionPlanFromSnapshot(order.PlanSnapshot, plansById[order.PlanId]); err == nil {
+			records[i].OrderTitle = strings.TrimSpace(plan.Title)
+			if plan.TotalAmount >= 0 && common.QuotaPerUnit > 0 {
+				// Money is already the payment total. Only the quota is per copy.
+				unit := decimal.NewFromInt(plan.TotalAmount).Div(decimal.NewFromFloat(common.QuotaPerUnit))
+				records[i].SubscriptionUnitAmount = common.GetPointer(unit.InexactFloat64())
+				records[i].Amount = unit.Mul(decimal.NewFromInt(int64(records[i].SubscriptionQuantity))).InexactFloat64()
 			}
 		}
 		if records[i].PaymentMethod == "" {

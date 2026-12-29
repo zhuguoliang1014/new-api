@@ -341,7 +341,7 @@ export interface TopupRecord {
   user_id: number
   /** Username */
   username?: string
-  /** Credited amount in system USD units */
+  /** Total quota for the entire order in system USD units */
   amount: number
   /** Payment amount (actual money paid) */
   money: number
@@ -360,6 +360,10 @@ export interface TopupRecord {
   order_type?: 'topup' | 'subscription' | string
   /** Order title (e.g. plan title for subscription orders) */
   order_title?: string
+  /** Number of subscriptions purchased in this order */
+  subscription_quantity?: number
+  /** Quota per subscription in system USD units. Zero means unlimited. */
+  subscription_unit_amount?: number
   /** Payment currency code (e.g. 'CNY', 'USD') */
   payment_currency?: string
 }

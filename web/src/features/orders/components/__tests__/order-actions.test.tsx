@@ -328,6 +328,93 @@ it.each([
   }
 )
 
+it.each([true, false])(
+  'distinguishes multiple subscriptions from single purchases without multiplying the payment (userOnly: %s)',
+  async (userOnly) => {
+    const plan = {
+      ...order,
+      status: 'success',
+      order_type: 'subscription',
+      order_title: 'GPT-6.3-astra-专属',
+      subscription_unit_amount: 280,
+      payment_currency: 'CNY',
+    }
+    const items = [
+      { ...plan, subscription_quantity: 2, amount: 560, money: 78.4 },
+      {
+        ...plan,
+        id: 2,
+        trade_no: 'single',
+        subscription_quantity: 1,
+        amount: 280,
+        money: 39.2,
+      },
+      {
+        ...order,
+        id: 3,
+        trade_no: 'wallet',
+        status: 'success',
+        amount: 10.5,
+        bonus_usd: 0.5,
+        money: 10,
+      },
+    ]
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: { items, total: items.length } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <BillingHistoryList userOnly={userOnly} />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByText('2 份')).toBeVisible()
+    expect(screen.getAllByText(plan.order_title)).toHaveLength(2)
+    expect(screen.getByText('总额度')).toBeVisible()
+    expect(screen.getByText('$560')).toBeVisible()
+    expect(screen.getByText('$280 × 2')).toBeVisible()
+    expect(screen.getByText('78.4 CNY')).toBeVisible()
+    expect(screen.getByText('$280')).toBeVisible()
+    expect(screen.getByText('39.2 CNY')).toBeVisible()
+    expect(screen.queryByText('1 份')).not.toBeInTheDocument()
+    expect(screen.getByText('$10.5')).toBeVisible()
+    expect(screen.getByText('赠送额度 +$0.5')).toBeVisible()
+  }
+)
+
+it('distinguishes unlimited subscriptions from orders with missing quota information', async () => {
+  const unlimited = {
+    ...order,
+    status: 'success',
+    order_type: 'subscription',
+    subscription_quantity: 3,
+    subscription_unit_amount: 0,
+    amount: 0,
+  }
+  const unavailable = {
+    ...unlimited,
+    id: 2,
+    trade_no: 'archived',
+    subscription_quantity: 2,
+    subscription_unit_amount: undefined,
+  }
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: { items: [unlimited, unavailable], total: 2 },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <BillingHistoryList userOnly />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('3 份')).toBeVisible()
+  expect(screen.getByText('2 份')).toBeVisible()
+  expect(screen.getByText('无限制')).toBeVisible()
+  expect(screen.getByText('无法展示')).toBeVisible()
+  expect(screen.queryByText(/\$0/)).not.toBeInTheDocument()
+})
+
 it('preserves six payment and credit decimals in USDT history', async () => {
   vi.mocked(api.get).mockResolvedValue({
     data: {

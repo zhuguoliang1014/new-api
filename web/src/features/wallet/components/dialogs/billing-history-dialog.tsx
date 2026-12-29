@@ -45,7 +45,6 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -54,6 +53,7 @@ import {
   getPaymentMethodName,
   formatTimestamp,
 } from '../../lib/billing'
+import { BillingOrderQuota, BillingOrderTitle } from '../BillingOrderDetails'
 
 interface BillingHistoryDialogProps {
   open: boolean
@@ -233,6 +233,12 @@ export function BillingHistoryDialog({
                         />
                       </div>
 
+                      {record.order_type === 'subscription' && (
+                        <div className='mt-3'>
+                          <BillingOrderTitle record={record} />
+                        </div>
+                      )}
+
                       {/* Details Grid */}
                       <div className='mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:grid-cols-3 sm:gap-4'>
                         <div className='space-y-1'>
@@ -243,24 +249,23 @@ export function BillingHistoryDialog({
                             {getPaymentMethodName(record.payment_method, t)}
                           </div>
                         </div>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
-                            {t('Amount')}
-                          </Label>
-                          <div className='text-sm font-semibold'>
-                            {formatCurrencyFromUSD(record.amount, {
-                              digitsLarge: 2,
-                              digitsSmall: 2,
-                              abbreviate: false,
-                            })}
-                          </div>
-                        </div>
+                        <BillingOrderQuota
+                          record={record}
+                          label={
+                            record.order_type === 'subscription'
+                              ? t('Quota')
+                              : t('Amount')
+                          }
+                        />
                         <div className='space-y-1'>
                           <Label className='text-muted-foreground text-xs'>
                             {t('Payment')}
                           </Label>
-                          <div className='text-sm font-semibold text-red-600'>
+                          <div className='text-destructive text-sm font-semibold'>
                             {formatNumber(record.money)}
+                            {record.payment_currency
+                              ? ` ${record.payment_currency}`
+                              : ''}
                           </div>
                         </div>
                       </div>

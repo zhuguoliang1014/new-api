@@ -147,6 +147,7 @@
     "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.": "{{provider}}登录接口返回了无效响应，暂时无法通过该平台登录。请稍后重新发起登录，或使用其他登录方式。",
     "{{provider}} returned empty user info, please check settings": "{{provider}} 获取用户信息为空，请检查设置",
     "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}": "{{provider}} 充值成功，充值额度: {{quota}}，支付金额: {{amount}}",
+    "{{quantity}} copies": "{{quantity}} 份",
     "{{ratio}} (approx.)": "{{ratio}}（近似）",
     "{{seconds}}s elapsed": "已等待 {{seconds}} 秒",
     "{{selected}} of {{total}} changed fields selected": "已勾选 {{selected}} / {{total}} 个变更字段",

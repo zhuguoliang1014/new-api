@@ -147,6 +147,7 @@
     "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.": "{{provider}}登入介面回傳無效回應，暫時無法透過該平台登入。請稍後重新登入，或使用其他登入方式。",
     "{{provider}} returned empty user info, please check settings": "{{provider}} 回傳的使用者資訊為空，請檢查設定",
     "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}": "{{provider}} 儲值成功，儲值額度：{{quota}}，支付金額：{{amount}}",
+    "{{quantity}} copies": "{{quantity}} 份",
     "{{ratio}} (approx.)": "{{ratio}}（近似）",
     "{{seconds}}s elapsed": "已等待 {{seconds}} 秒",
     "{{selected}} of {{total}} changed fields selected": "已勾選 {{selected}} / {{total}} 個變更欄位",

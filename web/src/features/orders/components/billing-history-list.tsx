@@ -42,6 +42,10 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getHupijiaoTopupOrderStatus } from '@/features/my-wallet/api'
+import {
+  BillingOrderQuota,
+  BillingOrderTitle,
+} from '@/features/wallet/components/BillingOrderDetails'
 import { useBillingHistory } from '@/features/wallet/hooks/use-billing-history'
 import {
   formatTimestamp,
@@ -52,7 +56,6 @@ import { getUSDTTransactionURL } from '@/features/wallet/lib/usdt'
 import type { TopupRecord } from '@/features/wallet/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { getSelf } from '@/lib/api'
-import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 interface BillingHistoryListProps {
@@ -245,9 +248,6 @@ export function BillingHistoryList({
                   !!record.chain_amount_cny &&
                   !record.chain_review_required &&
                   record.status === 'pending'
-                const orderTitle =
-                  record.order_title?.trim() ||
-                  (isSubscription ? t('Subscription') : t('Quota Top-up'))
                 return (
                   <div
                     key={record.id}
@@ -335,17 +335,12 @@ export function BillingHistoryList({
                       />
                     </div>
 
-                    <div className='mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4'>
+                    <div className='mt-4 grid grid-cols-[minmax(0,4fr)_minmax(0,3fr)] gap-3 sm:grid-cols-4'>
                       <div className='space-y-1'>
                         <Label className='text-muted-foreground text-xs'>
                           {t('Order Title')}
                         </Label>
-                        <div
-                          className='truncate text-sm font-medium'
-                          title={orderTitle}
-                        >
-                          {orderTitle}
-                        </div>
+                        <BillingOrderTitle record={record} />
                       </div>
                       <div className='space-y-1'>
                         <Label className='text-muted-foreground text-xs'>
@@ -359,31 +354,11 @@ export function BillingHistoryList({
                             : getPaymentMethodName(record.payment_method, t)}
                         </div>
                       </div>
-                      <div className='space-y-1'>
-                        <Label className='text-muted-foreground text-xs'>
-                          {t('Quota')}
-                        </Label>
-                        <div className='text-sm font-semibold'>
-                          {formatCurrencyFromUSD(record.amount, {
-                            digitsLarge: isCrypto ? 6 : 2,
-                            digitsSmall: isCrypto ? 6 : 2,
-                            minimumNonZero: isCrypto ? 0.000001 : undefined,
-                            abbreviate: false,
-                            locale,
-                          })}
-                          {!!bonusUSD && (
-                            <p className='text-success text-xs'>
-                              {t('Recharge bonus')} +
-                              {formatCurrencyFromUSD(bonusUSD, {
-                                digitsLarge: 2,
-                                digitsSmall: 2,
-                                locale,
-                                abbreviate: false,
-                              })}
-                            </p>
-                          )}
-                        </div>
-                      </div>
+                      <BillingOrderQuota
+                        record={record}
+                        label={t('Quota')}
+                        bonusUSD={bonusUSD}
+                      />
                       <div className='space-y-1'>
                         <Label className='text-muted-foreground text-xs'>
                           {t('Payment')}

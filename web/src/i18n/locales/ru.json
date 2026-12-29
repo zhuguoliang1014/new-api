@@ -147,6 +147,7 @@
     "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.": "Сервис входа {{provider}} вернул некорректный ответ. Вход через этот сервис временно недоступен. Начните вход заново позже или используйте другой способ входа.",
     "{{provider}} returned empty user info, please check settings": "{{provider}} вернул пустые данные пользователя, проверьте настройки",
     "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}": "Пополнение через {{provider}} выполнено, зачислено: {{quota}}, сумма оплаты: {{amount}}",
+    "{{quantity}} copies": "{{quantity}} шт.",
     "{{ratio}} (approx.)": "{{ratio}} (прибл.)",
     "{{seconds}}s elapsed": "Прошло {{seconds}} с",
     "{{selected}} of {{total}} changed fields selected": "Выбрано изменённых полей: {{selected}} из {{total}}",

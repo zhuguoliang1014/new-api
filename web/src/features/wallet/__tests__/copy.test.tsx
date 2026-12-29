@@ -55,6 +55,12 @@ it('translates billing history statuses and updates them when the language chang
           trade_no: `order-${id}`,
           payment_method: 'stripe',
           create_time: 1,
+          ...(status === 'success' && {
+            order_type: 'subscription',
+            order_title: 'Monthly plan',
+            subscription_quantity: 2,
+            subscription_unit_amount: 5,
+          }),
         })),
       },
     },
@@ -70,10 +76,14 @@ it('translates billing history statuses and updates them when the language chang
     </QueryClientProvider>
   )
   await screen.findByText('order-0')
+  expect(screen.getByText('Monthly plan')).toBeVisible()
+  expect(screen.getByText('2 份')).toBeVisible()
+  expect(screen.getByText('$5 × 2')).toBeVisible()
   for (const label of ['已支付', '待支付', '已过期']) {
     expect(screen.getByText(label)).toBeVisible()
   }
   await act(() => i18n.changeLanguage('en'))
+  expect(screen.getByText('2 copies')).toBeVisible()
   for (const label of ['Paid', 'Awaiting payment', 'Expired']) {
     expect(screen.getByText(label)).toBeVisible()
   }

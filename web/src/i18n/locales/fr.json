@@ -147,6 +147,7 @@
     "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.": "Le service de connexion {{provider}} a renvoyé une réponse non valide. La connexion via ce fournisseur est temporairement indisponible. Réessayez plus tard ou utilisez un autre mode de connexion.",
     "{{provider}} returned empty user info, please check settings": "{{provider}} a renvoyé des informations utilisateur vides, veuillez vérifier les paramètres",
     "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}": "Recharge {{provider}} réussie, montant ajouté : {{quota}}, montant payé : {{amount}}",
+    "{{quantity}} copies": "{{quantity}} exemplaires",
     "{{ratio}} (approx.)": "{{ratio}} (env.)",
     "{{seconds}}s elapsed": "{{seconds}} s écoulées",
     "{{selected}} of {{total}} changed fields selected": "{{selected}} / {{total}} champs modifiés sélectionnés",

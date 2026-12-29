@@ -147,6 +147,7 @@
     "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.": "{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.",
     "{{provider}} returned empty user info, please check settings": "{{provider}} returned empty user info, please check settings",
     "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}": "{{provider}} top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}",
+    "{{quantity}} copies": "{{quantity}} copies",
     "{{ratio}} (approx.)": "{{ratio}} (approx.)",
     "{{seconds}}s elapsed": "{{seconds}}s elapsed",
     "{{selected}} of {{total}} changed fields selected": "{{selected}} of {{total}} changed fields selected",

@@ -327,6 +327,46 @@ func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
 				}
 				assert.Empty(t, salesFor(p))
 			})
+			t.Run("subscription_order_history", func(t *testing.T) {
+				previousUnit := common.QuotaPerUnit
+				common.QuotaPerUnit = 500_000
+				t.Cleanup(func() { common.QuotaPerUnit = previousUnit })
+				p := newPlan(0)
+				p.Title, p.PriceCNY, p.TotalAmount = "Original plan", 39.2, 140_000_000
+				require.NoError(t, db.Save(p).Error)
+				pair := newOrder(p, PaymentProviderHupijiao, "pair")
+				pair.Quantity, pair.Money = 2, 78.4
+				single := newOrder(p, PaymentProviderHupijiao, "single")
+				single.Money = 39.2
+				for _, order := range []*SubscriptionOrder{pair, single} {
+					require.NoError(t, order.Insert())
+					require.NoError(t, CompleteHupijiaoSubscriptionOrder(order.TradeNo, order.Money, "paid"))
+				}
+				// The order must still describe the original purchase after catalog changes.
+				require.NoError(t, db.Model(p).Updates(map[string]any{"title": "Revised plan", "total_amount": 0}).Error)
+				legacy := newOrder(p, PaymentProviderEpay, "legacy")
+				require.NoError(t, db.Create(legacy).Error)
+				records := BuildTopUpRecords([]*TopUp{
+					GetTopUpByTradeNo(pair.TradeNo), GetTopUpByTradeNo(single.TradeNo),
+					{TradeNo: legacy.TradeNo}, {TradeNo: "recharge", Amount: 10, Money: 78.4},
+				})
+				require.Len(t, records, 4)
+				assert.Equal(t, "subscription", records[0].OrderType)
+				assert.Equal(t, "Original plan", records[0].OrderTitle)
+				assert.Equal(t, 2, records[0].SubscriptionQuantity)
+				assert.Equal(t, common.GetPointer(280.0), records[0].SubscriptionUnitAmount)
+				assert.Equal(t, 560.0, records[0].Amount)
+				assert.Equal(t, 78.4, records[0].Money)
+				assert.Equal(t, "CNY", records[0].PaymentCurrency)
+				assert.Equal(t, 1, records[1].SubscriptionQuantity)
+				assert.Equal(t, 280.0, records[1].Amount)
+				assert.Equal(t, 39.2, records[1].Money)
+				assert.Equal(t, "Revised plan", records[2].OrderTitle)
+				assert.Equal(t, common.GetPointer(0.0), records[2].SubscriptionUnitAmount)
+				assert.Zero(t, records[3].SubscriptionQuantity)
+				assert.Nil(t, records[3].SubscriptionUnitAmount)
+				assert.Equal(t, 10.0, records[3].Amount)
+			})
 			t.Run("quick_freeze_requires_usable_prior_copy", func(t *testing.T) {
 				buyer := User{Username: "prompt-buyer", AffCode: "prompt-buyer", Quota: 5000000, Group: "default"}
 				require.NoError(t, db.Create(&buyer).Error)
