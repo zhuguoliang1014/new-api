@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import type {
   SelfSubscriptionData,
@@ -29,18 +29,6 @@ import type {
 import { api } from '@/lib/api'
 
 import { MySubscriptionsCard } from '../my-subscriptions-card'
-
-beforeEach(() => {
-  // The history dialog's scroll area queries the Web Animations API.
-  if ('getAnimations' in Element.prototype) return
-  Object.defineProperty(Element.prototype, 'getAnimations', {
-    configurable: true,
-    value: () => [],
-  })
-  return () => {
-    Reflect.deleteProperty(Element.prototype, 'getAnimations')
-  }
-})
 
 function renderSubscription(
   frozen: boolean,
@@ -80,14 +68,6 @@ function renderSubscription(
   }
   if (!frozen) data.subscriptions = data.all_subscriptions
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url.startsWith('/api/subscription/self/history?')) {
-      return {
-        data: {
-          success: true,
-          data: { total: 1, items: data.all_subscriptions },
-        },
-      }
-    }
     return {
       data: {
         success: true,
@@ -107,6 +87,18 @@ function renderSubscription(
   return data
 }
 
+it('uses the subscription snapshot without loading the store or requesting a second history', async () => {
+  renderSubscription(false, false, true, 1)
+  const user = userEvent.setup()
+  await screen.findByText('Pro')
+  await user.click(screen.getByRole('tab', { name: 'Subscription History 0' }))
+  await user.click(screen.getByRole('tab', { name: 'Available 1' }))
+  expect(screen.getByText('Pro')).toBeVisible()
+  expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual([
+    '/api/subscription/self',
+  ])
+})
+
 it.each([
   { frozen: false, used: 1000 },
   { frozen: true, used: 1001 },
@@ -114,19 +106,15 @@ it.each([
   'shows a spent subscription only in history when frozen=$frozen',
   async ({ frozen, used }) => {
     renderSubscription(frozen, false, true, 1, { amount_used: used })
-    await screen.findByRole('region', { name: 'Freeze cards' })
-    expect(screen.queryByText('Pro')).not.toBeInTheDocument()
-    expect(screen.queryByText(/1 active|1 frozen/)).not.toBeInTheDocument()
+    const history = await screen.findByRole('tabpanel', {
+      name: 'Subscription History 1',
+    })
+    expect(screen.getByRole('tab', { name: 'Available 0' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Frozen 0' })).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Freeze Pro|Resume Pro/ })
     ).not.toBeInTheDocument()
-    expect(screen.getByText('No available subscriptions')).toBeVisible()
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Subscription History (1)' })
-    )
-    const history = await screen.findByRole('dialog', {
-      name: 'Subscription History',
-    })
     expect(await within(history).findByText('Pro')).toBeVisible()
     expect(within(history).getByText('Exhausted')).toBeVisible()
     expect(
@@ -146,9 +134,6 @@ it('allows a paused recurring plan to resume its reset clock from history withou
     sub.frozen_at = 0
     return { data: { success: true, data: sub } }
   })
-  await userEvent.click(
-    await screen.findByRole('button', { name: 'Subscription History (1)' })
-  )
   await userEvent.click(
     await screen.findByRole('button', { name: 'Resume quota resets' })
   )
@@ -205,8 +190,9 @@ it('freezes once, displays the frozen subscription, and exposes resume', async (
   resolve({
     data: { success: true, data: data.all_subscriptions[0].subscription },
   })
-  expect(await screen.findByText('Frozen')).toBeVisible()
-  expect(screen.getByText('1 frozen')).toBeVisible()
+  expect(
+    await screen.findByRole('tabpanel', { name: 'Frozen 1' })
+  ).toBeVisible()
   expect(screen.queryByText('No Active')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Resume Pro' })).toBeEnabled()
   expect(
@@ -244,7 +230,7 @@ it('keeps frozen validity paused after the original end date passes', async () =
   sub.end_time = Math.floor(Date.now() / 1000) - 86400
   sub.frozen_at = sub.end_time - 29 * 86400
   expect(await screen.findByText('29 days remaining')).toBeVisible()
-  expect(screen.getByText('Frozen')).toBeVisible()
+  expect(screen.getByRole('tabpanel', { name: 'Frozen 1' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Resume Pro' })).toBeEnabled()
 })
 
@@ -260,8 +246,26 @@ it('retains the active state and shows the server rejection when freezing fails'
   await waitFor(() =>
     expect(error).toHaveBeenCalledWith('Today is not a public holiday.')
   )
-  expect(screen.getByText('Active')).toBeVisible()
+  expect(screen.getByRole('tabpanel', { name: 'Available 1' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Freeze Pro' })).toBeEnabled()
+})
+
+it('keeps one freeze card and updates its quantity without spending a card when viewing rules', async () => {
+  const data = renderSubscription(false, false, true, 12)
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  const region = await screen.findByRole('region', { name: 'Freeze cards' })
+  const card = within(region).getByRole('button')
+  const quantity = within(card).getByText('12 cards')
+  expect(quantity).toHaveAttribute('aria-live', 'polite')
+  await user.click(quantity)
+  expect(card).toHaveAttribute('aria-expanded', 'true')
+  expect(within(region).getByText(/Free on mainland China/)).toBeVisible()
+  data.freeze_cards = 1
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await within(card).findByText('1 card')).toBeVisible()
+  expect(within(region).getAllByRole('button')).toEqual([card])
+  expect(put).not.toHaveBeenCalled()
 })
 
 it('requires explicit confirmation before using a card and allows cancel without a request', async () => {
@@ -270,17 +274,22 @@ it('requires explicit confirmation before using a card and allows cancel without
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
   const cards = await screen.findByRole('region', { name: 'Freeze cards' })
-  expect(within(cards).getByText('2')).toBeVisible()
+  expect(within(cards).getByText('2 cards')).toBeVisible()
   expect(cards).toHaveTextContent('1 card per freeze')
   const plan = screen.getByRole('button', { name: 'Freeze Pro' })
   expect(plan).toHaveTextContent('Freeze with 1 card')
-  expect(
-    cards.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy()
   await userEvent.click(screen.getByRole('button', { name: 'Freeze Pro' }))
-  expect(await screen.findByRole('alertdialog')).toBeVisible()
+  const confirmation = await screen.findByRole('group', {
+    name: 'Use a freeze card?',
+  })
+  expect(within(confirmation).getByText(/will not be returned/)).toBeVisible()
+  expect(confirmation.closest('[role=listitem]')).toHaveTextContent('Pro')
+  expect(confirmation).toHaveFocus()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(put).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('button', { name: 'Freeze Pro' })).toHaveFocus()
   expect(put).not.toHaveBeenCalled()
   await userEvent.click(screen.getByRole('button', { name: 'Freeze Pro' }))
   await userEvent.click(
@@ -329,9 +338,9 @@ it('allows confirmed card freezing when the holiday calendar is unavailable', as
     screen.getByRole('button', { name: 'Use 1 card and freeze' })
   )
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
-  expect(screen.getByText('Active')).toBeVisible()
+  expect(screen.getByRole('tabpanel', { name: 'Available 1' })).toBeVisible()
   const cards = screen.getByRole('region', { name: 'Freeze cards' })
-  expect(within(cards).getByText('1')).toBeVisible()
+  expect(within(cards).getByText('1 card')).toBeVisible()
   expect(cards).toHaveTextContent('The holiday calendar is unavailable')
 })
 
@@ -363,8 +372,46 @@ it('refreshes the card balance after confirmed freezing and blocks duplicate con
   expect(
     await within(
       screen.getByRole('region', { name: 'Freeze cards' })
-    ).findByText('0')
+    ).findByText('0 cards')
   ).toBeVisible()
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Resume Pro' })).toBeEnabled()
+})
+
+it('cancels an inline card confirmation on tab change and keeps freeze rules inside the manager', async () => {
+  renderSubscription(false, false, true, 2)
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  const cards = await screen.findByRole('region', { name: 'Freeze cards' })
+  const rules = within(cards).getByRole('button')
+  expect(rules).toHaveAttribute('aria-expanded', 'false')
+  await user.click(rules)
+  expect(
+    within(cards).getByText(/Free on mainland China public holidays/)
+  ).toBeVisible()
+  await user.click(rules)
+  await user.click(screen.getByRole('button', { name: 'Freeze Pro' }))
+  expect(
+    screen.getByRole('button', { name: 'Use 1 card and freeze' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Subscription History 0' }))
+  await user.click(screen.getByRole('tab', { name: 'Available 1' }))
+  expect(
+    screen.queryByRole('button', { name: 'Use 1 card and freeze' })
+  ).not.toBeInTheDocument()
+  expect(put).not.toHaveBeenCalled()
+})
+
+it('returns to the freeze button when Escape dismisses the inline confirmation', async () => {
+  renderSubscription(false, false, true, 1)
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  const trigger = await screen.findByRole('button', { name: 'Freeze Pro' })
+  await user.click(trigger)
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+  expect(
+    screen.queryByRole('button', { name: 'Use 1 card and freeze' })
+  ).not.toBeInTheDocument()
+  expect(put).not.toHaveBeenCalled()
 })

@@ -17,12 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronRight, Layers, X } from 'lucide-react'
-import { lazy, Suspense, useState, type RefObject } from 'react'
+import { lazy, Suspense, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   sideDrawerContentClassName,
-  sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
 import { LoadingState } from '@/components/loading-state'
@@ -56,6 +55,7 @@ export function MySubscriptionsSheet(props: {
   const { t, i18n } = useTranslation()
   const [localOpen, setOpen] = useState(false)
   const open = props.open ?? localOpen
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   return (
@@ -89,17 +89,22 @@ export function MySubscriptionsSheet(props: {
         </SheetTrigger>
       )}
       <SheetContent
+        initialFocus={titleRef}
         finalFocus={props.finalFocus}
         className={sideDrawerContentClassName('sm:max-w-2xl')}
         showCloseButton={false}
       >
         <SheetHeader
           className={sideDrawerHeaderClassName(
-            'flex-row items-center justify-between gap-3'
+            'flex-row items-center justify-between gap-3 border-b-0 pb-0 sm:pb-0'
           )}
         >
-          <SheetTitle className='flex min-w-0 items-center gap-2.5 text-lg font-semibold'>
-            <IconBadge className='bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200'>
+          <SheetTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className='flex min-w-0 items-center gap-2.5 text-xl font-semibold tracking-tight outline-none'
+          >
+            <IconBadge tone='primary' className='text-secondary-foreground'>
               <Layers aria-hidden='true' />
             </IconBadge>
             {t('My Subscriptions')}
@@ -112,10 +117,10 @@ export function MySubscriptionsSheet(props: {
             <X className='size-4' aria-hidden='true' />
           </SheetClose>
         </SheetHeader>
-        <div className={sideDrawerFormClassName('bg-muted/25')}>
+        <div className='flex min-h-0 flex-1 flex-col'>
           {open && (
             <Suspense fallback={<LoadingState />}>
-              <MySubscriptionsCard embedded />
+              <MySubscriptionsCard />
             </Suspense>
           )}
         </div>

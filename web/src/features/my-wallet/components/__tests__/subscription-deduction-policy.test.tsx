@@ -159,7 +159,7 @@ test('omits spent plans from both displayed and saved order while retaining frac
     name: 'Subscription deduction order',
   })
   expect(getSubscriptionRows(list)).toHaveLength(2)
-  expect(screen.getByText('2 active')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Available 2' })).toBeVisible()
   expect(within(list).queryByText('Plan 2')).not.toBeInTheDocument()
   expect(within(list).getByText('Unlimited')).toBeVisible()
   expect(within(list).getByText('$0.3503')).toBeVisible()

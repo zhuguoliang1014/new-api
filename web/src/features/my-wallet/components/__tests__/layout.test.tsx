@@ -164,15 +164,67 @@ it('opens active subscriptions in the shared sheet and restores keyboard focus o
   expect(await within(panel).findByText('Plan 1')).toBeVisible()
   expect(panel).toHaveClass('w-full', 'sm:max-w-2xl')
   expect(
-    within(panel)
-      .getByRole('region', { name: 'My Subscriptions' })
-      .querySelector('[data-slot=card]')
-  ).toHaveClass('bg-transparent')
+    within(panel).getByRole('tab', { name: 'Available 1' })
+  ).toHaveAttribute('aria-selected', 'true')
   await userEvent.keyboard('{Escape}')
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   )
   expect(trigger).toHaveFocus()
+})
+
+it('keeps all three subscription views inside one sheet, including keyboard navigation', async () => {
+  const available = subscription(1)
+  const frozen = subscription(2)
+  frozen.subscription.status = 'frozen'
+  const spent = subscription(3)
+  spent.subscription.amount_used = spent.subscription.amount_total
+  const user = userEvent.setup()
+  await renderSubscriptions([available, frozen, spent])
+  await user.click(screen.getByRole('button', { name: /My Subscriptions/ }))
+  const panel = await screen.findByRole('dialog', { name: 'My Subscriptions' })
+  const tabs = within(panel)
+  const active = await tabs.findByRole('tab', { name: 'Available 1' })
+  expect(active).toHaveAttribute('aria-selected', 'true')
+  expect(tabs.getByText('Plan 1')).toBeVisible()
+  expect(tabs.queryByText('Plan 2')).not.toBeInTheDocument()
+  expect(tabs.queryByText('Plan 3')).not.toBeInTheDocument()
+  await user.click(tabs.getByRole('tab', { name: 'Frozen 1' }))
+  expect(tabs.getByRole('button', { name: 'Resume Plan 2' })).toBeEnabled()
+  await user.keyboard('{ArrowRight}{Enter}')
+  const history = tabs.getByRole('tabpanel', { name: 'Subscription History 1' })
+  expect(within(history).getByText('Plan 3')).toBeVisible()
+  expect(within(history).getByText('Exhausted')).toBeVisible()
+  expect(within(history).queryByRole('button')).not.toBeInTheDocument()
+  expect(screen.getAllByRole('dialog', { hidden: true })).toEqual([panel])
+  await user.click(active)
+  expect(tabs.getByText('Plan 1')).toBeVisible()
+})
+
+it('opens directly on past plans when nothing is usable and paginates long histories in place', async () => {
+  const records = Array.from({ length: 11 }, (_, index) => {
+    const record = subscription(index + 1)
+    record.subscription.status = index ? 'expired' : 'cancelled'
+    return record
+  })
+  await renderSubscriptions(records)
+  await userEvent.click(
+    screen.getByRole('button', { name: /My Subscriptions/ })
+  )
+  const history = await screen.findByRole('tabpanel', {
+    name: 'Subscription History 11',
+  })
+  expect(within(history).getByText('Plan 1')).toBeVisible()
+  expect(within(history).getByText('Cancelled')).toBeVisible()
+  expect(within(history).queryByText('Plan 11')).not.toBeInTheDocument()
+  await userEvent.click(
+    within(history).getByRole('button', { name: 'Go to next page' })
+  )
+  expect(await within(history).findByText('Plan 11')).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: 'Available 0' }))
+  expect(screen.getByText('No available subscriptions')).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: 'Frozen 0' }))
+  expect(screen.getByText('No frozen subscriptions')).toBeVisible()
 })
 
 it('wraps long purchased plan names and pairs used quota with the remaining amount', async () => {
@@ -244,7 +296,9 @@ it('keeps the remaining subscription visible and removes ordering controls after
   await userEvent.click(
     within(overview).getByRole('button', { name: 'Refresh' })
   )
-  expect(await within(overview).findByText('1 active')).toBeVisible()
+  expect(
+    await within(overview).findByRole('tab', { name: 'Available 1' })
+  ).toBeVisible()
   expect(within(overview).getByText('Plan 1')).toBeVisible()
   expect(
     within(overview).queryByText(

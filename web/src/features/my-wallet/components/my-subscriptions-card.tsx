@@ -1,3 +1,21 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
 import {
   DndContext,
   KeyboardSensor,
@@ -10,88 +28,48 @@ import {
 } from '@dnd-kit/core'
 import {
   SortableContext,
-  arrayMove,
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { useMutation } from '@tanstack/react-query'
-import { History, Layers, RefreshCw, Snowflake } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { Trans, useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import {
+  ArrowDownUp,
+  History,
+  Layers,
+  RefreshCw,
+  Snowflake,
+} from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
-import { TitledCard } from '@/components/ui/titled-card'
-import {
-  getPublicPlans,
-  getSelfSubscriptionFull,
-  updateSubscriptionPriorities,
-  updateBillingPreference,
-  setSubscriptionFrozen,
-} from '@/features/subscriptions/api'
-import {
-  compareSubscriptionPriority,
-  getWalletSubscriptionStatus,
-} from '@/features/subscriptions/lib/availability'
-import type {
-  BillingPreference,
-  PlanRecord,
-  UserSubscriptionRecord,
-  SubscriptionFreezePolicy,
-} from '@/features/subscriptions/types'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
-import { handleServerError } from '@/lib/handle-server-error'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import { SubscriptionHistoryDialog } from './subscription-history-dialog'
+import { useMySubscriptions } from '../hooks/use-my-subscriptions'
+import { SubscriptionControls } from './subscription-controls'
+import { SubscriptionHistory } from './subscription-history'
 import { type FreezeMode, SubscriptionRow } from './subscription-row'
 
-interface MySubscriptionsCardProps {
-  refreshSignal?: number
-  embedded?: boolean
-}
-
-export function MySubscriptionsCard({
-  refreshSignal,
-  embedded = false,
-}: MySubscriptionsCardProps = {}) {
+export function MySubscriptionsCard() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const [allSubscriptions, setAllSubscriptions] = useState<
-    UserSubscriptionRecord[]
-  >([])
-  const [activeSubscriptions, setActiveSubscriptions] = useState<
-    UserSubscriptionRecord[]
-  >([])
-  const [plans, setPlans] = useState<PlanRecord[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [billingPreference, setBillingPreference] =
-    useState<BillingPreference>('subscription_first')
-  const preferenceId = useId()
-  const [historyDialogOpen, setHistoryDialogOpen] = useState(false)
-  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
-  const [freezeCards, setFreezeCards] = useState<number | null>(null)
-  const [confirmFreezeId, setConfirmFreezeId] = useState<number | null>(null)
-  const [freezePolicy, setFreezePolicy] = useState<SubscriptionFreezePolicy>()
-
-  useEffect(() => {
-    const id = window.setInterval(
-      () => setNowSec(Math.floor(Date.now() / 1000)),
-      60_000
-    )
-    return () => window.clearInterval(id)
-  }, [])
-
+  const manager = useMySubscriptions()
+  const {
+    orderedActive,
+    frozenSubscriptions,
+    history,
+    activeOrder,
+    nowSec,
+    freezeCards,
+    freezePolicy,
+    busy,
+    view,
+    updateFreeze,
+  } = manager
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, {
@@ -100,226 +78,28 @@ export function MySubscriptionsCard({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
 
-  const fetchData = useCallback(async () => {
-    const [subRes, planRes] = await Promise.all([
-      getSelfSubscriptionFull(),
-      getPublicPlans(),
-    ])
-    requireServerSuccess(subRes)
-    requireServerSuccess(planRes)
-    if (subRes.data) {
-      const active = subRes.data.subscriptions || []
-      const all = subRes.data.all_subscriptions || []
-      setBillingPreference(
-        ['wallet_first', 'wallet_only'].includes(subRes.data.billing_preference)
-          ? 'wallet_first'
-          : 'subscription_first'
-      )
-      setActiveSubscriptions([...active].sort(compareSubscriptionPriority))
-      setAllSubscriptions(all)
-      setFreezePolicy(subRes.data.freeze_policy)
-      setFreezeCards(subRes.data.freeze_cards ?? 0)
-    }
-    if (planRes.success) setPlans(planRes.data || [])
-  }, [])
-
-  const freezeMutation = useMutation({
-    mutationFn: async (input: {
-      id: number
-      frozen: boolean
-      useFreezeCard?: boolean
-    }) => {
-      const response = await setSubscriptionFrozen(
-        input.id,
-        input.frozen,
-        input.useFreezeCard
-      )
-      requireServerSuccess(response)
-      return { input, subscription: response.data }
-    },
-    retry: false,
-    onSuccess: async (result) => {
-      setConfirmFreezeId(null)
-      if (result.subscription) {
-        const subscription = result.subscription
-        setAllSubscriptions((records) =>
-          records.map((record) =>
-            record.subscription.id === subscription.id
-              ? { ...record, subscription }
-              : record
-          )
-        )
-        setActiveSubscriptions((records) => {
-          const updated = records.filter(
-            (record) => record.subscription.id !== subscription.id
-          )
-          if (subscription.status === 'active') updated.push({ subscription })
-          return updated
-        })
-      }
-      toast.success(
-        result.input.frozen
-          ? t('Subscription frozen')
-          : t('Subscription resumed')
-      )
-      try {
-        await fetchData()
-      } catch (error) {
-        handleServerError(error)
-      }
-    },
-    onError: (error) => handleServerError(error),
-  })
-
-  const preferenceMutation = useMutation({
-    mutationFn: async (preference: BillingPreference) => {
-      const response = await updateBillingPreference(preference)
-      requireServerSuccess(response)
-      return response.data?.billing_preference ?? preference
-    },
-    retry: false,
-    onSuccess: (preference) => {
-      setBillingPreference(preference)
-      toast.success(t('Billing preference updated'))
-    },
-    onError: (error) => handleServerError(error),
-  })
-
-  const priorityMutation = useMutation({
-    mutationFn: async (input: {
-      order: UserSubscriptionRecord[]
-      previousOrder: UserSubscriptionRecord[]
-    }) => {
-      const response = await updateSubscriptionPriorities(
-        input.order.map(({ subscription }, index) => ({
-          id: subscription.id,
-          priority: input.order.length - index,
-        }))
-      )
-      requireServerSuccess(response)
-    },
-    retry: false,
-    onSuccess: () => {
-      toast.success(t('Priority updated'))
-    },
-    onError: (error, input) => {
-      setActiveSubscriptions(input.previousOrder)
-      handleServerError(error)
-    },
-  })
-  const saving = priorityMutation.isPending || preferenceMutation.isPending
-  const busy = saving || refreshing || freezeMutation.isPending
-
-  const handleFreeze = (id: number, frozen: boolean) => {
-    if (busy) return
-    if (frozen && freezePolicy?.allowed !== true) {
-      setConfirmFreezeId(id)
-      return
-    }
-    freezeMutation.mutate({ id, frozen })
-  }
-
-  useEffect(() => {
-    const init = async () => {
-      setLoading(true)
-      try {
-        await fetchData()
-      } catch (error) {
-        handleServerError(error)
-      } finally {
-        setLoading(false)
-      }
-    }
-    void init()
-  }, [fetchData])
-
-  useEffect(() => {
-    if (
-      refreshSignal === undefined ||
-      refreshSignal === 0 ||
-      saving ||
-      freezeMutation.isPending
-    ) {
-      return
-    }
-    void fetchData().catch(handleServerError)
-  }, [refreshSignal, fetchData, saving, freezeMutation.isPending])
-
-  const planTitleMap = useMemo(() => {
-    return new Map(plans.map((item) => [item.plan.id, item.plan.title]))
-  }, [plans])
-
-  // All reorder controls and requests operate on the same visible rows.
-  const orderedActive = activeSubscriptions.filter(
-    ({ subscription }) =>
-      getWalletSubscriptionStatus(subscription, nowSec) === 'active'
-  )
-  const activeOrder = orderedActive.map(({ subscription }) => subscription.id)
-  const frozenSubscriptions = allSubscriptions.filter(
-    ({ subscription }) =>
-      getWalletSubscriptionStatus(subscription, nowSec) === 'frozen'
-  )
-  const inactiveCount = allSubscriptions.filter(({ subscription }) => {
-    const status = getWalletSubscriptionStatus(subscription, nowSec)
-    return status !== 'active' && status !== 'frozen'
-  }).length
-
-  const handleRefresh = async () => {
-    setRefreshing(true)
-    try {
-      await fetchData()
-    } catch (error) {
-      handleServerError(error)
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
-  const moveSubscription = (from: number, to: number) => {
-    if (
-      busy ||
-      from === to ||
-      from < 0 ||
-      to < 0 ||
-      to >= orderedActive.length
-    ) {
-      return
-    }
-    const order = arrayMove(orderedActive, from, to)
-    setActiveSubscriptions(order)
-    priorityMutation.mutate({ order, previousOrder: orderedActive })
-  }
-
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
     const oldIndex = activeOrder.indexOf(Number(active.id))
     const newIndex = activeOrder.indexOf(Number(over.id))
-    moveSubscription(oldIndex, newIndex)
+    manager.moveSubscription(oldIndex, newIndex)
   }
 
-  const activeCount = orderedActive.length
-  const draggable = activeOrder.length > 1
-
-  if (loading || (freezeCards === null && refreshing)) {
-    if (embedded) {
-      return <Skeleton className='h-28 w-full shrink-0 rounded-xl' />
-    }
+  if (manager.loading || (freezeCards === null && manager.refreshing)) {
     return (
-      <TitledCard
-        title={t('My Subscriptions')}
-        icon={<Layers className='h-4 w-4' aria-hidden='true' />}
-      >
-        <Skeleton className='h-20 w-full' />
-      </TitledCard>
+      <div className='flex flex-col gap-4 p-4 sm:p-6'>
+        <Skeleton className='h-9 w-2/3' />
+        <Skeleton className='h-44 w-full rounded-xl' />
+        <Skeleton className='h-44 w-full rounded-xl' />
+      </div>
     )
   }
-
   if (freezeCards === null) {
     return (
       <ErrorState
         title={t('Unable to load subscription details.')}
-        onRetry={handleRefresh}
+        onRetry={manager.handleRefresh}
       />
     )
   }
@@ -327,298 +107,199 @@ export function MySubscriptionsCard({
   let freezeMode: FreezeMode = 'unavailable'
   if (freezePolicy?.allowed) freezeMode = 'free'
   else if (freezeCards > 0) freezeMode = 'card'
-  const freezeLabels = {
-    free: t('Free to freeze today'),
-    card: t('1 card per freeze'),
-    unavailable: t('No freeze cards available'),
-  }
+
+  const tabs = [
+    { value: 'active', label: t('Available'), count: orderedActive.length },
+    { value: 'frozen', label: t('Frozen'), count: frozenSubscriptions.length },
+    {
+      value: 'history',
+      label: t('Subscription History'),
+      count: history.length,
+    },
+  ] as const
+  const draggable = activeOrder.length > 1
+  const empty =
+    !orderedActive.length && !frozenSubscriptions.length && !history.length
+  const rows = view === 'frozen' ? frozenSubscriptions : orderedActive
+  const list = (
+    <div
+      role='list'
+      aria-label={
+        view === 'frozen' ? t('Frozen') : t('Subscription deduction order')
+      }
+      className='flex flex-col gap-3'
+    >
+      {rows.map((record, index) => (
+        <SubscriptionRow
+          key={record.subscription.id}
+          record={record}
+          order={view === 'active' && draggable ? index + 1 : undefined}
+          onMove={(offset) => manager.moveSubscription(index, index + offset)}
+          moveDownDisabled={index === activeOrder.length - 1}
+          nowSec={nowSec}
+          freezeMode={freezeMode}
+          freezeCards={freezeCards}
+          busy={busy}
+          confirming={manager.confirmFreezeId === record.subscription.id}
+          onConfirmChange={manager.setConfirmFreezeId}
+          onFreeze={updateFreeze}
+        />
+      ))}
+    </div>
+  )
 
   return (
-    <section aria-label={t('My Subscriptions')} className='min-w-0'>
-      <TitledCard
-        title={embedded ? null : <h3>{t('My Subscriptions')}</h3>}
-        className={
-          embedded
-            ? 'rounded-none border-0 bg-transparent shadow-none ring-0'
-            : 'rounded-xl'
-        }
-        titleClassName='text-sm font-semibold sm:text-sm'
-        disableHoverEffect
-        headerClassName={embedded ? 'hidden' : 'border-b-0'}
-        contentClassName={cn('space-y-5', embedded && 'p-0 sm:p-0')}
+    <section
+      aria-label={t('My Subscriptions')}
+      className='flex min-h-0 min-w-0 flex-1 flex-col'
+    >
+      <Tabs
+        value={view}
+        onValueChange={(value) => {
+          if (value === 'active' || value === 'frozen' || value === 'history') {
+            manager.selectView(value)
+          }
+        }}
+        className='min-h-0 flex-1 gap-0'
       >
-        <section
-          aria-label={t('Freeze cards')}
-          className='flex min-w-0 items-stretch overflow-hidden rounded-xl border border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/60'
-        >
-          <div className='relative flex w-24 shrink-0 flex-col justify-center gap-1 overflow-hidden bg-blue-700 p-3 text-white sm:w-36 sm:gap-2 sm:p-5'>
-            <Snowflake
-              aria-hidden='true'
-              strokeWidth={1.25}
-              className='absolute -right-5 -bottom-4 size-20 -rotate-12 text-white/15 sm:size-24'
-            />
-            <h3 className='relative flex flex-wrap items-center gap-1.5 text-sm font-semibold break-words'>
-              <Snowflake aria-hidden='true' className='size-4 shrink-0' />
-              {t('Freeze cards')}
-            </h3>
-            <div
-              aria-live='polite'
-              className='relative text-xs font-medium tabular-nums'
-            >
-              <Trans
-                t={t}
-                i18nKey='<amount>{{value}}</amount> available'
-                values={{ value: formatNumber(freezeCards, locale) }}
-                components={{
-                  amount: (
-                    <strong className='mr-0.5 text-3xl leading-none font-bold break-words sm:text-4xl' />
-                  ),
-                }}
-              />
-            </div>
-          </div>
-          <div className='flex min-w-0 flex-1 flex-col justify-center gap-1 p-3 sm:px-5 sm:py-4'>
-            <p className='text-sm font-semibold text-blue-950 dark:text-blue-100'>
-              {freezeLabels[freezeMode]}
-            </p>
-            <p className='text-xs leading-5 text-slate-700 dark:text-slate-300'>
-              {freezePolicy && !freezePolicy.calendar_available
-                ? t(
-                    'The holiday calendar is unavailable. Freezing requires 1 freeze card; resuming remains free.'
-                  )
-                : t(
-                    'Free on mainland China public holidays, including adjusted days off (Beijing time).'
-                  )}{' '}
-              <span className='sm:block'>
-                {t(
-                  'Resume anytime. Expiry and quota resets move back by the time frozen.'
-                )}
-              </span>
-            </p>
-          </div>
-        </section>
-        <div className='space-y-2'>
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h3 id={preferenceId} className='text-sm font-semibold'>
-              {t('Billing preference')}
-            </h3>
-            <RadioGroup
-              aria-labelledby={preferenceId}
-              value={billingPreference}
-              disabled={busy}
-              onValueChange={(value) => {
-                if (
-                  !busy &&
-                  (value === 'subscription_first' ||
-                    value === 'wallet_first') &&
-                  value !== billingPreference
-                ) {
-                  preferenceMutation.mutate(value)
-                }
-              }}
-              className='bg-muted grid w-full grid-cols-2 gap-1 rounded-xl p-1 sm:w-auto'
-            >
-              {(
-                [
-                  ['subscription_first', t('Subscription first')],
-                  ['wallet_first', t('Wallet first')],
-                ] as const
-              ).map(([value, label]) => (
-                <Label
-                  key={value}
-                  className={cn(
-                    'min-h-9 min-w-0 cursor-pointer justify-center gap-2 rounded-lg px-2 py-1.5 text-center text-sm leading-snug break-words sm:px-4',
-                    billingPreference === value
-                      ? 'bg-background font-semibold text-blue-700 shadow-sm dark:text-blue-300'
-                      : 'text-muted-foreground',
-                    busy && 'cursor-default opacity-70'
-                  )}
-                >
-                  <RadioGroupItem
-                    value={value}
-                    className='size-3.5 data-checked:border-blue-600 data-checked:bg-blue-600 dark:data-checked:bg-blue-600'
-                  />
-                  {label}
-                </Label>
-              ))}
-            </RadioGroup>
-          </div>
-          <p className='text-muted-foreground text-xs leading-relaxed'>
-            {billingPreference === 'wallet_first'
-              ? t(
-                  'Use wallet balance first, then eligible subscriptions if the balance is insufficient.'
-                )
-              : t(
-                  'Use eligible subscriptions first, then wallet balance if no subscription can cover the request.'
-                )}
-          </p>
-        </div>
-        <div className='space-y-3'>
-          <div className='flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-4'>
-            <div className='flex flex-wrap items-center gap-2'>
-              {activeCount > 0 && (
-                <StatusBadge
-                  copyable={false}
-                  variant='success'
-                  type='text'
-                  className='font-semibold text-emerald-800 dark:text-emerald-300'
-                  label={t('{{activeCount}} active', {
-                    activeCount: formatNumber(activeCount, locale),
-                  })}
-                />
-              )}
-              {frozenSubscriptions.length > 0 && (
-                <StatusBadge
-                  copyable={false}
-                  variant='info'
-                  type='text'
-                  className='font-semibold text-blue-700 dark:text-blue-300'
-                  label={t('{{count}} frozen', {
-                    count: frozenSubscriptions.length,
-                  })}
-                />
-              )}
-            </div>
-            <div className='ml-auto flex min-w-0 items-center gap-1'>
-              {inactiveCount > 0 && (
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='h-auto min-h-9 shrink gap-1.5 whitespace-normal'
-                  onClick={() => setHistoryDialogOpen(true)}
-                >
-                  <History className='size-4' aria-hidden='true' />
-                  {t('Subscription History')} (
-                  {formatNumber(inactiveCount, locale)})
-                </Button>
-              )}
-              <Button
-                variant='ghost'
-                size='icon'
-                className='size-9'
-                aria-label={t('Refresh')}
-                onClick={handleRefresh}
-                disabled={busy}
-              >
-                <RefreshCw
-                  className={cn('size-4', refreshing && 'animate-spin')}
-                  aria-hidden='true'
-                />
-              </Button>
-            </div>
-          </div>
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
+        <div className='flex shrink-0 items-center justify-between gap-1 border-b px-4 pt-2 sm:px-6'>
+          <TabsList
+            variant='line'
+            aria-label={t('My Subscriptions')}
+            className='min-w-0 flex-1 justify-start gap-2 p-0 group-data-horizontal/tabs:h-auto min-[360px]:gap-4 sm:gap-7'
           >
-            <SortableContext
-              items={activeOrder}
-              strategy={verticalListSortingStrategy}
-            >
-              {draggable && (
-                <p className='text-muted-foreground mb-3 text-xs leading-relaxed'>
-                  {t(
-                    'Drag or use the arrows to change the order. Eligible subscriptions are tried from top to bottom.'
-                  )}
-                </p>
-              )}
-              <div
-                role='list'
-                aria-label={t('Subscription deduction order')}
-                className='space-y-3'
+            {tabs.map((tab) => (
+              <TabsTrigger
+                key={tab.value}
+                value={tab.value}
+                aria-label={`${tab.label} ${formatNumber(tab.count, locale)}`}
+                className='text-muted-foreground data-active:text-foreground after:bg-primary h-auto min-h-12 min-w-0 flex-initial flex-wrap gap-1 px-0 py-2 text-xs whitespace-normal group-data-horizontal/tabs:after:-bottom-px data-active:font-semibold min-[360px]:text-sm sm:gap-2 sm:text-sm'
               >
-                {orderedActive.map((record, index) => (
-                  <SubscriptionRow
-                    key={record.subscription.id}
-                    record={record}
-                    planTitle={
-                      record.plan_title ||
-                      planTitleMap.get(record.subscription.plan_id) ||
-                      ''
-                    }
-                    draggable={draggable}
-                    order={index + 1}
-                    onMove={(offset) => moveSubscription(index, index + offset)}
-                    moveUpDisabled={busy || index === 0}
-                    moveDownDisabled={busy || index === activeOrder.length - 1}
-                    nowSec={nowSec}
-                    freezeMode={freezeMode}
-                    freezePending={busy}
-                    onFreeze={handleFreeze}
-                  />
-                ))}
-              </div>
-            </SortableContext>
-          </DndContext>
-          {frozenSubscriptions.length > 0 && (
-            <div role='list' aria-label={t('Frozen')} className='space-y-3'>
-              {frozenSubscriptions.map((record) => (
-                <SubscriptionRow
-                  key={record.subscription.id}
-                  record={record}
-                  planTitle={
-                    record.plan_title ||
-                    planTitleMap.get(record.subscription.plan_id) ||
-                    ''
-                  }
-                  draggable={false}
-                  nowSec={nowSec}
-                  freezeMode='unavailable'
-                  freezePending={busy}
-                  onFreeze={handleFreeze}
+                {tab.value === 'history' ? (
+                  <>
+                    <span className='sm:hidden'>{t('History')}</span>
+                    <span className='hidden sm:inline'>{tab.label}</span>
+                  </>
+                ) : (
+                  tab.label
+                )}
+
+                <span
+                  className={cn(
+                    'min-w-5 rounded-md px-1 text-center text-xs leading-5 font-medium tabular-nums',
+                    view === tab.value
+                      ? 'bg-primary/10 text-secondary-foreground'
+                      : 'bg-muted text-muted-foreground'
+                  )}
+                >
+                  {formatNumber(tab.count, locale)}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <Button
+            variant='ghost'
+            size='icon-lg'
+            aria-label={t('Refresh')}
+            onClick={manager.handleRefresh}
+            disabled={busy}
+          >
+            <RefreshCw
+              className={cn(
+                'text-muted-foreground',
+                manager.refreshing && 'animate-spin'
+              )}
+              aria-hidden='true'
+            />
+          </Button>
+        </div>
+        <TabsContent
+          value='active'
+          className='bg-muted/30 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5'
+        >
+          {draggable && (
+            <div className='mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
+              <h3 className='flex items-center gap-2 text-sm font-medium'>
+                <ArrowDownUp
+                  aria-hidden='true'
+                  className='text-muted-foreground size-4'
                 />
-              ))}
+                {t('Subscription deduction order')}
+              </h3>
+              <span className='text-muted-foreground text-xs leading-5'>
+                {t('Drag or use the arrows to reorder.')}
+              </span>
             </div>
           )}
-          {orderedActive.length === 0 && frozenSubscriptions.length === 0 && (
+          {!orderedActive.length ? (
             <EmptyState
               icon={Layers}
               title={
-                allSubscriptions.length > 0
-                  ? t('No available subscriptions')
-                  : t('No subscription records')
+                empty
+                  ? t('No subscription records')
+                  : t('No available subscriptions')
               }
-              className='min-h-0 py-6'
             />
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <SortableContext
+                items={activeOrder}
+                strategy={verticalListSortingStrategy}
+              >
+                {list}
+              </SortableContext>
+            </DndContext>
           )}
-        </div>
-      </TitledCard>
-      <ConfirmDialog
-        open={confirmFreezeId !== null}
-        onOpenChange={(open) => {
-          if (!open && !freezeMutation.isPending) setConfirmFreezeId(null)
-        }}
-        title={t('Use a freeze card?')}
-        desc={t(
-          'Freezing this subscription will use 1 freeze card. You have {{count}} remaining. The card will not be returned when you resume.',
-          { count: formatNumber(freezeCards, locale) }
-        )}
-        confirmText={t('Use 1 card and freeze')}
-        isLoading={freezeMutation.isPending}
-        disabled={busy || freezeCards <= 0}
-        handleConfirm={() => {
-          if (!busy && confirmFreezeId !== null) {
-            freezeMutation.mutate({
-              id: confirmFreezeId,
-              frozen: true,
-              useFreezeCard: true,
-            })
-          }
-        }}
+        </TabsContent>
+        <TabsContent
+          value='frozen'
+          className='bg-muted/30 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5'
+        >
+          {frozenSubscriptions.length ? (
+            <>
+              <p className='text-muted-foreground mb-3 flex items-start gap-2 text-xs leading-5'>
+                <Snowflake
+                  aria-hidden='true'
+                  className='mt-0.5 size-4 shrink-0'
+                />
+                {t(
+                  'Resume anytime. Expiry and quota resets move back by the time frozen.'
+                )}
+              </p>
+              {list}
+            </>
+          ) : (
+            <EmptyState icon={Snowflake} title={t('No frozen subscriptions')} />
+          )}
+        </TabsContent>
+        <TabsContent
+          value='history'
+          className='flex min-h-0 flex-col overflow-y-auto'
+        >
+          {history.length ? (
+            <SubscriptionHistory
+              records={history}
+              nowSec={nowSec}
+              busy={busy}
+              onResume={(id) => updateFreeze({ id, frozen: false })}
+            />
+          ) : (
+            <EmptyState icon={History} title={t('No subscription history')} />
+          )}
+        </TabsContent>
+      </Tabs>
+      <SubscriptionControls
+        preference={manager.billingPreference}
+        onChange={manager.setPreference}
+        disabled={busy}
+        cards={freezeCards}
+        mode={freezeMode}
+        policy={freezePolicy}
       />
-      {historyDialogOpen && (
-        <SubscriptionHistoryDialog
-          open={historyDialogOpen}
-          onOpenChange={setHistoryDialogOpen}
-          onResume={(id) => {
-            setHistoryDialogOpen(false)
-            handleFreeze(id, false)
-          }}
-          busy={busy}
-          nowSec={nowSec}
-        />
-      )}
     </section>
   )
 }
