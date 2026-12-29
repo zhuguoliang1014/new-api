@@ -214,6 +214,8 @@ it.each([true, false])(
     })
     const button = await screen.findByRole('button', { name: 'Resume Pro' })
     expect(button).toBeEnabled()
+    const cards = screen.getByRole('region', { name: 'Freeze cards' })
+    expect(cards).toContainElement(screen.getByText(/Resume anytime\./))
     await userEvent.click(button)
     expect(put).toHaveBeenCalledWith('/api/subscription/self/7/freeze', {
       frozen: false,
@@ -250,21 +252,24 @@ it('retains the active state and shows the server rejection when freezing fails'
   expect(screen.getByRole('button', { name: 'Freeze Pro' })).toBeEnabled()
 })
 
-it('keeps one freeze card and updates its quantity without spending a card when viewing rules', async () => {
+it('shows one non-interactive freeze card and its rules above the tabs, including after refresh', async () => {
   const data = renderSubscription(false, false, true, 12)
   const put = vi.spyOn(api, 'put')
   const user = userEvent.setup()
   const region = await screen.findByRole('region', { name: 'Freeze cards' })
-  const card = within(region).getByRole('button')
-  const quantity = within(card).getByText('12 cards')
+  expect(region).toAppearBefore(screen.getByRole('tablist'))
+  expect(within(region).queryByRole('button')).not.toBeInTheDocument()
+  const quantity = within(region).getByText('12 cards')
   expect(quantity).toHaveAttribute('aria-live', 'polite')
+  const holidayRule = within(region).getByText(/Free on mainland China/)
+  expect(holidayRule).toBeVisible()
+  expect(within(region).getByText(/Resume anytime\./)).toBeVisible()
   await user.click(quantity)
-  expect(card).toHaveAttribute('aria-expanded', 'true')
-  expect(within(region).getByText(/Free on mainland China/)).toBeVisible()
+  expect(holidayRule).toBeVisible()
   data.freeze_cards = 1
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
-  expect(await within(card).findByText('1 card')).toBeVisible()
-  expect(within(region).getAllByRole('button')).toEqual([card])
+  expect(await within(region).findByText('1 card')).toBeVisible()
+  expect(holidayRule).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
 
@@ -342,6 +347,8 @@ it('allows confirmed card freezing when the holiday calendar is unavailable', as
   const cards = screen.getByRole('region', { name: 'Freeze cards' })
   expect(within(cards).getByText('1 card')).toBeVisible()
   expect(cards).toHaveTextContent('The holiday calendar is unavailable')
+  expect(cards).not.toHaveTextContent('Free on mainland China')
+  expect(cards).toHaveTextContent('Resume anytime.')
 })
 
 it('refreshes the card balance after confirmed freezing and blocks duplicate confirmation while pending', async () => {
@@ -383,18 +390,13 @@ it('cancels an inline card confirmation on tab change and keeps freeze rules ins
   const put = vi.spyOn(api, 'put')
   const user = userEvent.setup()
   const cards = await screen.findByRole('region', { name: 'Freeze cards' })
-  const rules = within(cards).getByRole('button')
-  expect(rules).toHaveAttribute('aria-expanded', 'false')
-  await user.click(rules)
-  expect(
-    within(cards).getByText(/Free on mainland China public holidays/)
-  ).toBeVisible()
-  await user.click(rules)
   await user.click(screen.getByRole('button', { name: 'Freeze Pro' }))
   expect(
     screen.getByRole('button', { name: 'Use 1 card and freeze' })
   ).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Subscription History 0' }))
+  expect(within(cards).getByText(/Free on mainland China/)).toBeVisible()
+  expect(within(cards).getByText(/Resume anytime\./)).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Available 1' }))
   expect(
     screen.queryByRole('button', { name: 'Use 1 card and freeze' })

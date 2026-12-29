@@ -62,7 +62,7 @@ export function SubscriptionHistory(props: SubscriptionHistoryProps) {
     <>
       <div
         key={table.getState().pagination.pageIndex}
-        className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6'
+        className='min-h-0 flex-1 overflow-y-auto px-4 sm:px-6'
       >
         <ul aria-label={t('Subscription History')} className='divide-y'>
           {table.getRowModel().rows.map(({ original: record }) => {

@@ -50,7 +50,10 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { useMySubscriptions } from '../hooks/use-my-subscriptions'
-import { SubscriptionControls } from './subscription-controls'
+import {
+  BillingPreferenceFooter,
+  FreezeCardSummary,
+} from './subscription-controls'
 import { SubscriptionHistory } from './subscription-history'
 import { type FreezeMode, SubscriptionRow } from './subscription-row'
 
@@ -151,8 +154,13 @@ export function MySubscriptionsCard() {
   return (
     <section
       aria-label={t('My Subscriptions')}
-      className='flex min-h-0 min-w-0 flex-1 flex-col'
+      className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain'
     >
+      <FreezeCardSummary
+        cards={freezeCards}
+        mode={freezeMode}
+        policy={freezePolicy}
+      />
       <Tabs
         value={view}
         onValueChange={(value) => {
@@ -160,7 +168,7 @@ export function MySubscriptionsCard() {
             manager.selectView(value)
           }
         }}
-        className='min-h-0 flex-1 gap-0'
+        className='min-h-64 flex-1 gap-0'
       >
         <div className='flex shrink-0 items-center justify-between gap-1 border-b px-4 pt-2 sm:px-6'>
           <TabsList
@@ -215,7 +223,7 @@ export function MySubscriptionsCard() {
         </div>
         <TabsContent
           value='active'
-          className='bg-muted/30 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5'
+          className='bg-muted/30 min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5'
         >
           {draggable && (
             <div className='mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
@@ -257,21 +265,10 @@ export function MySubscriptionsCard() {
         </TabsContent>
         <TabsContent
           value='frozen'
-          className='bg-muted/30 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5'
+          className='bg-muted/30 min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5'
         >
           {frozenSubscriptions.length ? (
-            <>
-              <p className='text-muted-foreground mb-3 flex items-start gap-2 text-xs leading-5'>
-                <Snowflake
-                  aria-hidden='true'
-                  className='mt-0.5 size-4 shrink-0'
-                />
-                {t(
-                  'Resume anytime. Expiry and quota resets move back by the time frozen.'
-                )}
-              </p>
-              {list}
-            </>
+            list
           ) : (
             <EmptyState icon={Snowflake} title={t('No frozen subscriptions')} />
           )}
@@ -292,13 +289,10 @@ export function MySubscriptionsCard() {
           )}
         </TabsContent>
       </Tabs>
-      <SubscriptionControls
+      <BillingPreferenceFooter
         preference={manager.billingPreference}
         onChange={manager.setPreference}
         disabled={busy}
-        cards={freezeCards}
-        mode={freezeMode}
-        policy={freezePolicy}
       />
     </section>
   )
