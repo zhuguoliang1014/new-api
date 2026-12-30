@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
-# Finish an active deployment; replace older pending work with the newest push.
+# Keep both main triggers in one queue. Other refs must not replace a pending release.
 concurrency:
-  group: aiproxy-production-main
+  group: ${{ github.ref == 'refs/heads/main' && 'aiproxy-production-main' || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -15,6 +16,7 @@ env:
 
 jobs:
   docker:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.image.outputs.digest }}
@@ -95,6 +97,7 @@ jobs:
 
   deploy:
     name: Deploy to Server
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: docker
     permissions:
