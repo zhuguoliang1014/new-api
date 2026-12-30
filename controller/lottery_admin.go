@@ -124,6 +124,8 @@ type lotteryPrizeRequest struct {
 	Weight                int     `json:"weight"`
 	IsActive              bool    `json:"is_active"`
 	SortOrder             int     `json:"sort_order"`
+	MinYesterdayCashQuota int64   `json:"min_yesterday_cash_quota"`
+	ExcludeBonusDraw      bool    `json:"exclude_bonus_draw"`
 	ReleaseScheduleJSON   string  `json:"release_schedule_json"`
 	ConfirmBelowFaceValue bool    `json:"confirm_below_face_value"`
 }
@@ -149,8 +151,10 @@ func (r *lotteryPrizeRequest) toModel() *model.LotteryPrize {
 		BudgetRatio:         r.BudgetRatio,
 		Weight:              r.Weight,
 		IsActive:            r.IsActive,
-		SortOrder:           r.SortOrder,
-		ReleaseScheduleJSON: r.ReleaseScheduleJSON,
+		SortOrder:             r.SortOrder,
+		MinYesterdayCashQuota: r.MinYesterdayCashQuota,
+		ExcludeBonusDraw:      r.ExcludeBonusDraw,
+		ReleaseScheduleJSON:   r.ReleaseScheduleJSON,
 	}
 }
 

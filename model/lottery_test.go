@@ -867,3 +867,483 @@ func TestLotteryDrawBucketsDynamicLimitAndRegen(t *testing.T) {
 	_, _, err = GenerateLotteryPoolForDate(today, true)
 	require.Error(t, err)
 }
+
+func TestLotteryPrizeEligibilityMinSpendAndBonusBucket(t *testing.T) {
+	db := setupLotteryTestDB(t)
+	nowLocal := time.Now().In(LotteryTimezone())
+	if nowLocal.Hour() == 0 && nowLocal.Minute() < LotterySettlementMinutes {
+		t.Skip("Inside 00:00-00:05 UTC+8 settlement lock")
+	}
+
+	lowUser := User{Username: "low_spender", AffCode: "el_low", Quota: int(usdQ(5)), Role: common.RoleCommonUser}
+	highUser := User{Username: "high_spender", AffCode: "el_high", Quota: int(usdQ(5)), Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&lowUser).Error)
+	require.NoError(t, db.Create(&highUser).Error)
+
+	cfg := defaultLotteryConfig()
+	view := cfg.ToView()
+	view.DrawStartHour = 0
+	view.DrawStartMinute = 5
+	view.BaseWinRate = 1.0
+	view.MaxWinRate = 1.0
+	view.DynamicWinLimitDaily = 5
+	view.MinPoolQuota = usdQ(200)
+	view.Tiers = []LotteryTierConfig{
+		{Name: "T1", MinCashQuota: usdQ(2), DailyDraws: 1},
+	}
+	_, err := SaveLotteryConfig(view, 1)
+	require.NoError(t, err)
+
+	today := LotteryPeriodDate(nowLocal.Unix())
+	prev, err := LotteryPrevPeriodDate(today)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Create(&LotteryDailyConsumption{
+		PeriodDate: prev, UserID: lowUser.Id, WalletPaidQuota: usdQ(5), NetCashQuota: usdQ(5),
+	}).Error)
+	require.NoError(t, db.Create(&LotteryDailyConsumption{
+		PeriodDate: prev, UserID: highUser.Id, WalletPaidQuota: usdQ(50), NetCashQuota: usdQ(50),
+	}).Error)
+
+	// Negative min yesterday spend must be rejected.
+	invalid := &LotteryPrize{
+		Category:              LotteryPrizeCategoryDynamic,
+		PrizeType:             LotteryPrizeTypeGiftBalance,
+		Name:                  "Bad Min",
+		FaceValueQuota:        usdQ(10),
+		CostValueQuota:        usdQ(10),
+		MinYesterdayCashQuota: -1,
+		IsActive:              true,
+	}
+	require.Error(t, ValidateLotteryPrize(invalid, true))
+
+	dynHigh := LotteryPrize{
+		Category:              LotteryPrizeCategoryDynamic,
+		PrizeType:             LotteryPrizeTypeGiftBalance,
+		Name:                  "VIP $49",
+		FaceValueQuota:        usdQ(49),
+		CostValueQuota:        usdQ(49),
+		MaxQuantity:           3,
+		Weight:                1000,
+		MinYesterdayCashQuota: usdQ(30),
+		ExcludeBonusDraw:      true,
+		IsActive:              true,
+	}
+	fixLow := LotteryPrize{
+		Category:              LotteryPrizeCategoryFixed,
+		PrizeType:             LotteryPrizeTypeGiftBalance,
+		Name:                  "Fixed $1",
+		FaceValueQuota:        usdQ(1),
+		CostValueQuota:        usdQ(1),
+		MinQuantity:           5,
+		BudgetRatio:           1,
+		Weight:                1,
+		MinYesterdayCashQuota: 0,
+		ExcludeBonusDraw:      false,
+		IsActive:              true,
+	}
+	require.NoError(t, db.Create(&dynHigh).Error)
+	require.NoError(t, db.Create(&fixLow).Error)
+
+	_, items, err := GenerateLotteryPoolForDate(today, true)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+
+	oldRNG := lotteryRandFloatFn
+	lotteryRandFloatFn = func() (float64, error) { return 0.0, nil }
+	t.Cleanup(func() { lotteryRandFloatFn = oldRNG })
+
+	// Low spender ($5) on daily bucket cannot win VIP $49 (min $30) -> gets Fixed $1.
+	lowRes, err := ExecuteLotteryDraw(lowUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, LotteryBucketDaily, lowRes.Record.BucketUsed)
+	assert.True(t, lowRes.Record.Won)
+	assert.Equal(t, "Fixed $1", lowRes.Record.PrizeName)
+
+	// High spender ($50) gets 1 bonus draw.
+	_, err = GrantBonusDrawsAdmin(highUser.Id, 1, 7, "bonus", "elig_bonus_high")
+	require.NoError(t, err)
+
+	// Draw 1 consumes daily bucket -> eligible for VIP $49.
+	highDaily, err := ExecuteLotteryDraw(highUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, LotteryBucketDaily, highDaily.Record.BucketUsed)
+	assert.True(t, highDaily.Record.Won)
+	assert.Equal(t, "VIP $49", highDaily.Record.PrizeName)
+
+	// Draw 2 consumes bonus bucket -> VIP $49 excluded by exclude_bonus_draw -> gets Fixed $1.
+	highBonus, err := ExecuteLotteryDraw(highUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, LotteryBucketBonus, highBonus.Record.BucketUsed)
+	assert.True(t, highBonus.Record.Won)
+	assert.Equal(t, "Fixed $1", highBonus.Record.PrizeName)
+
+	// When only VIP $49 remains eligible-wise and low spender draws from bonus bucket, Won = false and VIP stock untouched.
+	require.NoError(t, db.Model(&LotteryDailyPoolItem{}).Where("name = ?", "Fixed $1").Update("remaining_qty", 0).Error)
+	_, err = GrantBonusDrawsAdmin(lowUser.Id, 1, 7, "bonus low", "elig_bonus_low")
+	require.NoError(t, err)
+	lowEmpty, err := ExecuteLotteryDraw(lowUser.Id)
+	require.NoError(t, err)
+	assert.False(t, lowEmpty.Record.Won)
+	var vipRow LotteryDailyPoolItem
+	require.NoError(t, db.Where("name = ?", "VIP $49").First(&vipRow).Error)
+	assert.Equal(t, 2, vipRow.RemainingQty)
+}
+
+func TestSubscriptionPlanBonusLotteryDraws(t *testing.T) {
+	db := setupLotteryTestDB(t)
+	user := User{Username: "plan_buyer", AffCode: "pl_buy", Quota: int(usdQ(5)), Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&user).Error)
+
+	badLow := &SubscriptionPlan{LotteryDraws: -1}
+	assert.Error(t, badLow.ValidateLotteryDraws())
+	badHigh := &SubscriptionPlan{LotteryDraws: 1001}
+	assert.Error(t, badHigh.ValidateLotteryDraws())
+	okZero := &SubscriptionPlan{LotteryDraws: 0}
+	assert.NoError(t, okZero.ValidateLotteryDraws())
+	okTen := &SubscriptionPlan{LotteryDraws: 10}
+	assert.NoError(t, okTen.ValidateLotteryDraws())
+
+	plan := SubscriptionPlan{
+		Title:         "Starter Lottery",
+		PriceCNY:      30,
+		PriceAmount:   110,
+		Currency:      "CNY",
+		TotalAmount:   usdQ(110),
+		DurationUnit:  SubscriptionDurationMonth,
+		DurationValue: 1,
+		Enabled:       true,
+		LotteryDraws:  2,
+	}
+	require.NoError(t, db.Create(&plan).Error)
+
+	// Paid purchase (quantity=3) grants 2 * 3 = 6 bonus draws.
+	err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := grantSubscriptionsTx(tx, user.Id, &plan, "hupijiao", 9001, 3)
+		return err
+	})
+	require.NoError(t, err)
+
+	var buckets []LotteryBonusBucket
+	require.NoError(t, db.Where("user_id = ?", user.Id).Find(&buckets).Error)
+	require.Len(t, buckets, 1)
+	assert.Equal(t, "subscription_plan", buckets[0].Source)
+	assert.Equal(t, 6, buckets[0].Granted)
+	assert.Equal(t, 6, buckets[0].Remaining)
+
+	// Replaying with the same orderId is idempotent.
+	GrantPlanBonusDrawsTx(db, user.Id, plan.Id, plan.Title, 9001, 3, 6, common.GetTimestamp())
+	var count int64
+	require.NoError(t, db.Model(&LotteryBonusBucket{}).Where("user_id = ?", user.Id).Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+
+	// Lottery-won subscription never grants extra lottery draws.
+	err = db.Transaction(func(tx *gorm.DB) error {
+		_, err := GrantLotterySubscriptionTx(tx, user.Id, plan.Id, "lottery_win_no_loop")
+		return err
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&LotteryBonusBucket{}).Where("user_id = ?", user.Id).Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+
+	// Safeguard: when both global subscription bonus rule and per-plan lottery_draws
+	// are configured, per-plan takes precedence and global fallback never double-grants.
+	cfg := defaultLotteryConfig()
+	cfgView := cfg.ToView()
+	cfgView.OrderBonusRules = LotteryOrderBonusRules{
+		SubscriptionEnabled: true,
+		SubscriptionMinCNY:  10,
+		SubscriptionDraws:   5,
+		BonusExpireDays:     7,
+	}
+	_, err = SaveLotteryConfig(cfgView, 1)
+	require.NoError(t, err)
+
+	buyer2 := User{Username: "plan_buyer_2", AffCode: "pl_buy2", Quota: int(usdQ(5)), Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&buyer2).Error)
+
+	snapWithDraws, err := encodeSubscriptionPlan(&plan)
+	require.NoError(t, err)
+	orderWithDraws := SubscriptionOrder{
+		UserId:          buyer2.Id,
+		PlanId:          plan.Id,
+		Quantity:        1,
+		Money:           30,
+		TradeNo:         "hupi_plan_override_1",
+		PaymentMethod:   PaymentMethodAlipay,
+		PaymentProvider: PaymentProviderHupijiao,
+		PlanSnapshot:    snapWithDraws,
+		Status:          common.TopUpStatusPending,
+		CreateTime:      common.GetTimestamp(),
+	}
+	require.NoError(t, db.Create(&orderWithDraws).Error)
+	require.NoError(t, CompleteHupijiaoSubscriptionOrder(orderWithDraws.TradeNo, 30, `{}`))
+
+	var b2Buckets []LotteryBonusBucket
+	require.NoError(t, db.Where("user_id = ?", buyer2.Id).Find(&b2Buckets).Error)
+	require.Len(t, b2Buckets, 1)
+	assert.Equal(t, "subscription_plan", b2Buckets[0].Source)
+	assert.Equal(t, 2, b2Buckets[0].Granted)
+
+	// Plan without lottery_draws falls back to global subscription order bonus rule (5 draws).
+	planNoDraws := SubscriptionPlan{
+		Title:         "No Draws Plan",
+		PriceCNY:      30,
+		PriceAmount:   110,
+		Currency:      "CNY",
+		TotalAmount:   usdQ(110),
+		DurationUnit:  SubscriptionDurationMonth,
+		DurationValue: 1,
+		Enabled:       true,
+		LotteryDraws:  0,
+	}
+	require.NoError(t, db.Create(&planNoDraws).Error)
+	snapNoDraws, err := encodeSubscriptionPlan(&planNoDraws)
+	require.NoError(t, err)
+	orderNoDraws := SubscriptionOrder{
+		UserId:          buyer2.Id,
+		PlanId:          planNoDraws.Id,
+		Quantity:        1,
+		Money:           30,
+		TradeNo:         "hupi_global_fallback_1",
+		PaymentMethod:   PaymentMethodAlipay,
+		PaymentProvider: PaymentProviderHupijiao,
+		PlanSnapshot:    snapNoDraws,
+		Status:          common.TopUpStatusPending,
+		CreateTime:      common.GetTimestamp(),
+	}
+	require.NoError(t, db.Create(&orderNoDraws).Error)
+	require.NoError(t, CompleteHupijiaoSubscriptionOrder(orderNoDraws.TradeNo, 30, `{}`))
+
+	var fallbackBucket LotteryBonusBucket
+	require.NoError(t, db.Where("user_id = ? AND source = ?", buyer2.Id, "subscription").First(&fallbackBucket).Error)
+	assert.Equal(t, 5, fallbackBucket.Granted)
+
+	// Balance subscription purchase must NOT grant per-plan bonus lottery draws.
+	balBuyer := User{Username: "bal_plan_buyer", AffCode: "bal_pl", Quota: int(usdQ(200)), Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&balBuyer).Error)
+	balPlan := SubscriptionPlan{
+		Title:           "Balance Lottery Plan",
+		PriceCNY:        30,
+		PriceAmount:     20,
+		Currency:        "USD",
+		TotalAmount:     usdQ(20),
+		DurationUnit:    SubscriptionDurationMonth,
+		DurationValue:   1,
+		Enabled:         true,
+		AllowBalancePay: common.GetPointer(true),
+		BillingRatio:    common.GetPointer(1.0),
+		LotteryDraws:    3,
+	}
+	require.NoError(t, db.Create(&balPlan).Error)
+	require.NoError(t, PurchaseSubscriptionWithBalance(balBuyer.Id, balPlan.Id))
+	var balBonusCount int64
+	require.NoError(t, db.Model(&LotteryBonusBucket{}).Where("user_id = ?", balBuyer.Id).Count(&balBonusCount).Error)
+	assert.Equal(t, int64(0), balBonusCount)
+}
+
+func TestLotteryReviewFixesValidationAndStatus(t *testing.T) {
+	db := setupLotteryTestDB(t)
+	require.NoError(t, db.AutoMigrate(&ChainUSDTOrder{}))
+
+	// P1 #2: ValidateLotteryPrize rejects MinYesterdayCashQuota and CostValueQuota above MaxWalletQuota.
+	overSpend := &LotteryPrize{
+		Category:              LotteryPrizeCategoryFixed,
+		PrizeType:             LotteryPrizeTypeGiftBalance,
+		Name:                  "Over Spend",
+		FaceValueQuota:        usdQ(1),
+		CostValueQuota:        usdQ(1),
+		MinYesterdayCashQuota: int64(common.MaxWalletQuota) + 1,
+		IsActive:              true,
+	}
+	assert.Error(t, ValidateLotteryPrize(overSpend, false))
+
+	overCost := &LotteryPrize{
+		Category:       LotteryPrizeCategoryDynamic,
+		PrizeType:      LotteryPrizeTypeSubscription,
+		Name:           "Over Cost",
+		PlanID:         1,
+		CostValueQuota: int64(common.MaxWalletQuota) + 1,
+		IsActive:       true,
+	}
+	assert.Error(t, ValidateLotteryPrize(overCost, false))
+
+	// P1 #4: GetLotteryPublicStatus hides bonus rules when disabled, returns them otherwise.
+	cfg := defaultLotteryConfig()
+	cfgView := cfg.ToView()
+	cfgView.Visibility = LotteryVisibilityDisabled
+	cfgView.OrderBonusRules = LotteryOrderBonusRules{
+		TopupEnabled:        true,
+		TopupMinCNY:         50,
+		TopupDraws:          2,
+		SubscriptionEnabled: true,
+		SubscriptionMinCNY:  30,
+		SubscriptionDraws:   1,
+		BonusExpireDays:     7,
+	}
+	_, err := SaveLotteryConfig(cfgView, 1)
+	require.NoError(t, err)
+	vis, rules := GetLotteryPublicStatus()
+	assert.Equal(t, LotteryVisibilityDisabled, vis)
+	assert.Equal(t, LotteryOrderBonusRules{}, rules)
+	assert.Equal(t, LotteryOrderBonusRules{}, GetLotteryOrderBonusRules())
+
+	cfgView.Visibility = LotteryVisibilityAll
+	_, err = SaveLotteryConfig(cfgView, 1)
+	require.NoError(t, err)
+	vis, rules = GetLotteryPublicStatus()
+	assert.Equal(t, LotteryVisibilityAll, vis)
+	assert.True(t, rules.TopupEnabled)
+	assert.Equal(t, 2, rules.TopupDraws)
+	assert.Equal(t, 50.0, rules.TopupMinCNY)
+
+	// P2 #7: ComputeTopupAmountCNYTx prefers ChainUSDTOrder.FiatCents over Money * USDExchangeRate.
+	oldRate := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 7.0
+	t.Cleanup(func() { operation_setting.USDExchangeRate = oldRate })
+
+	topUpLocked := &TopUp{
+		UserId:          1,
+		TradeNo:         "chain_locked_50",
+		PaymentProvider: PaymentProviderChainUSDT,
+		PaymentMethod:   PaymentMethodUSDT,
+		Money:           7.0, // 7.0 * 7.0 = 49.0 < 50.0, but locked FiatCents is 5000 (¥50)
+	}
+	require.NoError(t, db.Create(topUpLocked).Error)
+	require.NoError(t, db.Create(&ChainUSDTOrder{
+		TopUpID:   topUpLocked.Id,
+		FiatCents: 5000,
+	}).Error)
+	assert.InDelta(t, 50.0, ComputeTopupAmountCNYTx(db, topUpLocked), 1e-6)
+
+	topUpZeroFiat := &TopUp{
+		UserId:          1,
+		TradeNo:         "chain_zero_fiat",
+		PaymentProvider: PaymentProviderChainUSDT,
+		PaymentMethod:   PaymentMethodUSDT,
+		Money:           7.0,
+	}
+	require.NoError(t, db.Create(topUpZeroFiat).Error)
+	require.NoError(t, db.Create(&ChainUSDTOrder{
+		TopUpID:   topUpZeroFiat.Id,
+		FiatCents: 0,
+	}).Error)
+	assert.InDelta(t, 49.0, ComputeTopupAmountCNYTx(db, topUpZeroFiat), 1e-6)
+
+	topUpNoChain := &TopUp{
+		UserId:          1,
+		TradeNo:         "chain_no_row",
+		PaymentProvider: PaymentProviderChainUSDT,
+		PaymentMethod:   PaymentMethodUSDT,
+		Money:           7.0,
+	}
+	require.NoError(t, db.Create(topUpNoChain).Error)
+	assert.InDelta(t, 49.0, ComputeTopupAmountCNYTx(db, topUpNoChain), 1e-6)
+}
+
+func TestPurchaseSubscriptionWithBalanceRejectsGiftQuota(t *testing.T) {
+	db := setupLotteryTestDB(t)
+	plan := SubscriptionPlan{
+		Title:           "Paid Only Balance Plan",
+		PriceAmount:     20,
+		PriceCNY:        20,
+		Currency:        "USD",
+		TotalAmount:     usdQ(20),
+		DurationUnit:    SubscriptionDurationMonth,
+		DurationValue:   1,
+		Enabled:         true,
+		AllowBalancePay: common.GetPointer(true),
+		BillingRatio:    common.GetPointer(1.0),
+	}
+	require.NoError(t, db.Create(&plan).Error)
+
+	const giftBlockedMsg = "Insufficient paid balance; gift balance cannot be used to purchase subscriptions"
+	const insufficientMsg = "Insufficient balance"
+
+	t.Run("pure gift balance rejected", func(t *testing.T) {
+		u := User{Username: "gift_only", AffCode: "g_only", Quota: 0, Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&u).Error)
+		gift, err := GrantGiftQuota(u.Id, int(usdQ(50)), "lottery", "gift_only_1")
+		require.NoError(t, err)
+
+		err = PurchaseSubscriptionWithBalance(u.Id, plan.Id)
+		require.Error(t, err)
+		assert.Equal(t, giftBlockedMsg, err.Error())
+
+		var savedGift GiftQuota
+		require.NoError(t, db.First(&savedGift, gift.Id).Error)
+		assert.Equal(t, int(usdQ(50)), savedGift.Remaining)
+
+		var subCount int64
+		require.NoError(t, db.Model(&UserSubscription{}).Where("user_id = ?", u.Id).Count(&subCount).Error)
+		assert.Zero(t, subCount)
+	})
+
+	t.Run("mixed balance with insufficient paid portion rejected", func(t *testing.T) {
+		u := User{Username: "mixed_short_paid", AffCode: "m_short", Quota: int(usdQ(10)), Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&u).Error)
+		_, err := GrantGiftQuota(u.Id, int(usdQ(50)), "admin", "mixed_short_1")
+		require.NoError(t, err)
+
+		err = PurchaseSubscriptionWithBalance(u.Id, plan.Id)
+		require.Error(t, err)
+		assert.Equal(t, giftBlockedMsg, err.Error())
+
+		bal, err := GetWalletBalance(u.Id)
+		require.NoError(t, err)
+		assert.Equal(t, int(usdQ(10)), bal.BalanceQuota)
+		assert.Equal(t, int(usdQ(50)), bal.GiftQuota)
+	})
+
+	t.Run("mixed balance with insufficient total returns insufficient balance", func(t *testing.T) {
+		u := User{Username: "mixed_short_total", AffCode: "m_tot", Quota: int(usdQ(5)), Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&u).Error)
+		_, err := GrantGiftQuota(u.Id, int(usdQ(5)), "admin", "mixed_tot_1")
+		require.NoError(t, err)
+
+		err = PurchaseSubscriptionWithBalance(u.Id, plan.Id)
+		require.Error(t, err)
+		assert.Equal(t, insufficientMsg, err.Error())
+	})
+
+	t.Run("mixed balance with sufficient paid portion leaves gift untouched", func(t *testing.T) {
+		u := User{Username: "mixed_ok", AffCode: "m_ok", Quota: int(usdQ(30)), Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&u).Error)
+		_, err := GrantGiftQuota(u.Id, int(usdQ(50)), "lottery", "mixed_ok_1")
+		require.NoError(t, err)
+
+		require.NoError(t, PurchaseSubscriptionWithBalance(u.Id, plan.Id))
+
+		bal, err := GetWalletBalance(u.Id)
+		require.NoError(t, err)
+		assert.Equal(t, int(usdQ(10)), bal.BalanceQuota)
+		assert.Equal(t, int(usdQ(50)), bal.GiftQuota)
+		assert.Equal(t, int(usdQ(60)), bal.Quota)
+
+		today := LotteryPeriodDate(common.GetTimestamp())
+		cash, err := GetUserDailyCashConsumption(today, u.Id)
+		require.NoError(t, err)
+		assert.Zero(t, cash)
+	})
+
+	t.Run("overdue gift expired while paid balance succeeds", func(t *testing.T) {
+		u := User{Username: "overdue_gift", AffCode: "ov_gift", Quota: int(usdQ(30)), Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&u).Error)
+		gift, err := GrantGiftQuota(u.Id, int(usdQ(50)), "admin", "overdue_1")
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&GiftQuota{}).Where("id = ?", gift.Id).Update("expires_at", common.GetTimestamp()-60).Error)
+
+		require.NoError(t, PurchaseSubscriptionWithBalance(u.Id, plan.Id))
+
+		var savedGift GiftQuota
+		require.NoError(t, db.First(&savedGift, gift.Id).Error)
+		assert.Zero(t, savedGift.Remaining)
+		assert.Equal(t, int(usdQ(50)), savedGift.Expired)
+
+		bal, err := GetWalletBalance(u.Id)
+		require.NoError(t, err)
+		assert.Equal(t, int(usdQ(10)), bal.BalanceQuota)
+		assert.Zero(t, bal.GiftQuota)
+		assert.Equal(t, int(usdQ(10)), bal.Quota)
+	})
+}

@@ -40,6 +40,8 @@ export interface LotteryPublicPrizeItem {
   total_qty: number
   remain_qty: number
   is_highlight: boolean
+  min_yesterday_cash_quota?: number
+  exclude_bonus_draw?: boolean
 }
 
 export interface LotteryPoolTodayResponse {

@@ -427,6 +427,10 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if err := req.Plan.ValidateLotteryDraws(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if req.Plan.DisplaySoldCount < 0 || req.Plan.DisplaySoldCount > 2147483647 {
 		common.ApiErrorT(c, "Display sold count must be an integer between 0 and 2147483647")
 		return
@@ -560,6 +564,10 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if err := req.Plan.ValidateLotteryDraws(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if req.Plan.DisplaySoldCount < 0 || req.Plan.DisplaySoldCount > 2147483647 {
 		common.ApiErrorT(c, "Display sold count must be an integer between 0 and 2147483647")
 		return
@@ -676,6 +684,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"expires_at":                 req.Plan.ExpiresAt,
 			"display_sold_count":         req.Plan.DisplaySoldCount,
 			"freeze_cards":               req.Plan.FreezeCards,
+			"lottery_draws":              req.Plan.LotteryDraws,
 			"updated_at":                 common.GetTimestamp(),
 		}
 		if req.Plan.AllowBalancePay != nil {

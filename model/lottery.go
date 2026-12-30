@@ -169,8 +169,10 @@ type LotteryPrize struct {
 	BudgetRatio         float64 `json:"budget_ratio" gorm:"not null;default:0"`
 	Weight              int     `json:"weight" gorm:"not null;default:0"`
 	IsActive            bool    `json:"is_active" gorm:"not null"`
-	SortOrder           int     `json:"sort_order" gorm:"not null;default:0"`
-	ReleaseScheduleJSON string  `json:"release_schedule_json" gorm:"type:text"`
+	SortOrder             int     `json:"sort_order" gorm:"not null;default:0"`
+	MinYesterdayCashQuota int64   `json:"min_yesterday_cash_quota" gorm:"not null;default:0"`
+	ExcludeBonusDraw      bool    `json:"exclude_bonus_draw" gorm:"not null;default:false"`
+	ReleaseScheduleJSON   string  `json:"release_schedule_json" gorm:"type:text"`
 	CreatedAt           int64   `json:"created_at" gorm:"not null;default:0"`
 	UpdatedAt           int64   `json:"updated_at" gorm:"not null;default:0"`
 }
@@ -215,8 +217,10 @@ type LotteryDailyPoolItem struct {
 	Weight              int    `json:"weight" gorm:"not null;default:0"`
 	IsHighlight         bool   `json:"is_highlight" gorm:"not null"`
 	AllocationReason    string `json:"allocation_reason" gorm:"type:varchar(255);not null"`
-	SortOrder           int    `json:"sort_order" gorm:"not null;default:0"`
-	ReleaseScheduleJSON string `json:"release_schedule_json" gorm:"type:text"`
+	SortOrder             int    `json:"sort_order" gorm:"not null;default:0"`
+	MinYesterdayCashQuota int64  `json:"min_yesterday_cash_quota" gorm:"not null;default:0"`
+	ExcludeBonusDraw      bool   `json:"exclude_bonus_draw" gorm:"not null;default:false"`
+	ReleaseScheduleJSON   string `json:"release_schedule_json" gorm:"type:text"`
 }
 
 // LotteryUserQuota tracks a user's current daily bucket and per-day draw counters.
@@ -400,6 +404,26 @@ func GetLotteryVisibility() string {
 		return LotteryVisibilityAdmin
 	}
 	return cfg.Visibility
+}
+
+// GetLotteryPublicStatus returns visibility and global bonus draw rules in a
+// single config read. Bonus rules are omitted when the lottery is disabled.
+func GetLotteryPublicStatus() (string, LotteryOrderBonusRules) {
+	cfg, err := GetLotteryConfig()
+	if err != nil || cfg == nil {
+		return LotteryVisibilityAdmin, LotteryOrderBonusRules{}
+	}
+	if cfg.Visibility == LotteryVisibilityDisabled {
+		return LotteryVisibilityDisabled, LotteryOrderBonusRules{}
+	}
+	return cfg.Visibility, cfg.OrderBonusRules()
+}
+
+// GetLotteryOrderBonusRules returns the global top-up/subscription bonus draw
+// rules safely for /api/status so purchase and recharge pages can show active perks.
+func GetLotteryOrderBonusRules() LotteryOrderBonusRules {
+	_, rules := GetLotteryPublicStatus()
+	return rules
 }
 
 // ExcludeUserIDs parses the excluded user ID list.
@@ -673,7 +697,13 @@ func ValidateLotteryPrize(p *LotteryPrize, confirmBelowFaceValue bool) error {
 		}
 		p.FaceValueQuota = 0
 	}
-	if p.CostValueQuota > 0 && common.ValidateWalletQuota(int(min(p.CostValueQuota, int64(common.MaxWalletQuota)))) != nil {
+	if p.MinYesterdayCashQuota < 0 {
+		return common.NewMessage("Minimum yesterday consumption cannot be negative")
+	}
+	if p.MinYesterdayCashQuota > int64(common.MaxWalletQuota) {
+		return common.NewMessage("Minimum yesterday consumption exceeds supported quota limit")
+	}
+	if p.CostValueQuota > int64(common.MaxWalletQuota) {
 		return common.NewMessage("Prize value exceeds supported quota limit")
 	}
 	if strings.TrimSpace(p.ReleaseScheduleJSON) != "" {

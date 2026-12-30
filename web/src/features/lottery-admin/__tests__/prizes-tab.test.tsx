@@ -76,6 +76,8 @@ describe('PrizesTab safeguard and localized selects', () => {
           weight: 6,
           is_active: true,
           sort_order: 20,
+          min_yesterday_cash_quota: 0,
+          exclude_bonus_draw: false,
           created_at: 1,
           updated_at: 1,
         },
@@ -115,6 +117,44 @@ describe('PrizesTab safeguard and localized selects', () => {
           plan_id: 0,
           min_quantity: 0,
           budget_ratio: 0,
+        })
+      )
+    })
+  })
+
+  it('saves min_yesterday_cash_quota and exclude_bonus_draw when bonus draws are disabled', async () => {
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <PrizesTab />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Edit prize' }))
+    const minSpendInput = await screen.findByLabelText(
+      'Min Yesterday Spend (USD, 0 = Any)'
+    )
+    await user.clear(minSpendInput)
+    await user.type(minSpendInput, '30')
+
+    const allowBonusSwitch = screen.getByRole('switch', {
+      name: 'Allow Bonus Draws',
+    })
+    await user.click(allowBonusSwitch)
+
+    await user.click(screen.getByRole('button', { name: 'Save Prize' }))
+    await waitFor(() => {
+      expect(updateAdminLotteryPrize).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({
+          min_yesterday_cash_quota: 30 * 500000,
+          exclude_bonus_draw: true,
         })
       )
     })

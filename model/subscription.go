@@ -166,6 +166,8 @@ type SubscriptionPlan struct {
 
 	// Bonus cards issued once per successful purchase, using the order snapshot.
 	FreezeCards int `json:"freeze_cards" gorm:"type:int;not null;default:0"`
+	// Bonus lottery draw chances issued once per successful purchase, using the order snapshot.
+	LotteryDraws int `json:"lottery_draws" gorm:"type:int;not null;default:0"`
 
 	Title    string `json:"title" gorm:"type:varchar(128);not null"`
 	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
@@ -690,6 +692,9 @@ func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, sourc
 	if err := plan.ValidateFreezeCards(); err != nil {
 		return nil, err
 	}
+	if err := plan.ValidateLotteryDraws(); err != nil {
+		return nil, err
+	}
 	if err := plan.ValidatePurchaseQuantity(quantity); err != nil {
 		return nil, err
 	}
@@ -785,6 +790,11 @@ func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, sourc
 	}
 	if err := tx.CreateInBatches(&subs, 25).Error; err != nil {
 		return nil, err
+	}
+	// Grant per-plan bonus lottery draws for externally paid subscription orders only.
+	// Balance purchases, lottery-won, and admin-bound subscriptions never grant extra draws.
+	if plan.LotteryDraws > 0 && orderId > 0 && (source == "order" || source == "hupijiao") {
+		GrantPlanBonusDrawsTx(tx, userId, plan.Id, plan.Title, orderId, quantity, plan.LotteryDraws*quantity, nowUnix)
 	}
 	if orderId > 0 {
 		queueCustomerEventTx(tx, userId, strconv.Itoa(orderId), WalletCreditEmailSnapshot{
@@ -888,7 +898,8 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err := tx.Save(&order).Error; err != nil {
 			return err
 		}
-		if order.PaymentProvider != PaymentProviderBalance && order.Money > 0 {
+		// Per-plan lottery_draws takes precedence over the global subscription order bonus rule.
+		if order.PaymentProvider != PaymentProviderBalance && order.Money > 0 && plan.LotteryDraws <= 0 {
 			GrantOrderBonusDrawsTx(tx, order.UserId, "subscription", order.TradeNo, ComputeSubscriptionOrderAmountCNY(&order), order.CompleteTime)
 		}
 		logUserId = order.UserId
@@ -1100,6 +1111,7 @@ func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPric
 	var logPlanTitle string
 	var order SubscriptionOrder
 	var chargedQuota int
+	var expiredGift bool
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		plan, err := lockSubscriptionSalePlanTx(tx, planId)
@@ -1148,13 +1160,17 @@ func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPric
 			return err
 		}
 		if requiredQuota > 0 {
-			ok, err := consumeWalletQuotaTx(tx, &user, "", requiredQuota, true, false)
+			ok, giftBlocked, expired, err := consumePaidWalletQuotaTx(tx, &user, requiredQuota)
 			if err != nil {
 				return err
 			}
 			if !ok {
+				if giftBlocked {
+					return common.NewMessage("Insufficient paid balance; gift balance cannot be used to purchase subscriptions")
+				}
 				return common.NewMessage("Insufficient balance")
 			}
+			expiredGift = expired
 		}
 
 		snapshot, err := encodeSubscriptionPlan(plan)
@@ -1197,7 +1213,14 @@ func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPric
 		return "", err
 	}
 
-	if chargedQuota > 0 {
+	if expiredGift {
+		if err := invalidateUserCache(userId); err != nil {
+			common.SysLog(common.LogText("failed to invalidate user cache after subscription balance purchase: %s", err.Error()))
+		}
+		if logErr := FlushGiftQuotaLogsForUser(userId, 100); logErr != nil {
+			common.SysError(common.LogText("failed to write gift quota log: %s", logErr))
+		}
+	} else if chargedQuota > 0 {
 		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
 			common.SysLog(common.LogText("failed to decrease user quota cache after subscription balance purchase: %s", err.Error()))
 		}

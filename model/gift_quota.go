@@ -328,6 +328,33 @@ func consumeWalletQuotaTx(tx *gorm.DB, user *User, requestID string, amount int,
 	return true, nil
 }
 
+// consumePaidWalletQuotaTx deducts only permanent (non-gift) balance from a locked
+// user row. Overdue gifts are expired first so User.Quota stays accurate, while
+// unexpired gift lots are left untouched and never used to fund the purchase.
+func consumePaidWalletQuotaTx(tx *gorm.DB, user *User, amount int) (consumed bool, giftBlocked bool, expiredGift bool, err error) {
+	now := common.GetTimestamp()
+	quotaBefore := user.Quota
+	if err := expireGiftQuotaTx(tx, user, now); err != nil {
+		return false, false, false, err
+	}
+	expiredGift = user.Quota != quotaBefore
+	balance, err := giftBalanceTx(tx, user, now)
+	if err != nil {
+		return false, false, expiredGift, err
+	}
+	if balance.BalanceQuota < amount {
+		return false, balance.GiftQuota > 0 && balance.Quota >= amount, expiredGift, nil
+	}
+	if user.Quota < -common.MaxWalletQuota+amount {
+		return false, false, expiredGift, ErrWalletQuotaLimitExceeded
+	}
+	user.Quota -= amount
+	if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("quota", user.Quota).Error; err != nil {
+		return false, false, expiredGift, err
+	}
+	return true, false, expiredGift, nil
+}
+
 func ConsumeWalletQuota(userID int, requestID string, amount int, requireAvailable bool) (bool, error) {
 	if amount < 0 || common.ValidateWalletQuota(amount) != nil || len(requestID) > 128 {
 		return false, ErrInvalidUserQuotaAdjustment

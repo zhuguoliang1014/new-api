@@ -16,7 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Coins, Crown, Gift, Loader2, Sparkles, Trophy } from 'lucide-react'
+import {
+  Coins,
+  Crown,
+  Gift,
+  Loader2,
+  Lock,
+  Sparkles,
+  Trophy,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -47,11 +55,15 @@ function PrizeTile(props: {
   quotaPerUnit?: number
   locale: string | undefined
   highlighted: boolean
+  yesterdayCashQuota: number
 }) {
   const { t } = useTranslation()
   const soldOut = props.item.remain_qty <= 0
   const isDynamic = props.item.category === 'DYNAMIC'
   const isSubscription = props.item.prize_type === 'SUBSCRIPTION'
+  const minSpend = props.item.min_yesterday_cash_quota ?? 0
+  const spendLocked = minSpend > 0 && props.yesterdayCashQuota < minSpend
+  const dailyOnly = Boolean(props.item.exclude_bonus_draw)
   const stockPct =
     props.item.total_qty > 0
       ? Math.max(
@@ -69,7 +81,7 @@ function PrizeTile(props: {
   } else if (props.item.is_highlight) {
     statusBadge = <Badge variant='default'>{t('Boosted Today')}</Badge>
   } else if (isDynamic) {
-    statusBadge = <Badge variant='outline'>{t('Limited')}</Badge>
+    statusBadge = <Badge variant='outline'>{t('Limited Supply')}</Badge>
   }
 
   let tileClass =
@@ -138,6 +150,37 @@ function PrizeTile(props: {
         <div className='bg-muted h-1.5 w-full overflow-hidden rounded-full'>
           <div className={barFillClass} style={{ width: `${stockPct}%` }} />
         </div>
+        {minSpend > 0 || dailyOnly ? (
+          <div className='flex flex-wrap items-center justify-between gap-1 pt-0.5 text-[11px]'>
+            {minSpend > 0 ? (
+              <span
+                className={
+                  spendLocked
+                    ? 'text-muted-foreground inline-flex items-center gap-1'
+                    : 'inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400'
+                }
+              >
+                {spendLocked ? (
+                  <Lock className='size-3 shrink-0' aria-hidden='true' />
+                ) : null}
+                {t('Requires {{amount}} yesterday spend', {
+                  amount: formatLotteryUSD(
+                    minSpend,
+                    props.quotaPerUnit,
+                    props.locale
+                  ),
+                })}
+              </span>
+            ) : (
+              <span />
+            )}
+            {dailyOnly ? (
+              <Badge variant='outline' className='h-4 px-1.5 text-[10px]'>
+                {t('Daily Draws Only')}
+              </Badge>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -228,6 +271,7 @@ export function DrawBoard(props: DrawBoardProps) {
                   quotaPerUnit={props.quotaPerUnit}
                   locale={locale}
                   highlighted={item.remain_qty > 0}
+                  yesterdayCashQuota={props.state.yesterday_cash_quota}
                 />
               ))}
             </div>
@@ -253,6 +297,7 @@ export function DrawBoard(props: DrawBoardProps) {
                   highlighted={
                     !props.pool.has_dynamic_prizes && item.is_highlight
                   }
+                  yesterdayCashQuota={props.state.yesterday_cash_quota}
                 />
               ))}
             </div>

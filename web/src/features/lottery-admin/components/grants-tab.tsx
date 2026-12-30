@@ -210,7 +210,7 @@ export function GrantsTab() {
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-5'>
           <div className='space-y-1'>
             <Label htmlFor='lottery-grant-user'>{t('User')}</Label>
             <UserSearchPicker
@@ -267,7 +267,7 @@ export function GrantsTab() {
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           <div className='space-y-1'>
             <Label>{t('Batch Title')}</Label>
             <Input

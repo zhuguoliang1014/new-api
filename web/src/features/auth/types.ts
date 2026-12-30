@@ -136,6 +136,7 @@ export interface SystemStatus {
     password_register_enabled?: boolean
     custom_oauth_providers?: CustomOAuthProviderInfo[]
     lottery_visibility?: 'disabled' | 'admin_only' | 'all_users'
+    lottery_order_bonus_rules?: LotteryOrderBonusRulesStatus
     [key: string]: unknown
   }
   // Allow direct access to common properties
@@ -190,7 +191,18 @@ export interface SystemStatus {
   /** Site default low balance reminder threshold, in quota units */
   quota_remind_threshold?: number
   lottery_visibility?: 'disabled' | 'admin_only' | 'all_users'
+  lottery_order_bonus_rules?: LotteryOrderBonusRulesStatus
   [key: string]: unknown
+}
+
+export interface LotteryOrderBonusRulesStatus {
+  topup_enabled?: boolean
+  topup_min_cny?: number
+  topup_draws?: number
+  subscription_enabled?: boolean
+  subscription_min_cny?: number
+  subscription_draws?: number
+  bonus_expire_days?: number
 }
 
 // ============================================================================

@@ -273,6 +273,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
             checkout={checkout}
             paying={paying}
             priceDisplayOverride={props.priceDisplayOverride}
+            showLotteryBonus={hasAnyPayment}
           />
           <PlanSalesStatus record={props.plan} />
           {sales.unavailable && (

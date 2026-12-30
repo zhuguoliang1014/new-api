@@ -110,6 +110,10 @@ func CompleteHupijiaoSubscriptionOrder(tradeNo string, amount float64, providerP
 		if err := upsertSubscriptionTopUpTx(tx, &order); err != nil {
 			return err
 		}
+		// Per-plan lottery_draws takes precedence over the global subscription order bonus rule.
+		if order.Money > 0 && plan.LotteryDraws <= 0 {
+			GrantOrderBonusDrawsTx(tx, order.UserId, "subscription", order.TradeNo, ComputeSubscriptionOrderAmountCNY(&order), order.CompleteTime)
+		}
 
 		return nil
 	})

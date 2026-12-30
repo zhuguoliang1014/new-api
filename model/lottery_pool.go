@@ -39,8 +39,10 @@ type PlannedPoolItem struct {
 	Weight              int    `json:"weight"`
 	IsHighlight         bool   `json:"is_highlight"`
 	AllocationReason    string `json:"allocation_reason"`
-	SortOrder           int    `json:"sort_order"`
-	ReleaseScheduleJSON string `json:"release_schedule_json"`
+	SortOrder             int    `json:"sort_order"`
+	MinYesterdayCashQuota int64  `json:"min_yesterday_cash_quota"`
+	ExcludeBonusDraw      bool   `json:"exclude_bonus_draw"`
+	ReleaseScheduleJSON   string `json:"release_schedule_json"`
 }
 
 // PoolGenerationResult holds the computed daily pool totals, items, and notes.
@@ -164,6 +166,7 @@ func ComputeLotteryPoolPlan(in PoolGenerationInput) PoolGenerationResult {
 				PrizeID: p.Id, Category: p.Category, PrizeType: p.PrizeType, SkuCode: p.SkuCode,
 				Name: p.Name, PlanID: p.PlanID, FaceValueQuota: p.FaceValueQuota, CostValueQuota: p.CostValueQuota,
 				Weight: p.Weight, AllocationReason: "max_quantity is 0", SortOrder: p.SortOrder,
+				MinYesterdayCashQuota: p.MinYesterdayCashQuota, ExcludeBonusDraw: p.ExcludeBonusDraw,
 			})
 			continue
 		}
@@ -177,6 +180,7 @@ func ComputeLotteryPoolPlan(in PoolGenerationInput) PoolGenerationResult {
 				PrizeID: p.Id, Category: p.Category, PrizeType: p.PrizeType, SkuCode: p.SkuCode,
 				Name: p.Name, PlanID: p.PlanID, FaceValueQuota: p.FaceValueQuota, CostValueQuota: p.CostValueQuota,
 				Weight: p.Weight, AllocationReason: reason, SortOrder: p.SortOrder,
+				MinYesterdayCashQuota: p.MinYesterdayCashQuota, ExcludeBonusDraw: p.ExcludeBonusDraw,
 			})
 			continue
 		}
@@ -190,6 +194,7 @@ func ComputeLotteryPoolPlan(in PoolGenerationInput) PoolGenerationResult {
 			PrizeID: p.Id, Category: p.Category, PrizeType: p.PrizeType, SkuCode: p.SkuCode,
 			Name: p.Name, PlanID: p.PlanID, FaceValueQuota: p.FaceValueQuota, CostValueQuota: p.CostValueQuota,
 			TotalQty: qty, Weight: p.Weight, AllocationReason: reason, SortOrder: p.SortOrder,
+			MinYesterdayCashQuota: p.MinYesterdayCashQuota, ExcludeBonusDraw: p.ExcludeBonusDraw,
 			ReleaseScheduleJSON: p.ReleaseScheduleJSON,
 		})
 		res.HasDynamicPrizes = true
@@ -318,6 +323,7 @@ func ComputeLotteryPoolPlan(in PoolGenerationInput) PoolGenerationResult {
 				PrizeID: p.Id, Category: p.Category, PrizeType: p.PrizeType, SkuCode: p.SkuCode,
 				Name: p.Name, PlanID: p.PlanID, FaceValueQuota: p.FaceValueQuota, CostValueQuota: p.CostValueQuota,
 				Weight: p.Weight, AllocationReason: reason, SortOrder: p.SortOrder,
+				MinYesterdayCashQuota: p.MinYesterdayCashQuota, ExcludeBonusDraw: p.ExcludeBonusDraw,
 			})
 			continue
 		}
@@ -326,6 +332,7 @@ func ComputeLotteryPoolPlan(in PoolGenerationInput) PoolGenerationResult {
 			PrizeID: p.Id, Category: p.Category, PrizeType: p.PrizeType, SkuCode: p.SkuCode,
 			Name: p.Name, PlanID: p.PlanID, FaceValueQuota: p.FaceValueQuota, CostValueQuota: p.CostValueQuota,
 			TotalQty: qty, Weight: p.Weight, AllocationReason: reason, SortOrder: p.SortOrder,
+			MinYesterdayCashQuota: p.MinYesterdayCashQuota, ExcludeBonusDraw: p.ExcludeBonusDraw,
 			ReleaseScheduleJSON: p.ReleaseScheduleJSON,
 		})
 		if p.FaceValueQuota > highlightFace {
@@ -471,8 +478,10 @@ func GenerateLotteryPoolForDate(periodDate string, forceRegenerateIfUnused bool)
 				Weight:              item.Weight,
 				IsHighlight:         item.IsHighlight,
 				AllocationReason:    item.AllocationReason,
-				SortOrder:           item.SortOrder,
-				ReleaseScheduleJSON: item.ReleaseScheduleJSON,
+				SortOrder:             item.SortOrder,
+				MinYesterdayCashQuota: item.MinYesterdayCashQuota,
+				ExcludeBonusDraw:      item.ExcludeBonusDraw,
+				ReleaseScheduleJSON:   item.ReleaseScheduleJSON,
 			}
 			if err := tx.Create(&row).Error; err != nil {
 				return err

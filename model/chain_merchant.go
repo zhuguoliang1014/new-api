@@ -192,6 +192,10 @@ func completeChainSubscriptionTx(tx *gorm.DB, topUp *TopUp, chain ChainUSDTOrder
 	if err := tx.Save(&order).Error; err != nil {
 		return "", "", err
 	}
+	// Per-plan lottery_draws takes precedence over the global subscription order bonus rule.
+	if order.Money > 0 && plan.LotteryDraws <= 0 {
+		GrantOrderBonusDrawsTx(tx, order.UserId, "subscription", order.TradeNo, ComputeSubscriptionOrderAmountCNY(&order), order.CompleteTime)
+	}
 	group := ""
 	if subscription.PrevUserGroup != "" {
 		group = strings.TrimSpace(subscription.UpgradeGroup)

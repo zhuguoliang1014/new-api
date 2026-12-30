@@ -29,6 +29,7 @@ import {
   formatCountdown,
   formatLotteryPercent,
   formatLotteryUSD,
+  formatLotteryUSDFixed,
   formatOpenTimeLabel,
 } from '../lib/lottery-format'
 import type { LotteryPoolTodayResponse, LotteryUserState } from '../types'
@@ -155,13 +156,15 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
           </p>
           <Progress value={progressValue} className='h-2' />
           {props.state.next_tier_min_quota > 0 ? (
-            <p className='text-muted-foreground text-xs'>
-              {t('Next tier {{name}} at {{amount}}', {
-                name: props.state.next_tier_name,
-                amount: formatLotteryUSD(
-                  props.state.next_tier_min_quota,
-                  props.quotaPerUnit,
-                  locale
+            <p className='text-muted-foreground text-xs tabular-nums'>
+              {t('Need {{amount}} more to reach next tier', {
+                amount: formatLotteryUSDFixed(
+                  Math.max(
+                    0,
+                    props.state.next_tier_min_quota -
+                      props.state.yesterday_cash_quota
+                  ),
+                  props.quotaPerUnit
                 ),
               })}
             </p>

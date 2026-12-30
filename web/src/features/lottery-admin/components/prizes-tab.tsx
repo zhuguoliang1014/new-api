@@ -84,6 +84,8 @@ const EMPTY_FORM: LotteryPrizePayload = {
   weight: 10,
   is_active: true,
   sort_order: 0,
+  min_yesterday_cash_quota: 0,
+  exclude_bonus_draw: false,
 }
 
 export function PrizesTab() {
@@ -174,6 +176,8 @@ export function PrizesTab() {
       weight: p.weight,
       is_active: p.is_active,
       sort_order: p.sort_order,
+      min_yesterday_cash_quota: p.min_yesterday_cash_quota ?? 0,
+      exclude_bonus_draw: p.exclude_bonus_draw ?? false,
     })
     setDialogOpen(true)
   }
@@ -260,6 +264,7 @@ export function PrizesTab() {
                     <th className='px-3 py-2 text-right'>{t('Face Value')}</th>
                     <th className='px-3 py-2 text-right'>{t('Cost Value')}</th>
                     <th className='px-3 py-2 text-right'>{t('Qty Rule')}</th>
+                    <th className='px-3 py-2 text-left'>{t('Eligibility')}</th>
                     <th className='px-3 py-2 text-right'>{t('Weight')}</th>
                     <th className='px-3 py-2 text-left'>{t('Active')}</th>
                     <th className='px-3 py-2 text-right'>{t('Actions')}</th>
@@ -320,6 +325,33 @@ export function PrizesTab() {
                             ? `max ${p.max_quantity}`
                             : `min ${p.min_quantity} · ${(p.budget_ratio * 100).toFixed(0)}%`}
                         </td>
+                        <td className='px-3 py-2'>
+                          {p.min_yesterday_cash_quota > 0 ||
+                          p.exclude_bonus_draw ? (
+                            <div className='flex flex-wrap gap-1'>
+                              {p.min_yesterday_cash_quota > 0 ? (
+                                <Badge variant='outline' className='text-xs'>
+                                  {t('Min {{amount}}', {
+                                    amount: formatLotteryUSD(
+                                      p.min_yesterday_cash_quota,
+                                      quotaPerUnit,
+                                      locale
+                                    ),
+                                  })}
+                                </Badge>
+                              ) : null}
+                              {p.exclude_bonus_draw ? (
+                                <Badge variant='secondary' className='text-xs'>
+                                  {t('Daily Draws Only')}
+                                </Badge>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className='text-muted-foreground text-xs'>
+                              -
+                            </span>
+                          )}
+                        </td>
                         <td className='px-3 py-2 text-right tabular-nums'>
                           {p.weight}
                         </td>
@@ -359,14 +391,14 @@ export function PrizesTab() {
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='max-w-lg'>
+        <DialogContent className='sm:max-w-lg'>
           <DialogHeader>
             <DialogTitle>
               {editingId !== null ? t('Edit Prize') : t('Create Prize')}
             </DialogTitle>
           </DialogHeader>
           <div className='space-y-4'>
-            <div className='grid grid-cols-2 gap-3'>
+            <div className='grid grid-cols-2 items-end gap-3'>
               <div className='space-y-1'>
                 <Label>{t('Category')}</Label>
                 <Select
@@ -442,7 +474,7 @@ export function PrizesTab() {
               </div>
             </div>
 
-            <div className='grid grid-cols-2 gap-3'>
+            <div className='grid grid-cols-2 items-end gap-3'>
               <div className='space-y-1'>
                 <Label>{t('Prize Name')}</Label>
                 <Input
@@ -549,7 +581,7 @@ export function PrizesTab() {
               </div>
             )}
 
-            <div className='grid grid-cols-2 gap-3'>
+            <div className='grid grid-cols-2 items-end gap-3'>
               <div className='space-y-1'>
                 <Label>{t('Pool Cost Value (USD)')}</Label>
                 <Input
@@ -599,7 +631,7 @@ export function PrizesTab() {
             ) : null}
 
             {form.category === 'DYNAMIC' ? (
-              <div className='grid grid-cols-2 gap-3'>
+              <div className='grid grid-cols-2 items-end gap-3'>
                 <div className='space-y-1'>
                   <Label>{t('Max Daily Quantity')}</Label>
                   <Input
@@ -629,7 +661,7 @@ export function PrizesTab() {
                 </div>
               </div>
             ) : (
-              <div className='grid gap-3 sm:grid-cols-3'>
+              <div className='grid items-end gap-3 sm:grid-cols-3'>
                 <div className='space-y-1'>
                   <Label>{t('Min Floor Quantity')}</Label>
                   <Input
@@ -675,6 +707,52 @@ export function PrizesTab() {
                 </div>
               </div>
             )}
+
+            <div className='bg-muted/30 space-y-3 rounded-lg border p-3'>
+              <div className='space-y-1'>
+                <Label htmlFor='lottery-prize-min-spend'>
+                  {t('Min Yesterday Spend (USD, 0 = Any)')}
+                </Label>
+                <Input
+                  id='lottery-prize-min-spend'
+                  type='number'
+                  min='0'
+                  step='0.01'
+                  value={quotaToUSDInput(
+                    form.min_yesterday_cash_quota,
+                    quotaPerUnit
+                  )}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      min_yesterday_cash_quota: usdInputToQuota(
+                        e.target.value,
+                        quotaPerUnit
+                      ),
+                    })
+                  }
+                />
+              </div>
+              <div className='flex items-start justify-between gap-3'>
+                <div className='space-y-0.5'>
+                  <Label htmlFor='lottery-prize-allow-bonus'>
+                    {t('Allow Bonus Draws')}
+                  </Label>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'When off, only daily consumption draws can win this prize.'
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id='lottery-prize-allow-bonus'
+                  checked={!form.exclude_bonus_draw}
+                  onCheckedChange={(checked) =>
+                    setForm({ ...form, exclude_bonus_draw: !checked })
+                  }
+                />
+              </div>
+            </div>
 
             <div className='flex items-center justify-between pt-2'>
               <div className='flex items-center gap-2'>

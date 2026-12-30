@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Sparkles } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +28,10 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
+import {
+  computeTopupLotteryDraws,
+  useLotteryOrderBonus,
+} from '@/features/lottery/lib/lottery-bonus'
 import {
   CheckoutPaymentMethods,
   type CheckoutPaymentMethod,
@@ -76,6 +81,7 @@ interface RechargeTabProps {
 export function RechargeTab(props: RechargeTabProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const lotteryBonus = useLotteryOrderBonus()
   const [selectedPaymentMethod, setPaymentMethod] =
     useState<CheckoutPaymentMethod | null>(null)
   const selectedAvailable =
@@ -107,6 +113,9 @@ export function RechargeTab(props: RechargeTabProps) {
   const amount = isUSDT ? Number(cnyText) : props.topupAmount
   const fiatCny = props.calculating ? 0 : props.paymentAmount
   const paidCny = isUSDT ? amount : fiatCny
+  const topupLottery = lotteryBonus.visible
+    ? computeTopupLotteryDraws(paidCny, lotteryBonus.rules)
+    : { enabled: false, minCNY: 0, draws: 0, qualified: false }
   const presets = isUSDT ? usdtPresets : props.presetAmounts
   const currency = isUSDT ? '¥' : '$'
   const minTopup = isUSDT ? 1 : props.minTopup
@@ -268,6 +277,31 @@ export function RechargeTab(props: RechargeTabProps) {
               </div>
             </div>
           )}
+          {topupLottery.enabled ? (
+            <div
+              className={cn(
+                'flex items-center gap-2 rounded-lg border px-3 py-2 text-xs',
+                topupLottery.qualified
+                  ? 'border-amber-500/35 bg-amber-500/10 font-medium text-amber-700 dark:text-amber-300'
+                  : 'bg-muted/40 text-muted-foreground'
+              )}
+            >
+              <Sparkles className='size-4 shrink-0' aria-hidden='true' />
+              <span>
+                {topupLottery.qualified
+                  ? t('This top-up earns {{count}} bonus lottery draws', {
+                      count: formatNumber(topupLottery.draws, locale),
+                    })
+                  : t(
+                      'Top up {{amount}} or more to get {{count}} bonus lottery draws',
+                      {
+                        amount: `¥${formatNumber(topupLottery.minCNY, locale)}`,
+                        count: formatNumber(topupLottery.draws, locale),
+                      }
+                    )}
+              </span>
+            </div>
+          ) : null}
           {presets.length > 0 && (
             <div className='flex flex-col gap-2.5'>
               <span className='text-muted-foreground text-xs font-medium'>
@@ -377,6 +411,7 @@ export function RechargeTab(props: RechargeTabProps) {
           paymentMethod === 'chain' ? t('U payment') : t('Alipay')
         }
         chainPayment={paymentMethod === 'chain'}
+        lotteryDraws={topupLottery.qualified ? topupLottery.draws : 0}
       />
     </div>
   )

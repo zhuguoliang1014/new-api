@@ -321,3 +321,44 @@ test('editing a plan preserves and saves its bonus freeze card count', async () 
     )
   )
 })
+
+test('editing a plan renders bonus lottery draws below freeze cards and saves it', async () => {
+  const plan = subscriptionPlanSchema.parse({
+    ...PLAN_CREATE_FORM_DEFAULTS,
+    id: 92,
+    title: 'Lottery plan',
+    price_cny: 30,
+    price_amount: 110,
+    total_amount: 55000000,
+    freeze_cards: 1,
+    lottery_draws: 2,
+  })
+  const save = renderEditor({ plan })
+  await userEvent.click(
+    screen.getByRole('button', { name: /Advanced Settings/ })
+  )
+  const freezeInput = screen.getByRole('spinbutton', {
+    name: 'Bonus freeze cards',
+  })
+  const lotteryInput = screen.getByRole('spinbutton', {
+    name: 'Bonus lottery draws',
+  })
+  expect(
+    Boolean(
+      freezeInput.compareDocumentPosition(lotteryInput) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  ).toBe(true)
+  expect(lotteryInput).toHaveValue(2)
+  await userEvent.clear(lotteryInput)
+  await userEvent.type(lotteryInput, '4')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      '/api/subscription/admin/plans/92',
+      expect.objectContaining({
+        plan: expect.objectContaining({ lottery_draws: 4 }),
+      })
+    )
+  )
+})

@@ -19,9 +19,11 @@ type lotteryPublicPrizeItem struct {
 	SkuCode        string `json:"sku_code"`
 	Name           string `json:"name"`
 	FaceValueQuota int64  `json:"face_value_quota"`
-	TotalQty       int    `json:"total_qty"`
-	RemainQty      int    `json:"remain_qty"`
-	IsHighlight    bool   `json:"is_highlight"`
+	TotalQty              int    `json:"total_qty"`
+	RemainQty             int    `json:"remain_qty"`
+	IsHighlight           bool   `json:"is_highlight"`
+	MinYesterdayCashQuota int64  `json:"min_yesterday_cash_quota"`
+	ExcludeBonusDraw      bool   `json:"exclude_bonus_draw"`
 }
 
 // GetLotteryPoolToday returns today's public prize pool snapshot, degradation flags,
@@ -64,9 +66,11 @@ func GetLotteryPoolToday(c *gin.Context) {
 				SkuCode:        item.SkuCode,
 				Name:           item.Name,
 				FaceValueQuota: item.FaceValueQuota,
-				TotalQty:       item.TotalQty,
-				RemainQty:      item.RemainingQty,
-				IsHighlight:    item.IsHighlight,
+				TotalQty:              item.TotalQty,
+				RemainQty:             item.RemainingQty,
+				IsHighlight:           item.IsHighlight,
+				MinYesterdayCashQuota: item.MinYesterdayCashQuota,
+				ExcludeBonusDraw:      item.ExcludeBonusDraw,
 			}
 			if item.Category == model.LotteryPrizeCategoryDynamic {
 				dynamicPrizes = append(dynamicPrizes, pub)

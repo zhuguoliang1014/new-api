@@ -113,6 +113,58 @@ func GrantOrderBonusDrawsTx(tx *gorm.DB, userID int, orderKind string, tradeNo s
 	}
 }
 
+const maxLotteryDrawsPerPlan = 1000
+
+// ValidateLotteryDraws keeps per-plan bonus lottery draw grants within bounds.
+func (p *SubscriptionPlan) ValidateLotteryDraws() error {
+	if p.LotteryDraws < 0 || p.LotteryDraws > maxLotteryDrawsPerPlan {
+		return common.NewMessage("Bonus lottery draws must be an integer between 0 and 1000")
+	}
+	return nil
+}
+
+// GrantPlanBonusDrawsTx idempotently grants per-plan bonus lottery draws after a
+// paid subscription order completes. Runs inside a savepoint so isolated tests
+// without lottery tables migrated never abort subscription fulfillment.
+func GrantPlanBonusDrawsTx(tx *gorm.DB, userID int, planID int, planTitle string, orderID int, quantity int, draws int, nowUnix int64) {
+	if tx == nil || userID <= 0 || orderID <= 0 || draws <= 0 {
+		return
+	}
+	err := tx.Transaction(func(db *gorm.DB) error {
+		idemKey := fmt.Sprintf("lottery_plan_order_%d", orderID)
+		var existing LotteryBonusBucket
+		if err := db.Where("idempotency_key = ?", idemKey).First(&existing).Error; err == nil {
+			return nil
+		}
+		expireDays := 7
+		var cfg LotteryConfig
+		cfgErr := db.First(&cfg, LotteryConfigID).Error
+		if cfgErr == nil {
+			normalizeLotteryConfig(&cfg)
+			expireDays = cfg.OrderBonusRules().BonusExpireDays
+		} else if !errors.Is(cfgErr, gorm.ErrRecordNotFound) {
+			return cfgErr
+		}
+		var expiresAt int64
+		if expireDays > 0 {
+			expiresAt = nowUnix + int64(expireDays)*86400
+		}
+		return db.Create(&LotteryBonusBucket{
+			UserID:         userID,
+			Source:         "subscription_plan",
+			IdempotencyKey: idemKey,
+			Granted:        draws,
+			Remaining:      draws,
+			ExpiresAt:      expiresAt,
+			Note:           fmt.Sprintf("Plan %s (x%d) bonus", planTitle, quantity),
+			CreatedAt:      nowUnix,
+		}).Error
+	})
+	if err != nil {
+		common.SysError(common.LogText("lottery plan bonus grant failed: user=%d plan=%d order=%d err=%s", userID, planID, orderID, err.Error()))
+	}
+}
+
 // GrantBonusDrawsAdmin adds bonus draws to a user with an idempotency key.
 func GrantBonusDrawsAdmin(userID, count, expireDays int, note, idempotencyKey string) (*LotteryBonusBucket, error) {
 	if userID <= 0 || count <= 0 || count > 1000 {
@@ -521,7 +573,10 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 		// Retry with remaining in-stock candidates if another request claims the last unit.
 		if roll < winRate {
 			var candidates []LotteryDailyPoolItem
-			query := tx.Where("pool_id = ? AND remaining_qty > 0 AND weight > 0", pool.Id)
+			query := tx.Where("pool_id = ? AND remaining_qty > 0 AND weight > 0 AND min_yesterday_cash_quota <= ?", pool.Id, yesterdayCash)
+			if bucketUsed == LotteryBucketBonus {
+				query = query.Where("exclude_bonus_draw = ?", false)
+			}
 			if cfg.DynamicWinLimitDaily > 0 && uq.DailyDynamicWin >= cfg.DynamicWinLimitDaily {
 				query = query.Where("category <> ?", LotteryPrizeCategoryDynamic)
 			}
@@ -689,6 +744,31 @@ func ComputeTopupAmountCNY(topUp *TopUp) float64 {
 		return 0
 	}
 	return convertOrderMoneyToCNY(topUp.PaymentProvider, topUp.Money)
+}
+
+// ComputeTopupAmountCNYTx prefers the locked CNY snapshot on chain_usdt_orders
+// for USDT top-ups so bonus draw thresholds match the frontend quote even if
+// the exchange rate shifts slightly. Runs in a savepoint so isolated tests
+// without chain_usdt_orders migrated never abort an outer transaction.
+func ComputeTopupAmountCNYTx(tx *gorm.DB, topUp *TopUp) float64 {
+	if topUp == nil || topUp.Money <= 0 {
+		return 0
+	}
+	if tx != nil && topUp.PaymentProvider == PaymentProviderChainUSDT && topUp.Id > 0 {
+		var fiatCents int64
+		err := tx.Transaction(func(db *gorm.DB) error {
+			var chain ChainUSDTOrder
+			if err := db.Select("fiat_cents").Where("top_up_id = ?", topUp.Id).Take(&chain).Error; err != nil {
+				return err
+			}
+			fiatCents = chain.FiatCents
+			return nil
+		})
+		if err == nil && fiatCents > 0 {
+			return float64(fiatCents) / 100.0
+		}
+	}
+	return ComputeTopupAmountCNY(topUp)
 }
 
 // ComputeSubscriptionOrderAmountCNY converts a paid subscription order's money into CNY.

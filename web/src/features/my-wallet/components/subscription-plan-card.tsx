@@ -4,6 +4,7 @@ import {
   RotateCcw,
   ShoppingBag,
   Snowflake,
+  Sparkles,
   Timer,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -16,6 +17,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  computeSubscriptionLotteryDraws,
+  useLotteryOrderBonus,
+} from '@/features/lottery/lib/lottery-bonus'
 import { PlanPromotionPrice } from '@/features/subscriptions/components/plan-promotion-price'
 import { PlanSalesStatus } from '@/features/subscriptions/components/plan-sales-status'
 import { SubscriptionAllowedGroups } from '@/features/subscriptions/components/subscription-allowed-groups'
@@ -107,6 +112,7 @@ function formatRelativeDuration(totalSeconds: number, dayUnit: string): string {
 export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const lotteryBonus = useLotteryOrderBonus()
   useSystemConfigStore((state) => state.config.currency)
   const p = getPromotionQuote(props.record, props.now)
   const plan = p?.plan
@@ -172,6 +178,10 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
         })
       : t('Unlimited')
 
+  const bonusLotteryDraws = lotteryBonus.visible
+    ? computeSubscriptionLotteryDraws(plan, 1, lotteryBonus.rules, priceCny)
+    : 0
+
   const details = [
     { label: t('Quota Reset'), value: resetPeriod, icon: RotateCcw },
     {
@@ -193,6 +203,18 @@ export function SubscriptionPlanCard(props: SubscriptionPlanCardProps) {
               count: formatNumber(plan.freeze_cards ?? 0, locale),
             }),
             icon: Snowflake,
+            highlight: true,
+          },
+        ]
+      : []),
+    ...(bonusLotteryDraws > 0
+      ? [
+          {
+            label: t('Bonus lottery draws'),
+            value: t('{{count}} draws', {
+              count: formatNumber(bonusLotteryDraws, locale),
+            }),
+            icon: Sparkles,
             highlight: true,
           },
         ]

@@ -41,6 +41,7 @@ export const subscriptionPlanSchema = z.object({
   max_purchase_per_user: z.number(),
   display_sold_count: z.number().optional(),
   freeze_cards: z.number().optional(),
+  lottery_draws: z.number().optional(),
   sales_limit: z.number().optional(),
   limited_sale: z.boolean().optional(),
   minimum_effective_ratio: z.number().nullable().optional(),

@@ -84,6 +84,7 @@ import {
 import type { PlanRecord } from '../types'
 import { PlanFreezeCardsField } from './plan-freeze-cards-field'
 import { PlanGroupFields } from './plan-group-fields'
+import { PlanLotteryDrawsField } from './plan-lottery-draws-field'
 import { PlanPromotionFields } from './plan-promotion-fields'
 import { useSubscriptions } from './subscriptions-provider'
 
@@ -410,6 +411,7 @@ export function SubscriptionsMutateDrawer({
 
               <PlanGroupFields groupOptions={groupOptions} />
               <PlanFreezeCardsField />
+              <PlanLotteryDrawsField />
 
               <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                 <FormField

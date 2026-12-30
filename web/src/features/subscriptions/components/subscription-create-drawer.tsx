@@ -51,6 +51,7 @@ import { PlanDurationFields } from './plan-duration-fields'
 import { PlanFormDisclosure } from './plan-form-disclosure'
 import { PlanFreezeCardsField } from './plan-freeze-cards-field'
 import { PlanGroupFields } from './plan-group-fields'
+import { PlanLotteryDrawsField } from './plan-lottery-draws-field'
 import { PlanPricingFields } from './plan-pricing-fields'
 import { PlanPromotionFields } from './plan-promotion-fields'
 import { PlanSalesFields } from './plan-sales-fields'
@@ -353,7 +354,10 @@ export function SubscriptionCreateDrawer(props: Props) {
                     </FormItem>
                   )}
                 />
-                <PlanFreezeCardsField />
+                <div className='space-y-4'>
+                  <PlanFreezeCardsField />
+                  <PlanLotteryDrawsField />
+                </div>
                 <PlanAdvancedFields groupOptions={groupOptions} />
               </PlanFormDisclosure>
             </div>

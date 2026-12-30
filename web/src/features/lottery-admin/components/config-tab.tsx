@@ -213,7 +213,7 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
             {t('Schedule & Pool Formula')}
           </CardTitle>
         </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           <div className='space-y-1'>
             <Label>{t('Open Hour (UTC+8)')}</Label>
             <Input
@@ -352,7 +352,7 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4'>
           <div className='space-y-1'>
             <Label>{t('Base Win Rate (%)')}</Label>
             <Input
@@ -543,7 +543,7 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
             {t('Order Bonus Draw Rules')}
           </CardTitle>
         </CardHeader>
-        <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           <div className='flex items-center gap-3'>
             <Switch
               checked={draft.order_bonus_rules.topup_enabled}

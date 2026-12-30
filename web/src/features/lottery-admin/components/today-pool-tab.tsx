@@ -66,6 +66,10 @@ const BAR_COLORS = [
   'bg-teal-500',
 ]
 
+function getTodayUTC8Date(): string {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+}
+
 export function TodayPoolTab() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -73,7 +77,13 @@ export function TodayPoolTab() {
   const quotaPerUnit = status?.quota_per_unit as number | undefined
   const queryClient = useQueryClient()
 
-  const [selectedDate, setSelectedDate] = useState('')
+  const [todayDate, setTodayDate] = useState(getTodayUTC8Date)
+  const [selectedDate, setSelectedDate] = useState(todayDate)
+  const resetToToday = () => {
+    const nextToday = getTodayUTC8Date()
+    setTodayDate(nextToday)
+    setSelectedDate(nextToday)
+  }
   const [regenConfirmOpen, setRegenConfirmOpen] = useState(false)
   const [simOpen, setSimOpen] = useState(false)
   const [simCashUSD, setSimCashUSD] = useState('1000')
@@ -82,13 +92,16 @@ export function TodayPoolTab() {
 
   const poolQuery = useQuery({
     queryKey: ['lottery-admin', 'pool-today', selectedDate],
-    queryFn: () => getAdminLotteryPoolToday(selectedDate || undefined),
+    queryFn: () =>
+      getAdminLotteryPoolToday(
+        selectedDate === todayDate ? undefined : selectedDate
+      ),
   })
 
   const generateMutation = useMutation({
     mutationFn: (force: boolean) =>
       generateAdminLotteryPool({
-        period_date: selectedDate || undefined,
+        period_date: selectedDate === todayDate ? undefined : selectedDate,
         force,
       }),
     onSuccess: () => {
@@ -124,7 +137,7 @@ export function TodayPoolTab() {
 
   const detail = poolQuery.data
   const pool = detail.pool
-  let openStatusLabel = t('Open')
+  let openStatusLabel = t('Open for draws')
   if (detail.open_status === 'settling') {
     openStatusLabel = t('Settling')
   } else if (detail.open_status === 'waiting_open') {
@@ -140,14 +153,16 @@ export function TodayPoolTab() {
             aria-label={t('Select pool date')}
             className='w-40'
             value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value) {
+                setSelectedDate(e.target.value)
+              } else {
+                resetToToday()
+              }
+            }}
           />
-          {selectedDate ? (
-            <Button
-              variant='ghost'
-              size='sm'
-              onClick={() => setSelectedDate('')}
-            >
+          {selectedDate !== todayDate ? (
+            <Button variant='ghost' size='sm' onClick={resetToToday}>
               {t('Today')}
             </Button>
           ) : null}
@@ -475,7 +490,7 @@ export function TodayPoolTab() {
       />
 
       <Dialog open={simOpen} onOpenChange={setSimOpen}>
-        <DialogContent className='max-h-[85vh] max-w-2xl overflow-y-auto'>
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>{t('Budget Distribution Simulator')}</DialogTitle>
             <DialogDescription>
@@ -484,7 +499,7 @@ export function TodayPoolTab() {
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className='grid gap-4 sm:grid-cols-3'>
+          <div className='grid items-end gap-4 sm:grid-cols-3'>
             <div className='space-y-1'>
               <Label>{t('Yesterday Net Cash (USD)')}</Label>
               <Input

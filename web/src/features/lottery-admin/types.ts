@@ -72,6 +72,8 @@ export interface LotteryPrize {
   weight: number
   is_active: boolean
   sort_order: number
+  min_yesterday_cash_quota: number
+  exclude_bonus_draw: boolean
   created_at?: number
   updated_at?: number
 }
@@ -90,6 +92,8 @@ export interface LotteryPrizePayload {
   weight: number
   is_active: boolean
   sort_order: number
+  min_yesterday_cash_quota: number
+  exclude_bonus_draw: boolean
   confirm_below_face_value?: boolean
 }
 
@@ -138,6 +142,8 @@ export interface AdminPoolItemDistribution {
   is_highlight: boolean
   allocation_reason: string
   sort_order: number
+  min_yesterday_cash_quota: number
+  exclude_bonus_draw: boolean
   total_cost_quota: number
   issued_cost_quota: number
   remaining_cost_quota: number
@@ -177,6 +183,8 @@ export interface PlannedPoolItem {
   is_highlight: boolean
   allocation_reason: string
   sort_order: number
+  min_yesterday_cash_quota: number
+  exclude_bonus_draw: boolean
 }
 
 export interface PoolSimulationResult {

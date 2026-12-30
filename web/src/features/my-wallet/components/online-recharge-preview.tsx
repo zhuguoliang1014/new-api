@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
@@ -51,6 +52,7 @@ interface OnlineRechargePreviewProps {
   chainPayment?: boolean
   formId?: string
   network?: USDTCheckoutNetwork
+  lotteryDraws?: number
 }
 
 export function OnlineRechargePreview(props: OnlineRechargePreviewProps) {
@@ -172,6 +174,20 @@ function RechargePreviewContent(
               </dd>
             </>
           )}
+          {props.lotteryDraws && props.lotteryDraws > 0 ? (
+            <>
+              <dt className='inline-flex items-center gap-1 text-amber-600 dark:text-amber-400'>
+                <Sparkles className='size-3.5' aria-hidden='true' />
+                {t('Bonus lottery draws')}
+              </dt>
+              <dd className='text-right font-medium text-amber-600 tabular-nums dark:text-amber-400'>
+                +
+                {t('{{count}} draws', {
+                  count: formatNumber(props.lotteryDraws, locale),
+                })}
+              </dd>
+            </>
+          ) : null}
         </dl>
         {props.quoteError && (
           <p role='alert' className='text-destructive text-xs'>

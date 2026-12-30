@@ -51,6 +51,7 @@ func GetStatus(c *gin.Context) {
 	legalSetting := system_setting.GetLegalSettings()
 	now := time.Now()
 
+	lotteryVisibility, lotteryOrderBonusRules := model.GetLotteryPublicStatus()
 	data := gin.H{
 		"version":               common.Version,
 		"desktop_authorization": true,
@@ -133,7 +134,8 @@ func GetStatus(c *gin.Context) {
 		"user_agreement_enabled":      legalSetting.UserAgreement != "",
 		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "",
 		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
-		"lottery_visibility":          model.GetLotteryVisibility(),
+		"lottery_visibility":          lotteryVisibility,
+		"lottery_order_bonus_rules":   lotteryOrderBonusRules,
 		"log_export_enabled":          operation_setting.GetLogSetting().UserExportEnabled,
 		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,

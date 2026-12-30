@@ -189,4 +189,41 @@ describe('Lottery DrawBoard & RulesDialog', () => {
     expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
     expect(screen.getByText('2026-12-31', { exact: false })).toBeInTheDocument()
   })
+
+  it('shows min yesterday spend and daily-only hints on restricted prizes', () => {
+    const restrictedPool: LotteryPoolTodayResponse = {
+      ...basePool,
+      has_dynamic_prizes: true,
+      banner_notice: '',
+      dynamic_prizes: [
+        {
+          id: 10,
+          category: 'DYNAMIC',
+          prize_type: 'SUBSCRIPTION',
+          sku_code: 'vip_49',
+          name: 'VIP Monthly',
+          face_value_quota: 0,
+          total_qty: 1,
+          remain_qty: 1,
+          is_highlight: false,
+          min_yesterday_cash_quota: 30 * 500000,
+          exclude_bonus_draw: true,
+        },
+      ],
+    }
+    render(
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={restrictedPool}
+          state={baseState}
+          quotaPerUnit={500000}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={vi.fn()}
+        />
+      </I18nextProvider>
+    )
+    expect(screen.getByText('Daily Draws Only')).toBeInTheDocument()
+    expect(screen.getByText('Requires', { exact: false })).toBeInTheDocument()
+  })
 })

@@ -3,12 +3,17 @@ import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
 import { Separator } from '@/components/ui/separator'
+import {
+  computeSubscriptionLotteryDraws,
+  useLotteryOrderBonus,
+} from '@/features/lottery/lib/lottery-bonus'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
 
 import type { useSubscriptionCheckout } from '../hooks/use-subscription-checkout'
 import { formatDuration, formatResetPeriod } from '../lib'
 import { FreezeCardGift } from './freeze-card-gift'
+import { LotteryDrawGift } from './lottery-draw-gift'
 import { SubscriptionAllowedGroups } from './subscription-allowed-groups'
 import { SubscriptionQuantity } from './subscription-quantity'
 
@@ -17,12 +22,27 @@ export function SubscriptionOrderSummary(props: {
   paying: boolean
   selectableGroups?: Record<string, unknown>
   priceDisplayOverride?: string | null
+  showLotteryBonus?: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const lotteryBonus = useLotteryOrderBonus()
   const { plan, quantity, sales, unitLabel, totalLabel } = props.checkout
   if (!plan) return null
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const reset = formatResetPeriod(plan, t)
+  const showLotteryBonus =
+    (props.showLotteryBonus ?? true) &&
+    lotteryBonus.visible &&
+    props.checkout.valid &&
+    quantity > 0
+  const bonusLotteryDraws = showLotteryBonus
+    ? computeSubscriptionLotteryDraws(
+        plan,
+        quantity,
+        lotteryBonus.rules,
+        props.checkout.totalCny
+      )
+    : 0
   return (
     <>
       <div className='bg-muted/30 space-y-3 rounded-xl border p-3.5 sm:p-4'>
@@ -99,6 +119,7 @@ export function SubscriptionOrderSummary(props: {
         </div>
       </div>
       <FreezeCardGift count={(plan.freeze_cards ?? 0) * quantity} />
+      <LotteryDrawGift count={bonusLotteryDraws} />
     </>
   )
 }

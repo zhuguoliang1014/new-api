@@ -31,6 +31,15 @@ export function formatLotteryUSD(
   }).format(usd)
 }
 
+export function formatLotteryUSDFixed(
+  quota: number,
+  quotaPerUnit: number | undefined
+): string {
+  const unit = quotaPerUnit && quotaPerUnit > 0 ? quotaPerUnit : 500000
+  const amount = Number.isFinite(quota) ? Math.max(0, quota) / unit : 0
+  return `$${amount.toFixed(2)}`
+}
+
 export function formatLotteryPercent(
   rate: number,
   locale: string | undefined
