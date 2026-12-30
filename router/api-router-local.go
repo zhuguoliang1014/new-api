@@ -35,4 +35,33 @@ func RegisterLocalRoutes(
 	// Hupijiao subscription pay
 	subscriptionRoute.POST("/hupijiao/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestHupijiao)
 
+	// Daily dynamic prize pool lottery routes (user-facing, gated by visibility)
+	lotteryRoute := apiRouter.Group("/lottery")
+	lotteryRoute.Use(middleware.UserAuth(), middleware.LotteryAccessAuth())
+	{
+		lotteryRoute.GET("/pool/today", controller.GetLotteryPoolToday)
+		lotteryRoute.GET("/me", controller.GetLotteryMe)
+		lotteryRoute.POST("/draw", middleware.CriticalRateLimit(), controller.ExecuteLotteryDraw)
+	}
+
+	// Admin-only lottery management routes
+	lotteryAdminRoute := apiRouter.Group("/lottery/admin")
+	lotteryAdminRoute.Use(middleware.AdminAuth())
+	{
+		lotteryAdminRoute.GET("/config", controller.AdminGetLotteryConfig)
+		lotteryAdminRoute.PUT("/config", controller.AdminUpdateLotteryConfig)
+		lotteryAdminRoute.GET("/prizes", controller.AdminListLotteryPrizes)
+		lotteryAdminRoute.POST("/prizes", controller.AdminCreateLotteryPrize)
+		lotteryAdminRoute.PUT("/prizes/:id", controller.AdminUpdateLotteryPrize)
+		lotteryAdminRoute.DELETE("/prizes/:id", controller.AdminDeleteLotteryPrize)
+		lotteryAdminRoute.GET("/pools/today", controller.AdminGetLotteryPoolToday)
+		lotteryAdminRoute.GET("/pools", controller.AdminListLotteryPools)
+		lotteryAdminRoute.POST("/pools/generate", controller.AdminGenerateLotteryPool)
+		lotteryAdminRoute.POST("/pools/simulate", controller.AdminSimulateLotteryPool)
+		lotteryAdminRoute.POST("/grants/user", controller.AdminGrantLotteryDraws)
+		lotteryAdminRoute.GET("/batches", controller.AdminListLotteryBatches)
+		lotteryAdminRoute.POST("/batches", controller.AdminCreateLotteryBatch)
+		lotteryAdminRoute.PATCH("/batches/:id", controller.AdminToggleLotteryBatch)
+		lotteryAdminRoute.GET("/records", controller.AdminListLotteryRecords)
+	}
 }

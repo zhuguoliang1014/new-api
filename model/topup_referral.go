@@ -17,6 +17,13 @@ func creditPaidTopUp(tx *gorm.DB, topUp *TopUp, creditedQuota int, updates map[s
 	if err := creditPaymentReferralTx(tx, topUp); err != nil {
 		return err
 	}
+	if topUp.Money > 0 {
+		completeTime := topUp.CompleteTime
+		if completeTime <= 0 {
+			completeTime = common.GetTimestamp()
+		}
+		GrantOrderBonusDrawsTx(tx, topUp.UserId, "topup", topUp.TradeNo, ComputeTopupAmountCNY(topUp), completeTime)
+	}
 	var user User
 	if err := tx.First(&user, topUp.UserId).Error; err != nil {
 		return err

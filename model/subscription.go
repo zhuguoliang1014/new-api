@@ -642,6 +642,35 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 	return target, nil
 }
 
+// GrantLotterySubscriptionTx grants a subscription prize with source="lottery"
+// (counted as 0 cash-equivalent consumption) inside the caller's transaction.
+// Deduplicates by the draw record's idempotency key.
+func GrantLotterySubscriptionTx(tx *gorm.DB, userId int, planId int, idempotencyKey string) (*UserSubscription, error) {
+	if tx == nil {
+		return nil, errors.New("tx is nil")
+	}
+	if userId <= 0 || planId <= 0 {
+		return nil, errors.New("invalid userId or planId")
+	}
+	if strings.TrimSpace(idempotencyKey) != "" {
+		var existing LotteryDrawRecord
+		if err := tx.Where("idempotency_key = ? AND fulfillment_ref <> ''", idempotencyKey).First(&existing).Error; err == nil {
+			if subIdStr, ok := strings.CutPrefix(existing.FulfillmentRef, "subscription:"); ok {
+				var existingSub UserSubscription
+				if err := tx.First(&existingSub, subIdStr).Error; err == nil {
+					return &existingSub, nil
+				}
+			}
+		}
+	}
+	var plan SubscriptionPlan
+	if err := tx.First(&plan, planId).Error; err != nil {
+		return nil, err
+	}
+	return grantSubscriptionsTx(tx, userId, &plan, "lottery", 0, 1)
+}
+
+// CreateUserSubscriptionFromPlanTx creates one UserSubscription from a plan.
 func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, source string) (*UserSubscription, error) {
 	return grantSubscriptionsTx(tx, userId, plan, source, 0, 1)
 }
@@ -664,7 +693,7 @@ func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, sourc
 	if err := plan.ValidatePurchaseQuantity(quantity); err != nil {
 		return nil, err
 	}
-	if plan.MaxPurchasePerUser > 0 {
+	if source != "lottery" && plan.MaxPurchasePerUser > 0 {
 		var count int64
 		if err := tx.Model(&UserSubscription{}).
 			Where("user_id = ? AND plan_id = ?", userId, plan.Id).
@@ -707,7 +736,7 @@ func grantSubscriptionsTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, sourc
 		allowWalletOverflow = *plan.AllowWalletOverflow
 	}
 	snapshotPlan := *plan
-	if source == "admin" {
+	if source == "admin" || source == "lottery" {
 		snapshotPlan.PurchaseUnitValue = nil
 		snapshotPlan.PurchaseBalanceUnitPrice = nil
 		snapshotPlan.PurchaseUnitValueStatus = "gift"
@@ -858,6 +887,9 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		}
 		if err := tx.Save(&order).Error; err != nil {
 			return err
+		}
+		if order.PaymentProvider != PaymentProviderBalance && order.Money > 0 {
+			GrantOrderBonusDrawsTx(tx, order.UserId, "subscription", order.TradeNo, ComputeSubscriptionOrderAmountCNY(&order), order.CompleteTime)
 		}
 		logUserId = order.UserId
 		logPlanTitle = plan.Title
@@ -1116,7 +1148,7 @@ func PurchaseSubscriptionsWithBalance(userId, planId, quantity int, expectedPric
 			return err
 		}
 		if requiredQuota > 0 {
-			ok, err := consumeWalletQuotaTx(tx, &user, "", requiredQuota, true)
+			ok, err := consumeWalletQuotaTx(tx, &user, "", requiredQuota, true, false)
 			if err != nil {
 				return err
 			}
@@ -1996,6 +2028,11 @@ func PreConsumeUserSubscriptionWithPricing(requestId string, userId int, usingGr
 			if err := tx.Save(&sub).Error; err != nil {
 				return err
 			}
+			if amount > 0 {
+				if cashDelta := subscriptionCashEquivalentQuota(tx, &sub, amount); cashDelta > 0 {
+					AddLotteryDailyConsumptionTx(tx, sub.UserId, common.GetTimestamp(), 0, cashDelta)
+				}
+			}
 			returnValue.AllowedGroups = append([]string(nil), plan.EffectiveAllowedGroups()...)
 			returnValue.UserSubscriptionId = sub.Id
 			returnValue.PreConsumed = amount
@@ -2041,6 +2078,16 @@ func RefundSubscriptionReservation(requestId string, extraReserved int) error {
 		if amount := record.PreConsumed + int64(extraReserved); amount > 0 {
 			if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -amount); err != nil {
 				return err
+			}
+			var sub UserSubscription
+			if err := tx.First(&sub, record.UserSubscriptionId).Error; err == nil {
+				if cashDelta := subscriptionCashEquivalentQuota(tx, &sub, -amount); cashDelta < 0 {
+					basisUnix := record.CreatedAt
+					if basisUnix <= 0 {
+						basisUnix = common.GetTimestamp()
+					}
+					AddLotteryDailyConsumptionTx(tx, sub.UserId, basisUnix, 0, cashDelta)
+				}
 			}
 		}
 		record.Status = "refunded"
@@ -2237,7 +2284,12 @@ func SettleSubscriptionReservation(requestID string, userSubscriptionId int, del
 	var sub UserSubscription
 	var settlement SubscriptionSettlement
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var recordCreatedAt int64
 		if requestID != "" {
+			var resRec SubscriptionPreConsumeRecord
+			if err := tx.Select("created_at").Where("request_id = ? AND user_subscription_id = ?", requestID, userSubscriptionId).First(&resRec).Error; err == nil {
+				recordCreatedAt = resRec.CreatedAt
+			}
 			result := tx.Model(&SubscriptionPreConsumeRecord{}).
 				Where("request_id = ? AND user_subscription_id = ? AND status = ?", requestID, userSubscriptionId, "reserved").
 				Update("status", "settled")
@@ -2270,7 +2322,19 @@ func SettleSubscriptionReservation(requestID string, userSubscriptionId int, del
 		newUsed := max(sub.AmountUsed+charge, 0)
 		settlement.Applied = newUsed - sub.AmountUsed
 		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		if err := tx.Save(&sub).Error; err != nil {
+			return err
+		}
+		if settlement.Applied != 0 {
+			if cashDelta := subscriptionCashEquivalentQuota(tx, &sub, settlement.Applied); cashDelta != 0 {
+				basisUnix := common.GetTimestamp()
+				if settlement.Applied < 0 && recordCreatedAt > 0 {
+					basisUnix = recordCreatedAt
+				}
+				AddLotteryDailyConsumptionTx(tx, sub.UserId, basisUnix, 0, cashDelta)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return SubscriptionSettlement{}, err

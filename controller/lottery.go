@@ -1,0 +1,162 @@
+package controller
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type lotteryPublicPrizeItem struct {
+	Id             int64  `json:"id"`
+	Category       string `json:"category"`
+	PrizeType      string `json:"prize_type"`
+	SkuCode        string `json:"sku_code"`
+	Name           string `json:"name"`
+	FaceValueQuota int64  `json:"face_value_quota"`
+	TotalQty       int    `json:"total_qty"`
+	RemainQty      int    `json:"remain_qty"`
+	IsHighlight    bool   `json:"is_highlight"`
+}
+
+// GetLotteryPoolToday returns today's public prize pool snapshot, degradation flags,
+// opening schedule, and live disclosure rules.
+func GetLotteryPoolToday(c *gin.Context) {
+	cfg, err := model.GetLotteryConfig()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	now := time.Now()
+	openStatus, opensAtUnix, periodDate := model.GetLotteryOpenStatus(cfg, now)
+
+	var pool *model.LotteryDailyPool
+	var items []model.LotteryDailyPoolItem
+
+	if openStatus != model.LotteryOpenStatusSettling {
+		pool, items, err = model.EnsureTodayLotteryPool()
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiError(c, err)
+			return
+		}
+	}
+
+	dynamicPrizes := make([]lotteryPublicPrizeItem, 0)
+	fixedPrizes := make([]lotteryPublicPrizeItem, 0)
+	var totalPoolQuota int64
+	hasDynamic := false
+	bannerNotice := ""
+
+	if pool != nil {
+		totalPoolQuota = pool.TotalBudgetQuota + pool.SubsidyUsedQuota
+		hasDynamic = pool.HasDynamicPrizes
+		bannerNotice = pool.BannerNotice
+		for _, item := range items {
+			pub := lotteryPublicPrizeItem{
+				Id:             item.Id,
+				Category:       item.Category,
+				PrizeType:      item.PrizeType,
+				SkuCode:        item.SkuCode,
+				Name:           item.Name,
+				FaceValueQuota: item.FaceValueQuota,
+				TotalQty:       item.TotalQty,
+				RemainQty:      item.RemainingQty,
+				IsHighlight:    item.IsHighlight,
+			}
+			if item.Category == model.LotteryPrizeCategoryDynamic {
+				dynamicPrizes = append(dynamicPrizes, pub)
+			} else {
+				fixedPrizes = append(fixedPrizes, pub)
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"period_date":              periodDate,
+			"total_pool_quota":         totalPoolQuota,
+			"yesterday_net_cash_quota": poolYesterdayCash(pool),
+			"pool_ratio":               cfg.PoolRatio,
+			"has_dynamic_prizes":       hasDynamic,
+			"dynamic_prizes":           dynamicPrizes,
+			"fixed_prizes":             fixedPrizes,
+			"banner_notice":            bannerNotice,
+			"open_status":              openStatus,
+			"opens_at_unix":            opensAtUnix,
+			"draw_start_hour":          cfg.DrawStartHour,
+			"draw_start_minute":        cfg.DrawStartMinute,
+			"base_win_rate":            cfg.BaseWinRate,
+			"tier_bonus_step":          cfg.TierBonusStep,
+			"max_win_rate":             cfg.MaxWinRate,
+			"draw_count_bonus_step":    cfg.DrawCountBonusStep,
+			"dynamic_win_limit_daily":  cfg.DynamicWinLimitDaily,
+			"gift_expire_days":         int(model.GiftQuotaLifetime / 86400),
+			"tiers":                    cfg.Tiers(),
+			"visibility":               cfg.Visibility,
+			"pool_ready":               pool != nil,
+		},
+	})
+}
+
+func poolYesterdayCash(pool *model.LotteryDailyPool) int64 {
+	if pool == nil {
+		return 0
+	}
+	return pool.YesterdayNetCashQuota
+}
+
+// GetLotteryMe returns the authenticated user's consumption tier, dual buckets,
+// personal win history, and recent anonymized winners.
+func GetLotteryMe(c *gin.Context) {
+	userId := c.GetInt("id")
+	state, err := model.GetUserLotteryState(userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	limit := 20
+	if l, err := strconv.Atoi(c.DefaultQuery("limit", "20")); err == nil && l > 0 && l <= 50 {
+		limit = l
+	}
+	var myRecords []model.LotteryDrawRecord
+	if err := model.DB.Where("user_id = ?", userId).Order("id DESC").Limit(limit).Find(&myRecords).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	winners, err := model.GetRecentMaskedWinners(20)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"state":          state,
+			"my_records":     myRecords,
+			"recent_winners": winners,
+		},
+	})
+}
+
+// ExecuteLotteryDraw runs one atomic draw for the authenticated user.
+func ExecuteLotteryDraw(c *gin.Context) {
+	userId := c.GetInt("id")
+	res, err := model.ExecuteLotteryDraw(userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data":    res,
+	})
+}

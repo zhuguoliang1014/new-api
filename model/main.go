@@ -394,6 +394,16 @@ func migrateDB() error {
 		&FinanceState{},
 		&FinanceAttachment{},
 		&FinanceCategory{},
+		&LotteryDailyConsumption{},
+		&LotteryConfig{},
+		&LotteryPrize{},
+		&LotteryDailyPool{},
+		&LotteryDailyPoolItem{},
+		&LotteryUserQuota{},
+		&LotteryBonusBucket{},
+		&LotteryGlobalBatch{},
+		&LotteryGlobalBatchClaim{},
+		&LotteryDrawRecord{},
 	)
 	if err != nil {
 		return err

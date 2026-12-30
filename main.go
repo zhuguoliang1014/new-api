@@ -168,6 +168,7 @@ func main() {
 	service.StartSubscriptionQuotaResetTask()
 	service.StartGiftQuotaExpiryTask()
 	service.StartWalletCreditEmailTask()
+	service.StartLotteryPoolTask()
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.

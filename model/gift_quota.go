@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -42,6 +43,7 @@ type WalletGiftAllocation struct {
 	GiftID    int64  `gorm:"primaryKey;autoIncrement:false"`
 	Amount    int    `gorm:"not null"`
 	Refunded  int    `gorm:"not null;default:0"`
+	CreatedAt int64  `gorm:"not null;default:0"`
 }
 
 type WalletBalance struct {
@@ -269,7 +271,7 @@ func recordWalletAllocationTx(tx *gorm.DB, userID int, requestID string, giftID 
 	var row WalletGiftAllocation
 	err := tx.Where("user_id = ? AND request_id = ? AND gift_id = ?", userID, requestID, giftID).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return tx.Create(&WalletGiftAllocation{UserID: userID, RequestID: requestID, GiftID: giftID, Amount: amount}).Error
+		return tx.Create(&WalletGiftAllocation{UserID: userID, RequestID: requestID, GiftID: giftID, Amount: amount, CreatedAt: common.GetTimestamp()}).Error
 	}
 	if err != nil {
 		return err
@@ -282,7 +284,7 @@ func recordWalletAllocationTx(tx *gorm.DB, userID int, requestID string, giftID 
 
 // consumeWalletQuotaTx requires a locked user row. No cache or batch balance
 // may authorize a spend: expiry, allocation and deduction commit together.
-func consumeWalletQuotaTx(tx *gorm.DB, user *User, requestID string, amount int, requireAvailable bool) (bool, error) {
+func consumeWalletQuotaTx(tx *gorm.DB, user *User, requestID string, amount int, requireAvailable bool, recordLotteryConsumption bool) (bool, error) {
 	now := common.GetTimestamp()
 	if err := expireGiftQuotaTx(tx, user, now); err != nil {
 		return false, err
@@ -317,7 +319,13 @@ func consumeWalletQuotaTx(tx *gorm.DB, user *User, requestID string, amount int,
 		return false, ErrWalletQuotaLimitExceeded
 	}
 	user.Quota -= amount
-	return true, tx.Model(&User{}).Where("id = ?", user.Id).Update("quota", user.Quota).Error
+	if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("quota", user.Quota).Error; err != nil {
+		return false, err
+	}
+	if recordLotteryConsumption && remaining > 0 {
+		AddLotteryDailyConsumptionTx(tx, user.Id, now, int64(remaining), 0)
+	}
+	return true, nil
 }
 
 func ConsumeWalletQuota(userID int, requestID string, amount int, requireAvailable bool) (bool, error) {
@@ -327,6 +335,7 @@ func ConsumeWalletQuota(userID int, requestID string, amount int, requireAvailab
 	if amount == 0 {
 		return true, nil
 	}
+	recordConsumption := strings.TrimSpace(requestID) != ""
 	var ok bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var user User
@@ -334,7 +343,7 @@ func ConsumeWalletQuota(userID int, requestID string, amount int, requireAvailab
 			return err
 		}
 		var err error
-		ok, err = consumeWalletQuotaTx(tx, &user, requestID, amount, requireAvailable)
+		ok, err = consumeWalletQuotaTx(tx, &user, requestID, amount, requireAvailable, recordConsumption)
 		return err
 	})
 	if err == nil {
@@ -362,7 +371,8 @@ func RefundWalletQuota(userID int, requestID string, amount int) error {
 		if err := expireGiftQuotaTx(tx, &user, now); err != nil {
 			return err
 		}
-		remaining, credit := amount, 0
+		remaining, credit, paidRefunded := amount, 0, 0
+		paidRefundBasisUnix := now
 		if user.GiftWalletEnabled && requestID != "" {
 			var rows []WalletGiftAllocation
 			if err := tx.Where("user_id = ? AND request_id = ? AND amount > refunded", userID, requestID).Order("gift_id ASC").Find(&rows).Error; err != nil {
@@ -410,6 +420,10 @@ func RefundWalletQuota(userID int, requestID string, amount int) error {
 				}
 				if row.GiftID == 0 {
 					credit += take
+					paidRefunded += take
+					if row.CreatedAt > 0 {
+						paidRefundBasisUnix = row.CreatedAt
+					}
 				} else {
 					gift := gifts[row.GiftID]
 					updates := map[string]any{}
@@ -432,10 +446,17 @@ func RefundWalletQuota(userID int, requestID string, amount int) error {
 		}
 		// Requests submitted before this wallet's first gift have no allocations.
 		credit += remaining
+		paidRefunded += remaining
 		if user.Quota > common.MaxWalletQuota-credit {
 			return ErrWalletQuotaLimitExceeded
 		}
-		return tx.Model(&User{}).Where("id = ?", userID).Update("quota", user.Quota+credit).Error
+		if err := tx.Model(&User{}).Where("id = ?", userID).Update("quota", user.Quota+credit).Error; err != nil {
+			return err
+		}
+		if paidRefunded > 0 {
+			AddLotteryDailyConsumptionTx(tx, userID, paidRefundBasisUnix, -int64(paidRefunded), 0)
+		}
+		return nil
 	})
 	if err == nil {
 		_ = invalidateUserCache(userID)

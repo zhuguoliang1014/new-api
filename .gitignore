@@ -51,3 +51,5 @@ go.work.sum
 
 # Hosted image studio originals and previews are provisioned outside Git.
 /image-studio-assets
+
+/docs/tmp/

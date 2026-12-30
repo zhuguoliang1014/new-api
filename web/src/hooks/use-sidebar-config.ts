@@ -20,6 +20,7 @@ import { useMemo } from 'react'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 type SidebarSectionConfig = {
@@ -240,13 +241,24 @@ function isNavItemVisible(
   return true
 }
 
+function isLotteryRouteVisible(
+  lotteryVisibility: unknown,
+  role: number | undefined
+): boolean {
+  if (lotteryVisibility === 'disabled') return false
+  if (lotteryVisibility === 'all_users') return true
+  // Default to admin_only until explicitly opened to all users.
+  return (role ?? ROLE.GUEST) >= ROLE.ADMIN
+}
+
 /**
  * Filter navigation items
  */
 function filterNavItems(
   items: NavItem[],
   adminConfig: SidebarModulesAdminConfig,
-  userConfig: SidebarModulesUserConfig
+  userConfig: SidebarModulesUserConfig,
+  lotteryVisible: boolean
 ): NavItem[] {
   return items
     .map((item) => {
@@ -263,7 +275,12 @@ function filterNavItems(
       }
       return item
     })
-    .filter((item) => isNavItemVisible(item, adminConfig, userConfig))
+    .filter((item) => {
+      if ('url' in item && item.url === '/lottery' && !lotteryVisible) {
+        return false
+      }
+      return isNavItemVisible(item, adminConfig, userConfig)
+    })
 }
 
 /**
@@ -306,15 +323,25 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
     return parseUserSidebarConfig(auth?.user?.sidebar_modules)
   }, [auth?.user?.permissions?.sidebar_settings, auth?.user?.sidebar_modules])
 
+  const lotteryVisible = isLotteryRouteVisible(
+    status?.lottery_visibility,
+    auth?.user?.role
+  )
+
   const filteredNavGroups = useMemo(
     () =>
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig, userConfig),
+          items: filterNavItems(
+            group.items,
+            adminConfig,
+            userConfig,
+            lotteryVisible
+          ),
         }))
         .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig, userConfig]
+    [navGroups, adminConfig, userConfig, lotteryVisible]
   )
 
   return filteredNavGroups
@@ -328,6 +355,10 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
 export function useIsSidebarModuleVisible(url: string): boolean {
   const { status } = useStatus()
   const { auth } = useAuthStore()
+
+  if (url === '/lottery') {
+    return isLotteryRouteVisible(status?.lottery_visibility, auth?.user?.role)
+  }
 
   const adminConfig = parseSidebarConfig(
     status?.SidebarModulesAdmin as string | null | undefined
