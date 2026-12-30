@@ -51,7 +51,7 @@ import { cn } from '@/lib/utils'
 
 import { useMySubscriptions } from '../hooks/use-my-subscriptions'
 import {
-  BillingPreferenceFooter,
+  BillingPreferencePanel,
   FreezeCardSummary,
 } from './subscription-controls'
 import { SubscriptionHistory } from './subscription-history'
@@ -160,6 +160,11 @@ export function MySubscriptionsCard() {
         cards={freezeCards}
         mode={freezeMode}
         policy={freezePolicy}
+      />
+      <BillingPreferencePanel
+        preference={manager.billingPreference}
+        onChange={manager.setPreference}
+        disabled={busy}
       />
       <Tabs
         value={view}
@@ -289,11 +294,6 @@ export function MySubscriptionsCard() {
           )}
         </TabsContent>
       </Tabs>
-      <BillingPreferenceFooter
-        preference={manager.billingPreference}
-        onChange={manager.setPreference}
-        disabled={busy}
-      />
     </section>
   )
 }

@@ -91,6 +91,21 @@ test.each([
   }
 )
 
+test('keeps billing preference above subscription tabs', async () => {
+  renderSubscriptions('subscription_first', 1)
+  const panel = await screen.findByRole('region', {
+    name: 'Billing preference',
+  })
+
+  expect(panel).toAppearBefore(screen.getByRole('tablist'))
+  expect(
+    within(panel).getByRole('radio', { name: 'Subscription first' })
+  ).toBeChecked()
+  expect(
+    within(panel).getByRole('radio', { name: 'Wallet first' })
+  ).toBeVisible()
+})
+
 test('saves wallet first once, disables controls while saving, and reloads the saved choice', async () => {
   const { data, unmount } = renderSubscriptions('subscription_first', 1)
   let resolve!: (value: unknown) => void

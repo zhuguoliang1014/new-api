@@ -20,7 +20,6 @@ import { CreditCard, Snowflake } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { sideDrawerFooterClassName } from '@/components/drawer-layout'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
@@ -105,7 +104,7 @@ export function FreezeCardSummary(props: {
   )
 }
 
-export function BillingPreferenceFooter(props: {
+export function BillingPreferencePanel(props: {
   preference: BillingPreference
   onChange: (value: BillingPreference) => void
   disabled: boolean
@@ -114,70 +113,75 @@ export function BillingPreferenceFooter(props: {
   const preferenceId = useId()
 
   return (
-    <footer
-      className={sideDrawerFooterClassName(
-        'block shrink-0 py-0 sm:block sm:py-0'
-      )}
+    <section
+      aria-labelledby={preferenceId}
+      className='shrink-0 px-4 pb-3 sm:px-6'
     >
-      <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4'>
-        <span
-          id={preferenceId}
-          className='flex items-center gap-2 text-sm font-medium'
-        >
-          <CreditCard
-            aria-hidden='true'
-            className='text-muted-foreground size-4'
-          />
-          {t('Billing preference')}
-        </span>
-        <RadioGroup
-          aria-labelledby={preferenceId}
-          aria-describedby={`${preferenceId}-detail`}
-          value={props.preference}
-          disabled={props.disabled}
-          onValueChange={(value) => {
-            if (
-              !props.disabled &&
-              (value === 'subscription_first' || value === 'wallet_first') &&
-              value !== props.preference
-            ) {
-              props.onChange(value)
-            }
-          }}
-          className='bg-muted w-auto grid-cols-2 gap-1 rounded-lg p-1 sm:col-start-2 sm:row-span-2 sm:row-start-1'
-        >
-          {(
-            [
-              ['subscription_first', t('Subscription first')],
-              ['wallet_first', t('Wallet first')],
-            ] as const
-          ).map(([value, label]) => (
-            <Label
-              key={value}
-              className={cn(
-                'focus-within:ring-ring min-h-8 cursor-pointer justify-center rounded-md px-2 py-1 text-center text-xs leading-snug focus-within:ring-2 sm:px-4 sm:text-sm',
-                props.preference === value
-                  ? 'bg-background text-secondary-foreground font-semibold shadow-xs'
-                  : 'text-muted-foreground',
-                props.disabled && 'cursor-default opacity-70'
-              )}
+      <div className='border-border/80 bg-card rounded-2xl border px-4 py-3 shadow-xs sm:px-5 sm:py-4'>
+        <div className='flex flex-col gap-3 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-5'>
+          <div className='min-w-0'>
+            <h3
+              id={preferenceId}
+              className='flex items-center gap-2 text-sm font-semibold'
             >
-              <RadioGroupItem value={value} className='sr-only' />
-              {label}
-            </Label>
-          ))}
-        </RadioGroup>
-        <p
-          id={`${preferenceId}-detail`}
-          className='text-muted-foreground w-full text-xs leading-5 sm:col-start-1 sm:row-start-2'
-        >
-          {props.preference === 'wallet_first'
-            ? t(
-                'Use your balance first. If it is insufficient, try matching plans in order.'
-              )
-            : t('Use matching plans in order, then your balance if needed.')}
-        </p>
+              <CreditCard
+                aria-hidden='true'
+                className='text-muted-foreground size-4'
+              />
+              {t('Billing preference')}
+            </h3>
+            <p
+              id={`${preferenceId}-detail`}
+              className='text-muted-foreground mt-1 text-xs leading-5 sm:text-sm'
+            >
+              {props.preference === 'wallet_first'
+                ? t(
+                    'Use your balance first. If it is insufficient, try matching plans in order.'
+                  )
+                : t(
+                    'Use matching plans in order, then your balance if needed.'
+                  )}
+            </p>
+          </div>
+          <RadioGroup
+            aria-labelledby={preferenceId}
+            aria-describedby={`${preferenceId}-detail`}
+            value={props.preference}
+            disabled={props.disabled}
+            onValueChange={(value) => {
+              if (
+                !props.disabled &&
+                (value === 'subscription_first' || value === 'wallet_first') &&
+                value !== props.preference
+              ) {
+                props.onChange(value)
+              }
+            }}
+            className='bg-muted w-full grid-cols-2 gap-1 rounded-lg p-1 sm:w-auto sm:min-w-64'
+          >
+            {(
+              [
+                ['subscription_first', t('Subscription first')],
+                ['wallet_first', t('Wallet first')],
+              ] as const
+            ).map(([value, label]) => (
+              <Label
+                key={value}
+                className={cn(
+                  'focus-within:ring-ring min-h-9 cursor-pointer justify-center rounded-md px-2 py-1 text-center text-xs leading-snug focus-within:ring-2 sm:px-4 sm:text-sm',
+                  props.preference === value
+                    ? 'bg-background text-secondary-foreground font-semibold shadow-xs'
+                    : 'text-muted-foreground',
+                  props.disabled && 'cursor-default opacity-70'
+                )}
+              >
+                <RadioGroupItem value={value} className='sr-only' />
+                {label}
+              </Label>
+            ))}
+          </RadioGroup>
+        </div>
       </div>
-    </footer>
+    </section>
   )
 }
