@@ -448,7 +448,8 @@ func GetUser(c *gin.Context) {
 			BalanceQuota   int   `json:"balance_quota"`
 			GiftQuota      int   `json:"gift_quota"`
 			NextGiftExpiry int64 `json:"next_gift_expiry"`
-		}{user, balance.BalanceQuota, balance.GiftQuota, balance.NextGiftExpiry},
+			FreezeCards    int   `json:"freeze_cards"`
+		}{user, balance.BalanceQuota, balance.GiftQuota, balance.NextGiftExpiry, user.FreezeCards},
 	})
 	return
 }
@@ -1182,11 +1183,12 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 }
 
 type ManageRequest struct {
-	Id        int    `json:"id"`
-	Action    string `json:"action"`
-	Value     int    `json:"value"`
-	Mode      string `json:"mode"`
-	QuotaType string `json:"quota_type"`
+	Id                  int    `json:"id"`
+	Action              string `json:"action"`
+	Value               int    `json:"value"`
+	Mode                string `json:"mode"`
+	QuotaType           string `json:"quota_type"`
+	ExpectedFreezeCards *int   `json:"expected_freeze_cards"`
 }
 
 // ManageUser Only admin user can do this
@@ -1200,6 +1202,23 @@ func ManageUser(c *gin.Context) {
 	}
 	if req.Action == "add_quota" {
 		manageUserQuota(c, req)
+		return
+	}
+	if req.Action == "gift_freeze_cards" {
+		if req.ExpectedFreezeCards == nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		before := *req.ExpectedFreezeCards
+		if err := model.GiftUserFreezeCards(req.Id, c.GetInt("role"), req.Value, before); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		after := before + req.Value
+		recordManageAuditFor(c, req.Id, "user.freeze_cards_gift", map[string]any{
+			"target_user_id": req.Id, "cards": req.Value, "from": before, "to": after,
+		})
+		common.ApiSuccess(c, gin.H{"freeze_cards": after})
 		return
 	}
 	user := model.User{

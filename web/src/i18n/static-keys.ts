@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Freeze card gifts and their audit records.
+  'Increased the freeze card balance for user #{{target_user_id}} by {{cards}}',
+  'This gift would exceed the freeze card balance limit.',
+  'The account or freeze card balance changed. Review the balance before trying again.',
   // Custom OAuth provider failures returned by the backend.
   '{{provider}} login service returned an error (HTTP {{status}}). Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.',
   '{{provider}} login service returned an invalid response. Sign-in through this provider is temporarily unavailable. Please restart sign-in later or use another sign-in method.',

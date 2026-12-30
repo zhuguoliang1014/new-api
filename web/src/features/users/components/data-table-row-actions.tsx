@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { SnowflakeIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import type { Row } from '@tanstack/react-table'
 import {
   Pencil,
@@ -50,6 +52,7 @@ import type { AdminUserManageAction } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
 import {
@@ -77,6 +80,7 @@ interface DataTableRowActionsProps {
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
+  const operatorRole = useAuthStore((state) => state.auth.user?.role)
   const {
     setOpen,
     setCurrentRow,
@@ -187,6 +191,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const isDisabled = user.status === USER_STATUS.DISABLED
   const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
+  const canGiftCards =
+    operatorRole === USER_ROLE.ROOT ||
+    (operatorRole === USER_ROLE.ADMIN && !isAdmin)
 
   if (isUserDeleted(user)) {
     return null
@@ -272,6 +279,19 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           {t('Manage Subscriptions')}
           <DropdownMenuShortcut>
             <CreditCard size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          disabled={!canGiftCards}
+          onClick={() => {
+            setCurrentRow(user)
+            setOpen('gift-freeze-cards')
+          }}
+        >
+          {t('Gift freeze cards')}
+          <DropdownMenuShortcut>
+            <HugeiconsIcon icon={SnowflakeIcon} aria-hidden='true' />
           </DropdownMenuShortcut>
         </DropdownMenuItem>
 

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import { isValidSubscriptionQuantity } from '../lib/sales'
 
@@ -57,7 +58,10 @@ export function SubscriptionQuantity(props: {
             max={props.max}
             step={1}
             inputMode='numeric'
-            className='h-9 w-14 [appearance:textfield] border-0 px-0 text-center font-semibold tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+            className={cn(
+              'h-9 [appearance:textfield] border-0 px-0 text-center font-semibold tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+              props.max >= 10000 ? 'w-20' : 'w-14'
+            )}
             aria-invalid={!valid}
             aria-describedby={valid ? undefined : `${id}-error`}
             disabled={props.disabled}

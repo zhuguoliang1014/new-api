@@ -201,10 +201,40 @@ func setUserSubscriptionFrozenTx(tx *gorm.DB, userId, subscriptionId int, frozen
 	return &sub, nil
 }
 
+const maxFreezeCardsPerGrant = 1_000_000
+
 // ValidateFreezeCards keeps plan grants within the supported integer range.
 func (p *SubscriptionPlan) ValidateFreezeCards() error {
-	if p.FreezeCards < 0 || p.FreezeCards > 1000000 {
+	if p.FreezeCards < 0 || p.FreezeCards > maxFreezeCardsPerGrant {
 		return errors.New("赠送冻结卡数量必须为0到1000000之间的整数")
+	}
+	return nil
+}
+
+// GiftUserFreezeCards adds account-wide cards without creating an order or a
+// subscription. Check the role and the confirmed balance in the write itself.
+func GiftUserFreezeCards(userID, operatorRole, count, expected int) error {
+	if userID <= 0 || count < 1 || count > maxFreezeCardsPerGrant || expected < 0 {
+		return common.NewMessage("Invalid parameters")
+	}
+	if expected > math.MaxInt32-count {
+		return common.NewMessage("This gift would exceed the freeze card balance limit.")
+	}
+	query := DB.Model(&User{}).Where("id = ? AND freeze_cards = ?", userID, expected)
+	switch operatorRole {
+	case common.RoleAdminUser:
+		query = query.Where("role < ?", operatorRole)
+	case common.RoleRootUser:
+		// Root can manage all accounts, including its own.
+	default:
+		return common.NewMessage("No permission to update users of same or higher permission level")
+	}
+	result := query.UpdateColumn("freeze_cards", gorm.Expr("freeze_cards + ?", count))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return common.NewMessage("The account or freeze card balance changed. Review the balance before trying again.")
 	}
 	return nil
 }

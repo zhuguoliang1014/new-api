@@ -45,6 +45,7 @@ export const userSchema = z.object({
   quota: z.number(),
   balance_quota: z.number().optional(),
   gift_quota: z.number().optional(),
+  freeze_cards: z.number().int().nonnegative().optional(),
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),
@@ -152,4 +153,8 @@ export interface ManageUserQuotaPayload {
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'gift-freeze-cards'

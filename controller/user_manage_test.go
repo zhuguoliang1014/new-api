@@ -239,6 +239,86 @@ func createQuotaTestOperator(t *testing.T, db *gorm.DB, role int) model.User {
 	return operator
 }
 
+func TestManageUserGiftFreezeCards(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	operator := createQuotaTestOperator(t, db, common.RoleAdminUser)
+	user := model.User{Username: "card-owner", Role: common.RoleCommonUser, Quota: 1700, FreezeCards: 2, AffCode: "card-owner"}
+	require.NoError(t, db.Create(&user).Error)
+	identity := service.AuthIdentity{UserID: operator.Id}
+	id := strconv.Itoa(user.Id)
+	params := gin.Params{{Key: "id", Value: id}}
+	get := adminUserRequest(http.MethodGet, "/api/user/"+id, "", "", identity, operator.Role, params, GetUser)
+	require.Contains(t, get.Body.String(), `"freeze_cards":2`)
+
+	// Both confirmations were made against the same balance. Only one may commit.
+	body := fmt.Sprintf(`{"id":%d,"action":"gift_freeze_cards","value":3,"expected_freeze_cards":2}`, user.Id)
+	responses := make(chan string, 2)
+	for range 2 {
+		go func() {
+			response := adminUserRequest(http.MethodPost, "/api/user/manage", body, "", identity, operator.Role, nil, ManageUser)
+			responses <- response.Body.String()
+		}()
+	}
+	successes := 0
+	for range 2 {
+		var result struct {
+			Success bool `json:"success"`
+			Data    struct {
+				FreezeCards int `json:"freeze_cards"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.UnmarshalJsonStr(<-responses, &result))
+		if result.Success {
+			successes++
+			assert.Equal(t, 5, result.Data.FreezeCards)
+		}
+	}
+	require.Equal(t, 1, successes)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 5, user.FreezeCards)
+	assert.Equal(t, 1700, user.Quota)
+	var audits []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ? AND success = ?", "user.freeze_cards_gift", true).Find(&audits).Error)
+	require.Len(t, audits, 1)
+	assert.Equal(t, operator.Id, audits[0].UserId)
+	data, err := common.Marshal(audits[0].Other.Op.Params)
+	require.NoError(t, err)
+	assert.JSONEq(t, fmt.Sprintf(`{"target_user_id":%d,"cards":3,"from":2,"to":5}`, user.Id), string(data))
+}
+
+func TestManageUserGiftFreezeCardsBoundaries(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	operator := createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Id: 1, Username: "card-target", Role: common.RoleCommonUser, AffCode: "card-target"}
+	require.NoError(t, db.Create(&user).Error)
+	for _, fields := range []string{
+		`"value":0,"expected_freeze_cards":0`, `"value":-2,"expected_freeze_cards":0`,
+		`"value":1.5,"expected_freeze_cards":0`, `"value":1000001,"expected_freeze_cards":0`,
+		`"value":1`, `"value":2,"expected_freeze_cards":1`,
+	} {
+		body := `{"id":1,"action":"gift_freeze_cards",` + fields + `}`
+		assert.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":false`, fields)
+	}
+	const valid = `{"id":1,"action":"gift_freeze_cards","value":1000000,"expected_freeze_cards":0}`
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+		require.NoError(t, db.Model(&user).UpdateColumn("role", role).Error)
+		viewer := min(role, common.RoleAdminUser)
+		response := adminUserRequest(http.MethodPost, "/api/user/manage", valid, "", service.AuthIdentity{UserID: operator.Id}, viewer, nil, ManageUser)
+		assert.Contains(t, response.Body.String(), `"success":false`)
+	}
+	require.Contains(t, performManageUserRequest(t, valid).Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 1000000, user.FreezeCards)
+	require.NoError(t, db.Model(&user).UpdateColumn("freeze_cards", 2147483647).Error)
+	overflow := `{"id":1,"action":"gift_freeze_cards","value":1,"expected_freeze_cards":2147483647}`
+	assert.Contains(t, performManageUserRequest(t, overflow).Body.String(), `"success":false`)
+	require.NoError(t, db.Model(&user).UpdateColumn("freeze_cards", 0).Error)
+	require.NoError(t, db.Delete(&user).Error)
+	assert.Contains(t, performManageUserRequest(t, valid).Body.String(), `"success":false`)
+	require.NoError(t, db.Unscoped().First(&user, user.Id).Error)
+	assert.Zero(t, user.FreezeCards)
+}
+
 func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, action, content string

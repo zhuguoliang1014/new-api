@@ -172,6 +172,20 @@ export async function adjustUserQuota(
   return res.data
 }
 
+export async function giftFreezeCards(
+  id: number,
+  count: number,
+  expectedBalance: number
+): Promise<ApiResponse<{ freeze_cards: number }>> {
+  const res = await api.post('/api/user/manage', {
+    id,
+    action: 'gift_freeze_cards',
+    value: count,
+    expected_freeze_cards: expectedBalance,
+  })
+  return res.data
+}
+
 /**
  * Reset user's Passkey registration; requires an `admin.user.passkey.reset` proof
  */

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import { isValidSubscriptionQuantity } from '@/features/subscriptions/lib/sales'
 import {
   type PermissionCatalog,
   type AdminPermissionMatrix,
@@ -47,6 +48,16 @@ export const userFormSchema = z.object({
 })
 
 export type UserFormValues = z.infer<typeof userFormSchema>
+
+export const MAX_FREEZE_CARD_GIFT = 1_000_000
+export const freezeCardGiftSchema = z.object({
+  count: z
+    .string()
+    .refine((value) =>
+      isValidSubscriptionQuantity(value, MAX_FREEZE_CARD_GIFT)
+    ),
+})
+export type FreezeCardGiftValues = z.infer<typeof freezeCardGiftSchema>
 
 // ============================================================================
 // Form Defaults
