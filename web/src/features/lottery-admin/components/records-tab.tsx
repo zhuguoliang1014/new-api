@@ -97,25 +97,28 @@ export function RecordsTab() {
           </thead>
           <tbody>
             {poolsQuery.data.map((p) => (
-              <tr key={p.id} className='border-b last:border-0'>
+              <tr
+                key={p.id}
+                className='hover:bg-muted/30 border-b transition-colors last:border-0'
+              >
                 <td className='px-3 py-2 font-mono'>{p.period_date}</td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {formatLotteryUSD(
                     p.yesterday_net_cash_quota,
                     quotaPerUnit,
                     locale
                   )}
                 </td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {formatLotteryUSD(p.total_budget_quota, quotaPerUnit, locale)}
                 </td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {formatLotteryUSD(p.subsidy_used_quota, quotaPerUnit, locale)}
                 </td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {formatLotteryUSD(p.allocated_quota, quotaPerUnit, locale)}
                 </td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {formatLotteryUSD(
                     p.next_carryover_quota,
                     quotaPerUnit,
@@ -123,7 +126,9 @@ export function RecordsTab() {
                   )}
                 </td>
                 <td className='px-3 py-2'>
-                  <Badge variant='outline'>{p.status}</Badge>
+                  <Badge variant='outline'>
+                    {p.status === 'ready' ? t('Ready') : p.status}
+                  </Badge>
                 </td>
               </tr>
             ))}
@@ -166,17 +171,24 @@ export function RecordsTab() {
             </thead>
             <tbody>
               {recordsQuery.data.items.map((r) => (
-                <tr key={r.id} className='border-b last:border-0'>
-                  <td className='text-muted-foreground px-3 py-2 text-xs'>
+                <tr
+                  key={r.id}
+                  className='hover:bg-muted/30 border-b transition-colors last:border-0'
+                >
+                  <td className='text-muted-foreground px-3 py-2 text-xs tabular-nums'>
                     {new Date(r.created_at * 1000).toLocaleString(locale)}
                   </td>
                   <td className='px-3 py-2'>
                     {r.username} (#{r.user_id})
                   </td>
                   <td className='px-3 py-2'>
-                    <Badge variant='outline'>{r.bucket_used}</Badge>
+                    <Badge variant='outline'>
+                      {r.bucket_used === 'daily'
+                        ? t('Daily Bucket')
+                        : t('Bonus Bucket')}
+                    </Badge>
                   </td>
-                  <td className='px-3 py-2 text-right'>
+                  <td className='px-3 py-2 text-right tabular-nums'>
                     {formatLotteryPercent(r.effective_win_rate, locale)}
                   </td>
                   <td className='px-3 py-2'>
@@ -232,8 +244,9 @@ export function RecordsTab() {
           <CardTitle className='text-base'>{t('Draw Records')}</CardTitle>
           <div className='flex flex-wrap items-center gap-3'>
             <Input
+              type='date'
+              aria-label={t('Select pool date')}
               className='w-40'
-              placeholder='YYYY-MM-DD'
               value={periodDate}
               onChange={(e) => {
                 setPeriodDate(e.target.value)

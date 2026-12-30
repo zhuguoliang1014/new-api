@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { History, Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -38,7 +39,10 @@ export function WinnerFeed(props: WinnerFeedProps) {
     <div className='grid gap-4 lg:grid-cols-2'>
       <Card>
         <CardHeader>
-          <CardTitle className='text-base'>{t('My Draw History')}</CardTitle>
+          <CardTitle className='flex items-center gap-2 text-base'>
+            <History className='text-primary size-4' aria-hidden='true' />
+            {t('My Draw History')}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {props.myRecords.length === 0 ? (
@@ -51,13 +55,13 @@ export function WinnerFeed(props: WinnerFeedProps) {
               {props.myRecords.map((rec) => (
                 <div
                   key={rec.id}
-                  className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
+                  className='hover:bg-muted/40 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors'
                 >
                   <div className='min-w-0'>
                     <div className='truncate font-medium'>
                       {rec.won ? rec.prize_name : t('No prize')}
                     </div>
-                    <div className='text-muted-foreground text-xs'>
+                    <div className='text-muted-foreground text-xs tabular-nums'>
                       {new Date(rec.created_at * 1000).toLocaleString(locale)}
                     </div>
                   </div>
@@ -73,7 +77,10 @@ export function WinnerFeed(props: WinnerFeedProps) {
 
       <Card>
         <CardHeader>
-          <CardTitle className='text-base'>{t('Recent Winners')}</CardTitle>
+          <CardTitle className='flex items-center gap-2 text-base'>
+            <Trophy className='size-4 text-amber-500' aria-hidden='true' />
+            {t('Recent Winners')}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {props.recentWinners.length === 0 ? (
@@ -86,10 +93,20 @@ export function WinnerFeed(props: WinnerFeedProps) {
               {props.recentWinners.map((item) => (
                 <div
                   key={`${item.masked_username}-${item.prize_name}-${item.created_at}`}
-                  className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'
+                  className='hover:bg-muted/40 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors'
                 >
-                  <span className='font-medium'>{item.masked_username}</span>
-                  <div className='flex items-center gap-2'>
+                  <span className='truncate font-medium'>
+                    {item.masked_username}
+                  </span>
+                  <div className='flex shrink-0 items-center gap-2'>
+                    {item.created_at > 0 ? (
+                      <span className='text-muted-foreground text-xs tabular-nums'>
+                        {new Date(item.created_at * 1000).toLocaleTimeString(
+                          locale,
+                          { hour: '2-digit', minute: '2-digit' }
+                        )}
+                      </span>
+                    ) : null}
                     <Badge
                       variant={
                         item.prize_category === 'DYNAMIC'

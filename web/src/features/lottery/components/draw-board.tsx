@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, Loader2, Sparkles } from 'lucide-react'
+import { Coins, Crown, Gift, Loader2, Sparkles, Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -50,43 +50,94 @@ function PrizeTile(props: {
 }) {
   const { t } = useTranslation()
   const soldOut = props.item.remain_qty <= 0
+  const isDynamic = props.item.category === 'DYNAMIC'
+  const isSubscription = props.item.prize_type === 'SUBSCRIPTION'
+  const stockPct =
+    props.item.total_qty > 0
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round((props.item.remain_qty / props.item.total_qty) * 100)
+          )
+        )
+      : 0
+
   let statusBadge: React.ReactNode = null
   if (soldOut) {
     statusBadge = <Badge variant='secondary'>{t('Sold Out Today')}</Badge>
   } else if (props.item.is_highlight) {
     statusBadge = <Badge variant='default'>{t('Boosted Today')}</Badge>
-  } else if (props.item.category === 'DYNAMIC') {
+  } else if (isDynamic) {
     statusBadge = <Badge variant='outline'>{t('Limited')}</Badge>
   }
 
+  let tileClass =
+    'bg-card flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors'
+  if (soldOut) {
+    tileClass =
+      'bg-muted/30 flex flex-col justify-between gap-3 rounded-xl border p-4 opacity-60'
+  } else if (isDynamic) {
+    tileClass =
+      'border-amber-500/35 via-card to-card flex flex-col justify-between gap-3 rounded-xl border bg-gradient-to-br from-amber-500/10 p-4 shadow-xs transition-colors'
+  } else if (props.highlighted) {
+    tileClass =
+      'border-primary/60 bg-primary/5 flex flex-col justify-between gap-3 rounded-xl border-2 p-4 shadow-xs transition-colors'
+  }
+
+  let iconChipClass =
+    'bg-primary/10 text-primary flex size-7 shrink-0 items-center justify-center rounded-lg'
+  if (soldOut) {
+    iconChipClass =
+      'bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg'
+  } else if (isDynamic) {
+    iconChipClass =
+      'flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400'
+  }
+
+  let barFillClass = 'bg-primary h-full rounded-full transition-all'
+  if (isDynamic && !soldOut) {
+    barFillClass = 'h-full rounded-full bg-amber-500 transition-all'
+  }
+
   return (
-    <div
-      className={
-        props.highlighted
-          ? 'border-primary bg-primary/5 flex flex-col justify-between gap-2 rounded-xl border-2 p-4'
-          : 'bg-card flex flex-col justify-between gap-2 rounded-xl border p-4'
-      }
-    >
+    <div className={tileClass}>
       <div className='flex items-start justify-between gap-2'>
-        <span className='text-sm font-semibold'>{props.item.name}</span>
+        <div className='flex min-w-0 items-center gap-2'>
+          <span className={iconChipClass}>
+            {isSubscription ? (
+              <Crown className='size-4' aria-hidden='true' />
+            ) : (
+              <Coins className='size-4' aria-hidden='true' />
+            )}
+          </span>
+          <span className='truncate text-sm font-semibold'>
+            {props.item.name}
+          </span>
+        </div>
         {statusBadge}
       </div>
-      <div className='flex items-center justify-between text-xs'>
-        <span className='text-muted-foreground'>
-          {props.item.prize_type === 'SUBSCRIPTION'
-            ? t('Subscription Plan')
-            : formatLotteryUSD(
-                props.item.face_value_quota,
-                props.quotaPerUnit,
-                props.locale
-              )}
-        </span>
-        <span className='font-medium'>
-          {t('Left {{remain}} / {{total}}', {
-            remain: props.item.remain_qty,
-            total: props.item.total_qty,
-          })}
-        </span>
+      <div className='space-y-1.5'>
+        <div className='flex items-center justify-between text-xs'>
+          <span className='text-muted-foreground'>
+            {isSubscription
+              ? t('Subscription Plan')
+              : formatLotteryUSD(
+                  props.item.face_value_quota,
+                  props.quotaPerUnit,
+                  props.locale
+                )}
+          </span>
+          <span className='font-medium tabular-nums'>
+            {t('Left {{remain}} / {{total}}', {
+              remain: props.item.remain_qty,
+              total: props.item.total_qty,
+            })}
+          </span>
+        </div>
+        <div className='bg-muted h-1.5 w-full overflow-hidden rounded-full'>
+          <div className={barFillClass} style={{ width: `${stockPct}%` }} />
+        </div>
       </div>
     </div>
   )
@@ -121,7 +172,12 @@ export function DrawBoard(props: DrawBoardProps) {
           <Gift className='text-primary size-5' aria-hidden='true' />
           {t('Prize Pool Board')}
         </CardTitle>
-        <Button size='lg' disabled={!canDraw} onClick={props.onDraw}>
+        <Button
+          size='lg'
+          className='px-6 shadow-sm'
+          disabled={!canDraw}
+          onClick={props.onDraw}
+        >
           {props.isDrawing ? (
             <Loader2 className='mr-2 size-4 animate-spin' aria-hidden='true' />
           ) : (
@@ -138,7 +194,16 @@ export function DrawBoard(props: DrawBoardProps) {
         ) : null}
 
         {props.lastResult ? (
-          <Alert variant={props.lastResult.won ? 'default' : undefined}>
+          <Alert
+            className={
+              props.lastResult.won
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : undefined
+            }
+          >
+            {props.lastResult.won ? (
+              <Trophy className='size-4' aria-hidden='true' />
+            ) : null}
             <AlertDescription className='font-medium'>
               {props.lastResult.won
                 ? t('Congratulations! You won {{prize}}.', {

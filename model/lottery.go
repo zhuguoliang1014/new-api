@@ -633,7 +633,14 @@ func ValidateLotteryPrize(p *LotteryPrize, confirmBelowFaceValue bool) error {
 	if math.IsNaN(p.BudgetRatio) || math.IsInf(p.BudgetRatio, 0) || p.BudgetRatio < 0 {
 		return common.NewMessage("Budget ratio cannot be negative")
 	}
+	if p.Category == LotteryPrizeCategoryFixed {
+		p.MaxQuantity = 0
+	} else if p.Category == LotteryPrizeCategoryDynamic {
+		p.MinQuantity = 0
+		p.BudgetRatio = 0
+	}
 	if p.PrizeType == LotteryPrizeTypeGiftBalance {
+		p.PlanID = 0
 		if p.IsActive && p.FaceValueQuota <= 0 {
 			return common.NewMessage("Active gift balance prize must have a positive face value")
 		}

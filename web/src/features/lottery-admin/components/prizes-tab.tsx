@@ -41,7 +41,10 @@ import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -176,19 +179,41 @@ export function PrizesTab() {
   }
 
   const handleSubmit = (confirmed = false) => {
+    const sanitized: LotteryPrizePayload = {
+      ...form,
+      plan_id: form.prize_type === 'SUBSCRIPTION' ? form.plan_id : 0,
+      face_value_quota:
+        form.prize_type === 'GIFT_BALANCE' ? form.face_value_quota : 0,
+      max_quantity: form.category === 'DYNAMIC' ? form.max_quantity : 0,
+      min_quantity: form.category === 'FIXED' ? form.min_quantity : 0,
+      budget_ratio: form.category === 'FIXED' ? form.budget_ratio : 0,
+    }
     const needsConfirm =
-      form.category === 'DYNAMIC' &&
-      form.prize_type === 'GIFT_BALANCE' &&
-      form.cost_value_quota > 0 &&
-      form.cost_value_quota < form.face_value_quota
+      sanitized.category === 'DYNAMIC' &&
+      sanitized.prize_type === 'GIFT_BALANCE' &&
+      sanitized.cost_value_quota > 0 &&
+      sanitized.cost_value_quota < sanitized.face_value_quota
     if (needsConfirm && !confirmed) {
       setConfirmLowCost(true)
       return
     }
-    saveMutation.mutate({ ...form, confirm_below_face_value: confirmed })
+    saveMutation.mutate({ ...sanitized, confirm_below_face_value: confirmed })
   }
 
-  const selectedPlan = plans.find((pl) => pl.id === form.plan_id)
+  const formatPlanOption = (pl: (typeof plans)[number]) =>
+    pl.enabled
+      ? `${pl.title} (¥${pl.price_cny})`
+      : `${pl.title} (¥${pl.price_cny}) · ${t('Disabled')}`
+
+  const planById = new Map(plans.map((pl) => [pl.id, pl]))
+  const enabledPlans = plans.filter((pl) => pl.enabled)
+  const disabledPlans = plans.filter((pl) => !pl.enabled)
+  const selectedPlan = planById.get(form.plan_id)
+
+  const categoryLabel =
+    form.category === 'DYNAMIC' ? t('Dynamic Prize') : t('Fixed Prize')
+  const prizeTypeLabel =
+    form.prize_type === 'SUBSCRIPTION' ? t('Subscription') : t('Gift Balance')
 
   return (
     <div className='space-y-4'>
@@ -241,68 +266,91 @@ export function PrizesTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {prizes.map((p) => (
-                    <tr key={p.id} className='border-b last:border-0'>
-                      <td className='px-3 py-2 font-medium'>{p.name}</td>
-                      <td className='px-3 py-2'>
-                        <Badge
-                          variant={
-                            p.category === 'DYNAMIC' ? 'default' : 'secondary'
-                          }
-                        >
-                          {p.category}
-                        </Badge>
-                      </td>
-                      <td className='px-3 py-2 text-xs'>{p.prize_type}</td>
-                      <td className='px-3 py-2 text-right'>
-                        {p.prize_type === 'GIFT_BALANCE'
-                          ? formatLotteryUSD(
+                  {prizes.map((p) => {
+                    const matchedPlan =
+                      p.prize_type === 'SUBSCRIPTION'
+                        ? planById.get(p.plan_id)
+                        : undefined
+                    return (
+                      <tr
+                        key={p.id}
+                        className='hover:bg-muted/30 border-b transition-colors last:border-0'
+                      >
+                        <td className='px-3 py-2 font-medium'>{p.name}</td>
+                        <td className='px-3 py-2'>
+                          <Badge
+                            variant={
+                              p.category === 'DYNAMIC' ? 'default' : 'secondary'
+                            }
+                          >
+                            {p.category === 'DYNAMIC'
+                              ? t('Dynamic Prize')
+                              : t('Fixed Prize')}
+                          </Badge>
+                        </td>
+                        <td className='px-3 py-2'>
+                          <Badge variant='outline' className='text-xs'>
+                            {p.prize_type === 'SUBSCRIPTION'
+                              ? t('Subscription')
+                              : t('Gift Balance')}
+                          </Badge>
+                        </td>
+                        <td className='px-3 py-2 text-right tabular-nums'>
+                          {p.prize_type === 'GIFT_BALANCE' ? (
+                            formatLotteryUSD(
                               p.face_value_quota,
                               quotaPerUnit,
                               locale
                             )
-                          : '-'}
-                      </td>
-                      <td className='px-3 py-2 text-right'>
-                        {formatLotteryUSD(
-                          p.cost_value_quota,
-                          quotaPerUnit,
-                          locale
-                        )}
-                      </td>
-                      <td className='px-3 py-2 text-right text-xs'>
-                        {p.category === 'DYNAMIC'
-                          ? `max ${p.max_quantity}`
-                          : `min ${p.min_quantity} · ${(p.budget_ratio * 100).toFixed(0)}%`}
-                      </td>
-                      <td className='px-3 py-2 text-right'>{p.weight}</td>
-                      <td className='px-3 py-2'>
-                        <Badge variant={p.is_active ? 'default' : 'outline'}>
-                          {p.is_active ? t('On') : t('Off')}
-                        </Badge>
-                      </td>
-                      <td className='px-3 py-2 text-right'>
-                        <div className='inline-flex items-center gap-1'>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            aria-label={t('Edit prize')}
-                            onClick={() => openEdit(p)}
-                          >
-                            <Edit className='size-4' aria-hidden='true' />
-                          </Button>
-                          <Button
-                            variant='ghost'
-                            size='icon'
-                            aria-label={t('Delete prize')}
-                            onClick={() => setDeletingPrize(p)}
-                          >
-                            <Trash2 className='size-4' aria-hidden='true' />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          ) : (
+                            <span className='text-muted-foreground text-xs'>
+                              {matchedPlan ? matchedPlan.title : '-'}
+                            </span>
+                          )}
+                        </td>
+                        <td className='px-3 py-2 text-right tabular-nums'>
+                          {formatLotteryUSD(
+                            p.cost_value_quota,
+                            quotaPerUnit,
+                            locale
+                          )}
+                        </td>
+                        <td className='px-3 py-2 text-right text-xs tabular-nums'>
+                          {p.category === 'DYNAMIC'
+                            ? `max ${p.max_quantity}`
+                            : `min ${p.min_quantity} · ${(p.budget_ratio * 100).toFixed(0)}%`}
+                        </td>
+                        <td className='px-3 py-2 text-right tabular-nums'>
+                          {p.weight}
+                        </td>
+                        <td className='px-3 py-2'>
+                          <Badge variant={p.is_active ? 'default' : 'outline'}>
+                            {p.is_active ? t('On') : t('Off')}
+                          </Badge>
+                        </td>
+                        <td className='px-3 py-2 text-right'>
+                          <div className='inline-flex items-center gap-1'>
+                            <Button
+                              variant='ghost'
+                              size='icon'
+                              aria-label={t('Edit prize')}
+                              onClick={() => openEdit(p)}
+                            >
+                              <Edit className='size-4' aria-hidden='true' />
+                            </Button>
+                            <Button
+                              variant='ghost'
+                              size='icon'
+                              aria-label={t('Delete prize')}
+                              onClick={() => setDeletingPrize(p)}
+                            >
+                              <Trash2 className='size-4' aria-hidden='true' />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -326,20 +374,33 @@ export function PrizesTab() {
                   onValueChange={(v) => {
                     if (!v) return
                     const cat = v as LotteryPrizeCategory
-                    setForm({
-                      ...form,
-                      category: cat,
-                      prize_type:
-                        cat === 'FIXED' ? 'GIFT_BALANCE' : form.prize_type,
-                    })
+                    if (cat === 'FIXED') {
+                      setForm({
+                        ...form,
+                        category: cat,
+                        prize_type: 'GIFT_BALANCE',
+                        plan_id: 0,
+                        max_quantity: 0,
+                        cost_value_quota: form.face_value_quota,
+                      })
+                    } else {
+                      setForm({
+                        ...form,
+                        category: cat,
+                        min_quantity: 0,
+                        budget_ratio: 0,
+                      })
+                    }
                   }}
                 >
-                  <SelectTrigger>
-                    <SelectValue />
+                  <SelectTrigger className='w-full'>
+                    <SelectValue>{categoryLabel}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='DYNAMIC'>DYNAMIC</SelectItem>
-                    <SelectItem value='FIXED'>FIXED</SelectItem>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectItem value='DYNAMIC'>
+                      {t('Dynamic Prize')}
+                    </SelectItem>
+                    <SelectItem value='FIXED'>{t('Fixed Prize')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -350,15 +411,32 @@ export function PrizesTab() {
                   disabled={form.category === 'FIXED'}
                   onValueChange={(v) => {
                     if (!v) return
-                    setForm({ ...form, prize_type: v as LotteryPrizeType })
+                    const nextType = v as LotteryPrizeType
+                    if (nextType === 'GIFT_BALANCE') {
+                      setForm({
+                        ...form,
+                        prize_type: nextType,
+                        plan_id: 0,
+                      })
+                    } else {
+                      setForm({
+                        ...form,
+                        prize_type: nextType,
+                        face_value_quota: 0,
+                      })
+                    }
                   }}
                 >
-                  <SelectTrigger>
-                    <SelectValue />
+                  <SelectTrigger className='w-full'>
+                    <SelectValue>{prizeTypeLabel}</SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='GIFT_BALANCE'>GIFT_BALANCE</SelectItem>
-                    <SelectItem value='SUBSCRIPTION'>SUBSCRIPTION</SelectItem>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectItem value='GIFT_BALANCE'>
+                      {t('Gift Balance')}
+                    </SelectItem>
+                    <SelectItem value='SUBSCRIPTION'>
+                      {t('Subscription')}
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -402,15 +480,40 @@ export function PrizesTab() {
                     })
                   }}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('Select a plan')} />
+                  <SelectTrigger className='w-full'>
+                    <SelectValue placeholder={t('Select a plan')}>
+                      {selectedPlan
+                        ? formatPlanOption(selectedPlan)
+                        : undefined}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    {plans.map((pl) => (
-                      <SelectItem key={pl.id} value={String(pl.id)}>
-                        {pl.title} (¥{pl.price_cny})
-                      </SelectItem>
-                    ))}
+                  <SelectContent
+                    alignItemWithTrigger={false}
+                    className='max-h-72'
+                  >
+                    {enabledPlans.length > 0 ? (
+                      <SelectGroup>
+                        <SelectLabel>{t('Enabled Plans')}</SelectLabel>
+                        {enabledPlans.map((pl) => (
+                          <SelectItem key={pl.id} value={String(pl.id)}>
+                            {formatPlanOption(pl)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ) : null}
+                    {enabledPlans.length > 0 && disabledPlans.length > 0 ? (
+                      <SelectSeparator />
+                    ) : null}
+                    {disabledPlans.length > 0 ? (
+                      <SelectGroup>
+                        <SelectLabel>{t('Disabled Plans')}</SelectLabel>
+                        {disabledPlans.map((pl) => (
+                          <SelectItem key={pl.id} value={String(pl.id)}>
+                            {formatPlanOption(pl)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ) : null}
                   </SelectContent>
                 </Select>
                 {selectedPlan ? (
@@ -496,22 +599,37 @@ export function PrizesTab() {
             ) : null}
 
             {form.category === 'DYNAMIC' ? (
-              <div className='space-y-1'>
-                <Label>{t('Max Daily Quantity')}</Label>
-                <Input
-                  type='number'
-                  min='0'
-                  value={form.max_quantity}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      max_quantity: Number.parseInt(e.target.value, 10) || 0,
-                    })
-                  }
-                />
+              <div className='grid grid-cols-2 gap-3'>
+                <div className='space-y-1'>
+                  <Label>{t('Max Daily Quantity')}</Label>
+                  <Input
+                    type='number'
+                    min='0'
+                    value={form.max_quantity}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        max_quantity: Number.parseInt(e.target.value, 10) || 0,
+                      })
+                    }
+                  />
+                </div>
+                <div className='space-y-1'>
+                  <Label>{t('Sort Order')}</Label>
+                  <Input
+                    type='number'
+                    value={form.sort_order}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sort_order: Number.parseInt(e.target.value, 10) || 0,
+                      })
+                    }
+                  />
+                </div>
               </div>
             ) : (
-              <div className='grid grid-cols-2 gap-3'>
+              <div className='grid gap-3 sm:grid-cols-3'>
                 <div className='space-y-1'>
                   <Label>{t('Min Floor Quantity')}</Label>
                   <Input
@@ -538,6 +656,19 @@ export function PrizesTab() {
                         ...form,
                         budget_ratio:
                           (Number.parseFloat(e.target.value) || 0) / 100,
+                      })
+                    }
+                  />
+                </div>
+                <div className='space-y-1'>
+                  <Label>{t('Sort Order')}</Label>
+                  <Input
+                    type='number'
+                    value={form.sort_order}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        sort_order: Number.parseInt(e.target.value, 10) || 0,
                       })
                     }
                   />

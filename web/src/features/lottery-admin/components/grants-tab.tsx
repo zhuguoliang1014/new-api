@@ -160,13 +160,22 @@ export function GrantsTab() {
           </thead>
           <tbody>
             {batchesQuery.data.map((b) => (
-              <tr key={b.id} className='border-b last:border-0'>
+              <tr
+                key={b.id}
+                className='hover:bg-muted/30 border-b transition-colors last:border-0'
+              >
                 <td className='px-3 py-2 font-medium'>{b.title}</td>
                 <td className='px-3 py-2'>
-                  <Badge variant='outline'>{b.bucket_type}</Badge>
+                  <Badge variant='outline'>
+                    {b.bucket_type === 'daily'
+                      ? t('Daily Bucket')
+                      : t('Bonus Bucket')}
+                  </Badge>
                 </td>
-                <td className='px-3 py-2 text-right'>{b.draw_count}</td>
-                <td className='px-3 py-2 text-right'>
+                <td className='px-3 py-2 text-right tabular-nums'>
+                  {b.draw_count}
+                </td>
+                <td className='px-3 py-2 text-right tabular-nums'>
                   {b.claimed_count} / {b.max_claims > 0 ? b.max_claims : '∞'}
                 </td>
                 <td className='px-3 py-2'>
@@ -274,10 +283,14 @@ export function GrantsTab() {
                 if (v === 'daily' || v === 'bonus') setBatchBucket(v)
               }}
             >
-              <SelectTrigger>
-                <SelectValue />
+              <SelectTrigger className='w-full'>
+                <SelectValue>
+                  {batchBucket === 'daily'
+                    ? t('Daily Bucket')
+                    : t('Bonus Bucket')}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent alignItemWithTrigger={false}>
                 <SelectItem value='bonus'>{t('Bonus Bucket')}</SelectItem>
                 <SelectItem value='daily'>{t('Daily Bucket')}</SelectItem>
               </SelectContent>

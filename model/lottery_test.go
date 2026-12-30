@@ -727,13 +727,45 @@ func TestLotteryPrizeValidationSafeguard(t *testing.T) {
 		Category:       LotteryPrizeCategoryDynamic,
 		PrizeType:      LotteryPrizeTypeGiftBalance,
 		Name:           "$50 Gift",
+		PlanID:         35,
 		FaceValueQuota: usdQ(50),
 		CostValueQuota: usdQ(20),
+		MinQuantity:    3,
+		BudgetRatio:    0.2,
 		IsActive:       true,
 	}
 	err := ValidateLotteryPrize(below, false)
 	require.Error(t, err)
 	assert.NoError(t, ValidateLotteryPrize(below, true))
+	assert.Equal(t, 0, below.PlanID)
+	assert.Equal(t, 0, below.MinQuantity)
+	assert.Equal(t, 0.0, below.BudgetRatio)
+
+	sub := &LotteryPrize{
+		Category:       LotteryPrizeCategoryDynamic,
+		PrizeType:      LotteryPrizeTypeSubscription,
+		Name:           "Monthly Plan",
+		PlanID:         49,
+		FaceValueQuota: usdQ(10),
+		CostValueQuota: usdQ(49),
+		IsActive:       true,
+	}
+	require.NoError(t, ValidateLotteryPrize(sub, false))
+	assert.Equal(t, int64(0), sub.FaceValueQuota)
+
+	fixedGift := &LotteryPrize{
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		Name:           "$1 Gift",
+		PlanID:         35,
+		FaceValueQuota: usdQ(1),
+		CostValueQuota: usdQ(1),
+		MaxQuantity:    5,
+		IsActive:       true,
+	}
+	require.NoError(t, ValidateLotteryPrize(fixedGift, false))
+	assert.Equal(t, 0, fixedGift.PlanID)
+	assert.Equal(t, 0, fixedGift.MaxQuantity)
 
 	// Plan CNY -> quota conversion.
 	assert.Equal(t, usdQ(30), ComputeSubscriptionCostQuotaFromCNY(30, 1.0))

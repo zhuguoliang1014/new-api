@@ -129,13 +129,20 @@ type lotteryPrizeRequest struct {
 }
 
 func (r *lotteryPrizeRequest) toModel() *model.LotteryPrize {
+	planID := r.PlanID
+	faceValueQuota := r.FaceValueQuota
+	if r.PrizeType == model.LotteryPrizeTypeGiftBalance {
+		planID = 0
+	} else if r.PrizeType == model.LotteryPrizeTypeSubscription {
+		faceValueQuota = 0
+	}
 	return &model.LotteryPrize{
 		Category:            r.Category,
 		PrizeType:           r.PrizeType,
 		SkuCode:             r.SkuCode,
 		Name:                r.Name,
-		PlanID:              r.PlanID,
-		FaceValueQuota:      r.FaceValueQuota,
+		PlanID:              planID,
+		FaceValueQuota:      faceValueQuota,
 		CostValueQuota:      r.CostValueQuota,
 		MaxQuantity:         r.MaxQuantity,
 		MinQuantity:         r.MinQuantity,

@@ -124,6 +124,12 @@ export function TodayPoolTab() {
 
   const detail = poolQuery.data
   const pool = detail.pool
+  let openStatusLabel = t('Open')
+  if (detail.open_status === 'settling') {
+    openStatusLabel = t('Settling')
+  } else if (detail.open_status === 'waiting_open') {
+    openStatusLabel = t('Waiting')
+  }
 
   return (
     <div className='space-y-6'>
@@ -161,7 +167,7 @@ export function TodayPoolTab() {
             </Badge>
           ) : null}
           <Badge variant='outline'>
-            {t('Status: {{status}}', { status: detail.open_status })}
+            {t('Status: {{status}}', { status: openStatusLabel })}
           </Badge>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
@@ -206,7 +212,7 @@ export function TodayPoolTab() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className='text-xl font-bold'>
+                <div className='text-xl font-bold tabular-nums'>
                   {formatLotteryUSD(
                     pool.yesterday_net_cash_quota,
                     quotaPerUnit,
@@ -227,7 +233,7 @@ export function TodayPoolTab() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className='text-xl font-bold'>
+                <div className='text-xl font-bold tabular-nums'>
                   {formatLotteryUSD(
                     detail.budget_plus_subsidy,
                     quotaPerUnit,
@@ -257,7 +263,7 @@ export function TodayPoolTab() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className='text-xl font-bold'>
+                <div className='text-xl font-bold tabular-nums'>
                   {formatLotteryUSD(pool.allocated_quota, quotaPerUnit, locale)}
                 </div>
                 <p className='text-muted-foreground text-xs'>
@@ -278,7 +284,7 @@ export function TodayPoolTab() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className='text-xl font-bold'>
+                <div className='text-xl font-bold tabular-nums'>
                   {detail.total_draws} / {detail.total_wins}
                 </div>
                 <p className='text-muted-foreground text-xs'>
@@ -375,7 +381,10 @@ export function TodayPoolTab() {
                   </thead>
                   <tbody>
                     {detail.items.map((item) => (
-                      <tr key={item.id} className='border-b last:border-0'>
+                      <tr
+                        key={item.id}
+                        className='hover:bg-muted/30 border-b transition-colors last:border-0'
+                      >
                         <td className='px-3 py-2 font-medium'>
                           {item.name}
                           {item.is_highlight ? (
@@ -392,24 +401,26 @@ export function TodayPoolTab() {
                                 : 'secondary'
                             }
                           >
-                            {item.category}
+                            {item.category === 'DYNAMIC'
+                              ? t('Dynamic Prize')
+                              : t('Fixed Prize')}
                           </Badge>
                         </td>
-                        <td className='px-3 py-2 text-right'>
+                        <td className='px-3 py-2 text-right tabular-nums'>
                           {formatLotteryUSD(
                             item.cost_value_quota,
                             quotaPerUnit,
                             locale
                           )}
                         </td>
-                        <td className='px-3 py-2 text-right font-mono'>
+                        <td className='px-3 py-2 text-right font-mono tabular-nums'>
                           {item.total_qty} / {item.issued_qty} /{' '}
                           {item.remaining_qty}
                         </td>
-                        <td className='px-3 py-2 text-right'>
+                        <td className='px-3 py-2 text-right tabular-nums'>
                           {item.budget_share_pct.toFixed(1)}%
                         </td>
-                        <td className='px-3 py-2 text-right'>
+                        <td className='px-3 py-2 text-right tabular-nums'>
                           {item.active_weight_share_pct.toFixed(1)}%
                         </td>
                         <td className='px-3 py-2'>
@@ -420,7 +431,9 @@ export function TodayPoolTab() {
                                 : 'secondary'
                             }
                           >
-                            {item.status}
+                            {item.status === 'available'
+                              ? t('Available')
+                              : t('Exhausted')}
                           </Badge>
                         </td>
                         <td className='text-muted-foreground px-3 py-2 text-xs'>

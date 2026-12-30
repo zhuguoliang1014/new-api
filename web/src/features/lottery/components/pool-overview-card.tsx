@@ -80,15 +80,17 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
 
   return (
     <div className='grid gap-4 md:grid-cols-3'>
-      <Card>
+      <Card className='border-primary/25 from-primary/10 via-card to-card bg-gradient-to-br'>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
           <CardTitle className='text-sm font-medium'>
             {t("Today's Prize Pool")}
           </CardTitle>
-          <Sparkles className='text-primary size-4' aria-hidden='true' />
+          <span className='bg-primary/10 text-primary flex size-8 items-center justify-center rounded-lg'>
+            <Sparkles className='size-4' aria-hidden='true' />
+          </span>
         </CardHeader>
         <CardContent className='space-y-2'>
-          <div className='text-2xl font-bold'>
+          <div className='text-3xl font-bold tracking-tight tabular-nums'>
             {formatLotteryUSD(
               props.pool.total_pool_quota,
               props.quotaPerUnit,
@@ -107,7 +109,7 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
           <div className='flex flex-wrap items-center gap-2 pt-1'>
             <Badge variant={statusBadgeVariant}>{statusText}</Badge>
             {props.pool.open_status !== 'open' ? (
-              <span className='text-muted-foreground inline-flex items-center gap-1 text-xs'>
+              <span className='text-muted-foreground inline-flex items-center gap-1 text-xs tabular-nums'>
                 <Clock className='size-3.5' aria-hidden='true' />
                 {formatCountdown(props.pool.opens_at_unix, nowUnix)}
               </span>
@@ -121,14 +123,16 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
           <CardTitle className='text-sm font-medium'>
             {t('Your Consumption Tier')}
           </CardTitle>
-          <TrendingUp className='text-primary size-4' aria-hidden='true' />
+          <span className='bg-primary/10 text-primary flex size-8 items-center justify-center rounded-lg'>
+            <TrendingUp className='size-4' aria-hidden='true' />
+          </span>
         </CardHeader>
         <CardContent className='space-y-2'>
           <div className='flex items-baseline justify-between gap-2'>
-            <span className='text-2xl font-bold'>
+            <span className='text-2xl font-bold tracking-tight tabular-nums'>
               {props.state.tier_name || t('Starter')}
             </span>
-            <Badge variant='secondary'>
+            <Badge variant='secondary' className='tabular-nums'>
               {t('Win rate {{rate}}', {
                 rate: formatLotteryPercent(
                   props.state.effective_win_rate,
@@ -174,15 +178,19 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
           <CardTitle className='text-sm font-medium'>
             {t('Available Draw Chances')}
           </CardTitle>
-          <Gift className='text-primary size-4' aria-hidden='true' />
+          <span className='bg-primary/10 text-primary flex size-8 items-center justify-center rounded-lg'>
+            <Gift className='size-4' aria-hidden='true' />
+          </span>
         </CardHeader>
         <CardContent className='space-y-3'>
           <div className='grid grid-cols-2 gap-3'>
-            <div className='bg-muted/50 rounded-lg border p-2.5'>
+            <div className='border-primary/20 bg-primary/5 rounded-lg border p-2.5'>
               <div className='text-muted-foreground text-xs'>
                 {t('Daily Bucket')}
               </div>
-              <div className='text-xl font-bold'>{props.state.daily_quota}</div>
+              <div className='text-2xl font-bold tabular-nums'>
+                {props.state.daily_quota}
+              </div>
               <div className='text-muted-foreground text-[11px]'>
                 {t('Resets 23:59 UTC+8')}
               </div>
@@ -191,7 +199,9 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
               <div className='text-muted-foreground text-xs'>
                 {t('Bonus Bucket')}
               </div>
-              <div className='text-xl font-bold'>{props.state.bonus_quota}</div>
+              <div className='text-2xl font-bold tabular-nums'>
+                {props.state.bonus_quota}
+              </div>
               <div className='text-muted-foreground text-[11px]'>
                 {props.state.nearest_bonus_expiry > 0
                   ? t('Expires {{date}}', {
@@ -203,7 +213,7 @@ export function PoolOverviewCard(props: PoolOverviewCardProps) {
               </div>
             </div>
           </div>
-          <p className='text-muted-foreground text-xs'>
+          <p className='text-muted-foreground text-xs tabular-nums'>
             {t('Daily bucket is consumed first. Drawn today: {{count}}', {
               count: props.state.drawn_count_today,
             })}

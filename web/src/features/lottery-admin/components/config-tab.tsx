@@ -185,9 +185,9 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
             }}
           >
             <SelectTrigger className='w-64'>
-              <SelectValue />
+              <SelectValue>{visibilityLabel}</SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent alignItemWithTrigger={false}>
               <SelectItem value='admin_only'>
                 {t('Admin Only (Default)')}
               </SelectItem>
