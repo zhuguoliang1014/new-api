@@ -342,10 +342,11 @@ func AdminSimulateLotteryPool(c *gin.Context) {
 	})
 }
 
-// AdminGrantLotteryDraws grants bonus draws directly to a specified user.
+// AdminGrantLotteryDraws grants bonus draws directly to a specified user (by user_id or username).
 func AdminGrantLotteryDraws(c *gin.Context) {
 	var req struct {
 		UserID     int    `json:"user_id"`
+		Username   string `json:"username"`
 		Count      int    `json:"count"`
 		ExpireDays int    `json:"expire_days"`
 		Note       string `json:"note"`
@@ -354,7 +355,25 @@ func AdminGrantLotteryDraws(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid grant payload")
 		return
 	}
-	bucket, err := model.GrantBonusDrawsAdmin(req.UserID, req.Count, req.ExpireDays, req.Note, "")
+	targetUserID := req.UserID
+	if targetUserID <= 0 {
+		username := strings.TrimSpace(req.Username)
+		if username == "" {
+			common.ApiErrorT(c, "User not found")
+			return
+		}
+		var user model.User
+		if err := model.DB.Select("id").Where("username = ?", username).First(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				common.ApiErrorT(c, "User not found")
+			} else {
+				common.ApiError(c, err)
+			}
+			return
+		}
+		targetUserID = user.Id
+	}
+	bucket, err := model.GrantBonusDrawsAdmin(targetUserID, req.Count, req.ExpireDays, req.Note, "")
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -365,7 +384,7 @@ func AdminGrantLotteryDraws(c *gin.Context) {
 		Category:  model.AuditCategoryOperation,
 		Action:    "lottery.draws_granted",
 		Success:   true,
-		Content:   fmt.Sprintf("target_user_id=%d count=%d expire_days=%d", req.UserID, req.Count, req.ExpireDays),
+		Content:   fmt.Sprintf("target_user_id=%d count=%d expire_days=%d", targetUserID, req.Count, req.ExpireDays),
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -51,12 +51,18 @@ import {
   listAdminLotteryBatches,
   toggleAdminLotteryBatch,
 } from '../api'
+import {
+  UserSearchPicker,
+  type SelectedLotteryUser,
+} from './user-search-picker'
 
 export function GrantsTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
-  const [grantUserId, setGrantUserId] = useState('')
+  const [selectedUser, setSelectedUser] = useState<SelectedLotteryUser | null>(
+    null
+  )
   const [grantCount, setGrantCount] = useState('1')
   const [grantExpireDays, setGrantExpireDays] = useState('7')
   const [grantNote, setGrantNote] = useState('')
@@ -77,14 +83,14 @@ export function GrantsTab() {
   const grantMutation = useMutation({
     mutationFn: () =>
       grantAdminLotteryDraws({
-        user_id: Number.parseInt(grantUserId, 10) || 0,
+        user_id: selectedUser?.id ?? 0,
         count: Number.parseInt(grantCount, 10) || 0,
         expire_days: Number.parseInt(grantExpireDays, 10) || 0,
         note: grantNote,
       }),
     onSuccess: () => {
       toast.success(t('Bonus draws granted'))
-      setGrantUserId('')
+      setSelectedUser(null)
       setGrantNote('')
     },
     onError: (err) => handleServerError(err, t('Failed to grant draws')),
@@ -197,12 +203,11 @@ export function GrantsTab() {
         </CardHeader>
         <CardContent className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
           <div className='space-y-1'>
-            <Label>{t('User ID')}</Label>
-            <Input
-              type='number'
-              min='1'
-              value={grantUserId}
-              onChange={(e) => setGrantUserId(e.target.value)}
+            <Label htmlFor='lottery-grant-user'>{t('User')}</Label>
+            <UserSearchPicker
+              id='lottery-grant-user'
+              value={selectedUser}
+              onChange={setSelectedUser}
             />
           </div>
           <div className='space-y-1'>
@@ -233,7 +238,7 @@ export function GrantsTab() {
           <div className='flex items-end'>
             <Button
               className='w-full'
-              disabled={grantMutation.isPending || !grantUserId}
+              disabled={grantMutation.isPending || !selectedUser}
               onClick={() => grantMutation.mutate()}
             >
               {t('Grant Draws')}

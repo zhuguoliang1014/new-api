@@ -160,8 +160,9 @@ func GrantBonusDrawsAdmin(userID, count, expireDays int, note, idempotencyKey st
 
 // SyncUserLotteryStateTx lazily resets daily_quota on a new period, grants the user's
 // qualifying daily draw based on yesterday's cash-equivalent consumption, and claims any
-// eligible active global batches.
-func SyncUserLotteryStateTx(tx *gorm.DB, userID int, cfg *LotteryConfig, nowUnix int64) (*LotteryUserQuota, int64, error) {
+// eligible active global batches. When fallbackCash is non-nil, it is used instead of
+// querying lottery_daily_consumptions (cold-start LOG_DB fallback computed outside the tx).
+func SyncUserLotteryStateTx(tx *gorm.DB, userID int, cfg *LotteryConfig, nowUnix int64, fallbackCash ...int64) (*LotteryUserQuota, int64, error) {
 	periodDate := LotteryPeriodDate(nowUnix)
 	prevDate, err := LotteryPrevPeriodDate(periodDate)
 	if err != nil {
@@ -194,12 +195,16 @@ func SyncUserLotteryStateTx(tx *gorm.DB, userID int, cfg *LotteryConfig, nowUnix
 	}
 
 	var yesterdayCash int64
-	var cons LotteryDailyConsumption
-	consErr := tx.Where("period_date = ? AND user_id = ?", prevDate, userID).First(&cons).Error
-	if consErr == nil {
-		yesterdayCash = max(cons.NetCashQuota, 0)
-	} else if !errors.Is(consErr, gorm.ErrRecordNotFound) {
-		return nil, 0, consErr
+	if len(fallbackCash) > 0 {
+		yesterdayCash = max(fallbackCash[0], 0)
+	} else {
+		var cons LotteryDailyConsumption
+		consErr := tx.Where("period_date = ? AND user_id = ?", prevDate, userID).First(&cons).Error
+		if consErr == nil {
+			yesterdayCash = max(cons.NetCashQuota, 0)
+		} else if !errors.Is(consErr, gorm.ErrRecordNotFound) {
+			return nil, 0, consErr
+		}
 	}
 
 	if !uq.DailyGranted {
@@ -331,9 +336,20 @@ func GetUserLotteryState(userID int) (*LotteryUserState, error) {
 	nowUnix := now.Unix()
 	openStatus, opensAtUnix, periodDate := GetLotteryOpenStatus(cfg, now)
 
+	// Precompute cold-start LOG_DB fallback outside the row-lock transaction.
+	var fallbackCash []int64
+	if prevDate, prevErr := LotteryPrevPeriodDate(periodDate); prevErr == nil {
+		fb, used, fbErr := resolveUserPeriodCashFallback(prevDate, userID)
+		if fbErr != nil {
+			common.SysError(common.LogText("lottery cold-start fallback failed (state): user=%d date=%s err=%s", userID, prevDate, fbErr.Error()))
+		} else if used {
+			fallbackCash = []int64{fb}
+		}
+	}
+
 	var state LotteryUserState
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		uq, yesterdayCash, err := SyncUserLotteryStateTx(tx, userID, cfg, nowUnix)
+		uq, yesterdayCash, err := SyncUserLotteryStateTx(tx, userID, cfg, nowUnix, fallbackCash...)
 		if err != nil {
 			return err
 		}
@@ -411,6 +427,19 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 		return nil, err
 	}
 
+	// Precompute cold-start LOG_DB fallback outside the row-lock transaction.
+	var fallbackCash []int64
+	if prevDate, prevErr := LotteryPrevPeriodDate(periodDate); prevErr == nil {
+		fb, used, fbErr := resolveUserPeriodCashFallback(prevDate, userID)
+		if fbErr != nil {
+			common.SysError(common.LogText("lottery cold-start fallback failed (draw): user=%d date=%s err=%s", userID, prevDate, fbErr.Error()))
+			return nil, common.NewMessage("Failed to load yesterday consumption, please try again")
+		}
+		if used {
+			fallbackCash = []int64{fb}
+		}
+	}
+
 	var result LotteryDrawResult
 	var wonGiftQuota bool
 
@@ -425,7 +454,7 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 			return common.NewMessage("Today's prize pool is not ready yet")
 		}
 
-		uq, yesterdayCash, err := SyncUserLotteryStateTx(tx, userID, cfg, nowUnix)
+		uq, yesterdayCash, err := SyncUserLotteryStateTx(tx, userID, cfg, nowUnix, fallbackCash...)
 		if err != nil {
 			return err
 		}

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -468,6 +470,256 @@ func TestLotteryReviewRegressions(t *testing.T) {
 	})
 	require.Len(t, planRes.Items, 1)
 	assert.Equal(t, goodPrize.ReleaseScheduleJSON, planRes.Items[0].ReleaseScheduleJSON)
+}
+
+func TestLotteryLogActualCostFallback(t *testing.T) {
+	mainDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	logDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+
+	mainSQL, err := mainDB.DB()
+	require.NoError(t, err)
+	mainSQL.SetMaxOpenConns(1)
+	logSQL, err := logDB.DB()
+	require.NoError(t, err)
+	logSQL.SetMaxOpenConns(1)
+
+	oldDB, oldLogDB, oldQPU := DB, LOG_DB, common.QuotaPerUnit
+	oldHupiEnabled, oldHupiPrice, oldPrice := setting.HupijiaoEnabled, setting.HupijiaoPrice, operation_setting.Price
+	DB = mainDB
+	LOG_DB = logDB
+	common.QuotaPerUnit = 500000
+	setting.HupijiaoEnabled = true
+	setting.HupijiaoPrice = 1.0
+	operation_setting.Price = 1.0
+	t.Cleanup(func() {
+		DB = oldDB
+		LOG_DB = oldLogDB
+		common.QuotaPerUnit = oldQPU
+		setting.HupijiaoEnabled = oldHupiEnabled
+		setting.HupijiaoPrice = oldHupiPrice
+		operation_setting.Price = oldPrice
+	})
+
+	require.NoError(t, mainDB.AutoMigrate(
+		&User{}, &SubscriptionPlan{}, &SubscriptionOrder{}, &UserSubscription{}, &LotteryDailyConsumption{},
+	))
+	require.NoError(t, logDB.AutoMigrate(&Log{}))
+
+	userA := User{Username: "alice", AffCode: "fb_a"}
+	userB := User{Username: "excluded_bot", AffCode: "fb_b"}
+	userC := User{Username: "admin_gifted", AffCode: "fb_c"}
+	require.NoError(t, mainDB.Create(&userA).Error)
+	require.NoError(t, mainDB.Create(&userB).Error)
+	require.NoError(t, mainDB.Create(&userC).Error)
+
+	plan := SubscriptionPlan{
+		Title:            "Starter",
+		PriceCNY:         30,
+		Currency:         "CNY",
+		TotalAmount:      usdQ(110),
+		DurationUnit:     "month",
+		DurationValue:    1,
+		QuotaResetPeriod: SubscriptionResetNever,
+		Enabled:          true,
+		BillingRatio:     common.GetPointer(1.0),
+	}
+	require.NoError(t, mainDB.Create(&plan).Error)
+
+	one := 1.0
+	paidSnap := plan
+	paidSnap.freezePurchaseUnitValue(PaymentProviderHupijiao, 30)
+	paidSnap.PurchaseBalanceUnitPrice = &one
+	paidSnapStr, err := encodeSubscriptionPlan(&paidSnap)
+	require.NoError(t, err)
+
+	order := SubscriptionOrder{
+		UserId:          userA.Id,
+		PlanId:          plan.Id,
+		Quantity:        1,
+		Money:           30,
+		TradeNo:         "fallback_order_1",
+		PaymentMethod:   PaymentMethodAlipay,
+		PaymentProvider: PaymentProviderHupijiao,
+		Status:          common.TopUpStatusSuccess,
+		CompleteTime:    1700000000,
+	}
+	require.NoError(t, mainDB.Create(&order).Error)
+
+	paidSub := UserSubscription{
+		UserId:              userA.Id,
+		PlanId:              plan.Id,
+		SubscriptionOrderId: order.Id,
+		PlanSnapshot:        paidSnapStr,
+		AmountTotal:         usdQ(110),
+		Status:              "active",
+		Source:              PaymentProviderHupijiao,
+	}
+	require.NoError(t, mainDB.Create(&paidSub).Error)
+
+	adminSub := UserSubscription{
+		UserId:      userC.Id,
+		PlanId:      plan.Id,
+		AmountTotal: usdQ(110),
+		Status:      "active",
+		Source:      "admin",
+	}
+	require.NoError(t, mainDB.Create(&adminSub).Error)
+
+	targetDate := "2026-12-30"
+	startUnix, _, err := lotteryPeriodBoundsUnix(targetDate)
+	require.NoError(t, err)
+	logTs := startUnix + 3600
+
+	// User A: $10 wallet + $110 paid subscription (¥30 / $110) => $40 cash-equivalent.
+	// User B (excluded): $100 wallet => ignored in pool sum.
+	// User C: $50 admin-bound subscription => $0 cash-equivalent.
+	logs := []Log{
+		{UserId: userA.Id, Type: LogTypeConsume, CreatedAt: logTs, Quota: int(usdQ(10)), Other: `{"billing_source":"wallet"}`},
+		{UserId: userA.Id, Type: LogTypeConsume, CreatedAt: logTs + 1, Quota: int(usdQ(110)), Other: `{"billing_source":"subscription","subscription_id":` + fmt.Sprintf("%d", paidSub.Id) + `,"subscription_total":` + fmt.Sprintf("%d", usdQ(110)) + `}`},
+		{UserId: userB.Id, Type: LogTypeConsume, CreatedAt: logTs + 2, Quota: int(usdQ(100)), Other: `{"billing_source":"wallet"}`},
+		{UserId: userC.Id, Type: LogTypeConsume, CreatedAt: logTs + 3, Quota: int(usdQ(50)), Other: `{"billing_source":"subscription","subscription_id":` + fmt.Sprintf("%d", adminSub.Id) + `,"subscription_total":` + fmt.Sprintf("%d", usdQ(110)) + `}`},
+	}
+	require.NoError(t, logDB.Create(&logs).Error)
+
+	sumQuota, err := SumPeriodNetCashConsumption(targetDate, []int{userB.Id})
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(40), sumQuota)
+
+	userACash, err := GetUserDailyCashConsumption(targetDate, userA.Id)
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(40), userACash)
+
+	userCCash, err := GetUserDailyCashConsumption(targetDate, userC.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), userCCash)
+
+	// Once lottery_daily_consumptions has any row for targetDate, fallback turns off.
+	require.NoError(t, mainDB.Create(&LotteryDailyConsumption{
+		PeriodDate:      targetDate,
+		UserID:          userA.Id,
+		WalletPaidQuota: usdQ(5),
+		NetCashQuota:    usdQ(5),
+	}).Error)
+
+	sumAfter, err := SumPeriodNetCashConsumption(targetDate, []int{userB.Id})
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(5), sumAfter)
+
+	userAAfter, err := GetUserDailyCashConsumption(targetDate, userA.Id)
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(5), userAAfter)
+
+	// Subtest 2: LogTypeRefund (wallet + paid subscription) subtracts from fallback,
+	// and refunds exceeding consumption floor at 0.
+	refundDate := "2026-12-29"
+	clearLotteryFallbackCache()
+	refundStart, _, err := lotteryPeriodBoundsUnix(refundDate)
+	require.NoError(t, err)
+	refundTs := refundStart + 3600
+
+	refundLogs := []Log{
+		// User A: $20 wallet consume - $6 wallet refund = $14 wallet net.
+		//         $110 paid sub consume - $55 paid sub refund = $55 paid sub net => $15 cash-equiv.
+		//         Total expected for User A = $29.
+		{UserId: userA.Id, Type: LogTypeConsume, CreatedAt: refundTs, Quota: int(usdQ(20)), Other: `{"billing_source":"wallet"}`},
+		{UserId: userA.Id, Type: LogTypeRefund, CreatedAt: refundTs + 1, Quota: int(usdQ(6)), Other: `{"billing_source":"wallet"}`},
+		{UserId: userA.Id, Type: LogTypeConsume, CreatedAt: refundTs + 2, Quota: int(usdQ(110)), Other: fmt.Sprintf(`{"billing_source":"subscription","subscription_id":%d,"subscription_total":%d}`, paidSub.Id, usdQ(110))},
+		{UserId: userA.Id, Type: LogTypeRefund, CreatedAt: refundTs + 3, Quota: int(usdQ(55)), Other: fmt.Sprintf(`{"billing_source":"subscription","subscription_id":%d,"subscription_total":%d}`, paidSub.Id, usdQ(110))},
+		// User C: $5 consume - $12 refund => floors at 0.
+		{UserId: userC.Id, Type: LogTypeConsume, CreatedAt: refundTs + 4, Quota: int(usdQ(5)), Other: `{"billing_source":"wallet"}`},
+		{UserId: userC.Id, Type: LogTypeRefund, CreatedAt: refundTs + 5, Quota: int(usdQ(12)), Other: `{"billing_source":"wallet"}`},
+	}
+	require.NoError(t, logDB.Create(&refundLogs).Error)
+
+	userARefundNet, err := GetUserDailyCashConsumption(refundDate, userA.Id)
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(29), userARefundNet)
+
+	userCRefundNet, err := GetUserDailyCashConsumption(refundDate, userC.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), userCRefundNet)
+
+	// Subtest 3: Epay subscription without PurchaseBalanceUnitPrice uses
+	// operation_setting.Price (2.0), NOT setting.HupijiaoPrice (1.0), even when HupijiaoEnabled is true.
+	setting.HupijiaoEnabled = true
+	setting.HupijiaoPrice = 1.0
+	operation_setting.Price = 2.0
+
+	epaySnap, err := encodeSubscriptionPlan(&SubscriptionPlan{
+		Title:            "LegacyEpay",
+		PriceCNY:         40,
+		Currency:         "CNY",
+		TotalAmount:      usdQ(100),
+		QuotaResetPeriod: SubscriptionResetNever,
+	})
+	require.NoError(t, err)
+	epayOrder := SubscriptionOrder{
+		UserId:          userA.Id,
+		PlanId:          plan.Id,
+		Quantity:        1,
+		Money:           40,
+		TradeNo:         "fallback_epay_order_1",
+		PaymentMethod:   PaymentMethodAlipay,
+		PaymentProvider: PaymentProviderEpay,
+		Status:          common.TopUpStatusSuccess,
+		CompleteTime:    1700000001,
+	}
+	require.NoError(t, mainDB.Create(&epayOrder).Error)
+	epaySub := UserSubscription{
+		UserId:              userA.Id,
+		PlanId:              plan.Id,
+		SubscriptionOrderId: epayOrder.Id,
+		PlanSnapshot:        epaySnap,
+		AmountTotal:         usdQ(100),
+		Status:              "active",
+		Source:              "order",
+	}
+	require.NoError(t, mainDB.Create(&epaySub).Error)
+
+	epayDate := "2026-12-28"
+	clearLotteryFallbackCache()
+	epayStart, _, err := lotteryPeriodBoundsUnix(epayDate)
+	require.NoError(t, err)
+	// $100 consumed * (¥40 / $100) / 2.0 (operation_setting.Price) = $20 cash-equivalent.
+	require.NoError(t, logDB.Create(&Log{
+		UserId:    userA.Id,
+		Type:      LogTypeConsume,
+		CreatedAt: epayStart + 100,
+		Quota:     int(usdQ(100)),
+		Other:     fmt.Sprintf(`{"billing_source":"subscription","subscription_id":%d,"subscription_total":%d}`, epaySub.Id, usdQ(100)),
+	}).Error)
+
+	epayCash, err := GetUserDailyCashConsumption(epayDate, userA.Id)
+	require.NoError(t, err)
+	assert.Equal(t, usdQ(20), epayCash)
+
+	// Subtest 4: resolveUserPeriodCashFallback caches historical date results and
+	// clearLotteryFallbackCache() invalidates the cache.
+	fbCash, used, err := resolveUserPeriodCashFallback(epayDate, userA.Id)
+	require.NoError(t, err)
+	assert.True(t, used)
+	assert.Equal(t, usdQ(20), fbCash)
+
+	require.NoError(t, mainDB.Create(&LotteryDailyConsumption{
+		PeriodDate:      epayDate,
+		UserID:          userA.Id,
+		WalletPaidQuota: usdQ(7),
+		NetCashQuota:    usdQ(7),
+	}).Error)
+
+	// Still cached until cleared.
+	fbCached, usedCached, err := resolveUserPeriodCashFallback(epayDate, userA.Id)
+	require.NoError(t, err)
+	assert.True(t, usedCached)
+	assert.Equal(t, usdQ(20), fbCached)
+
+	clearLotteryFallbackCache()
+	fbFresh, usedFresh, err := resolveUserPeriodCashFallback(epayDate, userA.Id)
+	require.NoError(t, err)
+	assert.False(t, usedFresh)
+	assert.Equal(t, int64(0), fbFresh)
 }
 
 func TestLotteryPrizeValidationSafeguard(t *testing.T) {

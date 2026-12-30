@@ -149,7 +149,8 @@ export async function simulateAdminLotteryPool(payload: {
 }
 
 export async function grantAdminLotteryDraws(payload: {
-  user_id: number
+  user_id?: number
+  username?: string
   count: number
   expire_days: number
   note: string
