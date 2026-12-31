@@ -29,7 +29,11 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { executeLotteryDraw, getLotteryMe, getLotteryPoolToday } from './api'
 import { DrawBoard } from './components/draw-board'
-import type { LotteryDrawRecord, LotteryMeResponse } from './types'
+import type {
+  LotteryDrawRecord,
+  LotteryMeResponse,
+  LotteryPoolTodayResponse,
+} from './types'
 
 export function DailyLottery() {
   const { t } = useTranslation()
@@ -88,6 +92,10 @@ export function DailyLottery() {
         ['lottery', 'me', userId],
         (me) => {
           if (!me || me.state.period_date !== res.record.period_date) return me
+          const isDynamicWin =
+            res.record.won && res.record.prize_category === 'DYNAMIC'
+          const isFixedWin =
+            res.record.won && res.record.prize_category !== 'DYNAMIC'
           return {
             ...me,
             state: {
@@ -96,10 +104,41 @@ export function DailyLottery() {
               bonus_quota: res.bonus_quota,
               effective_win_rate: res.next_effective_win_rate,
               drawn_count_today: res.record.draw_seq,
+              dynamic_wins_today:
+                me.state.dynamic_wins_today + (isDynamicWin ? 1 : 0),
+              fixed_wins_today:
+                (me.state.fixed_wins_today ?? 0) + (isFixedWin ? 1 : 0),
+              wins_today:
+                (me.state.wins_today ?? me.state.dynamic_wins_today) +
+                (res.record.won ? 1 : 0),
+              miss_streak_today: res.record.won
+                ? 0
+                : (me.state.miss_streak_today ?? 0) + 1,
             },
           }
         }
       )
+      if (res.record.won && res.record.pool_item_id > 0) {
+        queryClient.setQueryData<LotteryPoolTodayResponse>(
+          ['lottery', 'pool', 'today'],
+          (pool) => {
+            if (!pool || pool.period_date !== res.record.period_date) {
+              return pool
+            }
+            const dec = (items: LotteryPoolTodayResponse['dynamic_prizes']) =>
+              items.map((item) =>
+                item.id === res.record.pool_item_id
+                  ? { ...item, remain_qty: Math.max(0, item.remain_qty - 1) }
+                  : item
+              )
+            return {
+              ...pool,
+              dynamic_prizes: dec(pool.dynamic_prizes),
+              fixed_prizes: dec(pool.fixed_prizes),
+            }
+          }
+        )
+      }
       setLastResult(res.record)
     },
     onSettled: async () => {
@@ -142,6 +181,9 @@ export function DailyLottery() {
           if (submitting.current) return
           submitting.current = true
           drawMutation.mutate()
+        }}
+        onOpenReached={() => {
+          void queryClient.invalidateQueries({ queryKey: ['lottery'] })
         }}
         recentWinners={meQuery.data.recent_winners ?? []}
       />

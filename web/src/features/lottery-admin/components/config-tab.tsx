@@ -60,6 +60,7 @@ import {
 import {
   previewDrawRate,
   previewDailyWinRate,
+  previewTierFloor,
 } from '@/features/lottery/lib/lottery-odds'
 import type { LotteryVisibility } from '@/features/lottery/types'
 import { useStatus } from '@/hooks/use-status'
@@ -207,7 +208,10 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
       | 'base_win_rate'
       | 'tier_bonus_step'
       | 'max_win_rate'
+      | 'min_win_rate_ratio'
       | 'draw_count_bonus_step'
+      | 'fixed_win_decay_step'
+      | 'dynamic_win_decay_step'
       | 'pool_ratio',
     label: string
   ) => (
@@ -300,8 +304,25 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
                   {rateField('tier_bonus_step', t('Tier Bonus Step (%)'))}
                   {rateField(
                     'draw_count_bonus_step',
-                    t('Per-Draw Bonus Step (%)')
+                    t('Miss Streak Bonus Step (%)')
                   )}
+                  {rateField('fixed_win_decay_step', t('Fixed Win Decay (%)'))}
+                  {rateField(
+                    'dynamic_win_decay_step',
+                    t('Dynamic Win Decay (%)')
+                  )}
+                  {rateField(
+                    'min_win_rate_ratio',
+                    t('Min Win Rate Floor (% of Tier)')
+                  )}
+                  <NumberField
+                    label={t('Daily Win Limit / User (0 = Unlimited)')}
+                    max={100}
+                    value={draft.daily_win_limit}
+                    onChange={(value) =>
+                      setDraft({ ...draft, daily_win_limit: value })
+                    }
+                  />
                 </CardContent>
               </Card>
               <OddsPreview
@@ -680,54 +701,102 @@ interface PreviewProps {
   unit: number
   locale: string | undefined
 }
+type OddsPreviewMode =
+  | 'daily'
+  | 1
+  | 2
+  | 3
+  | 5
+  | 10
+  | 'after_1_fixed'
+  | 'after_2_fixed'
+  | 'after_1_dynamic'
+
 function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
   const { t } = useTranslation()
   const { draft, unit, locale, sorted } = props
-  const [drawNumber, setDrawNumber] = useState<number | null>(1)
+  const [mode, setMode] = useState<OddsPreviewMode>(1)
   const percent = (value: number) => formatLotteryPercent(value, locale)
   const usd = (quota: number) => formatLotteryUSD(quota, unit, locale)
+  const isPostWin =
+    mode === 'after_1_fixed' ||
+    mode === 'after_2_fixed' ||
+    mode === 'after_1_dynamic'
+  const showFloor =
+    draft.fixed_win_decay_step > 0 || draft.dynamic_win_decay_step > 0
+  let description = t('These odds apply when an eligible prize is in stock.')
+  if (mode === 'daily') {
+    description = t(
+      'Chance of at least one win with daily draws only, assuming eligible prizes stay in stock.'
+    )
+  } else if (isPostWin) {
+    description = t(
+      'After a win, the miss streak resets and win decay applies down to the tier floor.'
+    )
+  }
+  const winButtons: { value: OddsPreviewMode; label: string }[] = [
+    { value: 'after_1_fixed', label: t('After 1 fixed win') },
+    { value: 'after_2_fixed', label: t('After 2 fixed wins') },
+    { value: 'after_1_dynamic', label: t('After 1 dynamic win') },
+  ]
   return (
     <Card className='border-teal-500/25 bg-linear-to-br from-teal-500/7 to-transparent'>
       <CardHeader>
         <CardTitle>{t('Win rate preview')}</CardTitle>
-        <CardDescription>
-          {drawNumber === null
-            ? t(
-                'Chance of at least one win with daily draws only, assuming eligible prizes stay in stock.'
-              )
-            : t('These odds apply when an eligible prize is in stock.')}
-        </CardDescription>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className='space-y-4'>
         <div className='flex flex-wrap gap-1.5'>
           <Button
             size='sm'
-            variant={drawNumber === null ? 'default' : 'outline'}
+            variant={mode === 'daily' ? 'default' : 'outline'}
             type='button'
-            aria-pressed={drawNumber === null}
-            onClick={() => setDrawNumber(null)}
+            aria-pressed={mode === 'daily'}
+            onClick={() => setMode('daily')}
           >
             {t('At least one win')}
           </Button>
-          {[1, 2, 3, 5, 10].map((n) => (
+          {([1, 2, 3, 5, 10] as const).map((n) => (
             <Button
               size='sm'
-              variant={n === drawNumber ? 'default' : 'outline'}
+              variant={n === mode ? 'default' : 'outline'}
               type='button'
               key={n}
-              aria-pressed={n === drawNumber}
-              onClick={() => setDrawNumber(n)}
+              aria-pressed={n === mode}
+              onClick={() => setMode(n)}
             >
               {t('Draw #{{n}}', { n })}
             </Button>
           ))}
         </div>
+        <div className='flex flex-wrap gap-1.5'>
+          {winButtons.map((btn) => (
+            <Button
+              size='sm'
+              variant={mode === btn.value ? 'default' : 'outline'}
+              type='button'
+              key={btn.value}
+              aria-pressed={mode === btn.value}
+              onClick={() => setMode(btn.value)}
+            >
+              {btn.label}
+            </Button>
+          ))}
+        </div>
         <div className='space-y-3' aria-live='polite'>
           {sorted.map((row, index) => {
-            const rate =
-              drawNumber === null
-                ? previewDailyWinRate(draft, index, row.daily_draws)
-                : previewDrawRate(draft, index, drawNumber)
+            let rate = 0
+            if (mode === 'daily') {
+              rate = previewDailyWinRate(draft, index, row.daily_draws)
+            } else if (mode === 'after_1_fixed') {
+              rate = previewDrawRate(draft, index, 1, { fixedWins: 1 })
+            } else if (mode === 'after_2_fixed') {
+              rate = previewDrawRate(draft, index, 1, { fixedWins: 2 })
+            } else if (mode === 'after_1_dynamic') {
+              rate = previewDrawRate(draft, index, 1, { dynamicWins: 1 })
+            } else {
+              rate = previewDrawRate(draft, index, mode)
+            }
             return (
               <div
                 className='grid grid-cols-[minmax(5.5rem,1fr)_1.7fr_auto] items-center gap-3'
@@ -740,6 +809,9 @@ function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
                   <span className='text-muted-foreground block text-xs tabular-nums'>
                     {usd(row.min_cash_quota)} ·{' '}
                     {t('{{count}} draws', { count: row.daily_draws })}
+                    {showFloor
+                      ? ` · ${t('Floor {{rate}}', { rate: percent(previewTierFloor(draft, index)) })}`
+                      : ''}
                   </span>
                 </span>
                 <div className='h-2.5 overflow-hidden rounded-full bg-teal-500/10'>
@@ -749,7 +821,7 @@ function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
                   />
                 </div>
                 <strong className='min-w-14 text-right tabular-nums'>
-                  {drawNumber === null && row.daily_draws === 0
+                  {mode === 'daily' && row.daily_draws === 0
                     ? '—'
                     : percent(rate)}
                 </strong>

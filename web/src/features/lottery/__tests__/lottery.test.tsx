@@ -26,12 +26,26 @@ import i18n from '@/i18n/config'
 import { toIntlLocale } from '@/i18n/languages'
 import zhCN from '@/i18n/locales/zh.json'
 
-import { getLotteryWinnings } from '../api'
+import {
+  executeLotteryDraw,
+  getLotteryMe,
+  getLotteryPoolToday,
+  getLotteryWinnings,
+} from '../api'
+import { DailyLottery } from '../index'
 import { DrawBoard } from '../components/draw-board'
 import { formatLotteryPercent } from '../lib/lottery-format'
 import type { LotteryPoolTodayResponse, LotteryUserState } from '../types'
 
-vi.mock('../api', () => ({ getLotteryWinnings: vi.fn() }))
+vi.mock('../api', () => ({
+  getLotteryWinnings: vi.fn(),
+  getLotteryPoolToday: vi.fn(),
+  getLotteryMe: vi.fn(),
+  executeLotteryDraw: vi.fn(),
+}))
+vi.mock('@/hooks/use-status', () => ({
+  useStatus: () => ({ status: { quota_per_unit: 500000 } }),
+}))
 
 const baseState: LotteryUserState = {
   period_date: '2026-12-31',
@@ -452,6 +466,11 @@ describe('Draw eligibility guard', () => {
       pending: false,
       label: 'Settling Pool',
     },
+    {
+      state: { ...baseState, daily_win_limit: 2, wins_today: 2 },
+      pending: false,
+      label: 'Daily win limit reached',
+    },
   ])(
     'prevents extra requests while showing $label',
     async ({ state, pending, label }) => {
@@ -473,6 +492,147 @@ describe('Draw eligibility guard', () => {
       expect(onDraw).not.toHaveBeenCalled()
     }
   )
+
+  it('triggers onOpenReached once when the waiting countdown reaches zero', () => {
+    vi.useFakeTimers()
+    try {
+      const nowSec = 1800000000
+      vi.setSystemTime(nowSec * 1000)
+      const onOpenReached = vi.fn()
+      render(
+        <I18nextProvider i18n={i18n}>
+          <DrawBoard
+            pool={{
+              ...basePool,
+              open_status: 'waiting_open',
+              opens_at_unix: nowSec + 2,
+            }}
+            state={baseState}
+            isDrawing={false}
+            lastResult={null}
+            onDraw={vi.fn()}
+            onOpenReached={onOpenReached}
+          />
+        </I18nextProvider>
+      )
+      expect(onOpenReached).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(2500)
+      })
+      expect(onOpenReached).toHaveBeenCalledTimes(1)
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      expect(onOpenReached).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('optimistically updates dynamic win count and prize stock on winning a dynamic prize', async () => {
+    const user = userEvent.setup()
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList)
+    const dynamicPool: LotteryPoolTodayResponse = {
+      ...basePool,
+      has_dynamic_prizes: true,
+      dynamic_prizes: [
+        {
+          id: 99,
+          category: 'DYNAMIC',
+          prize_type: 'SUBSCRIPTION',
+          sku_code: 'dyn_plan',
+          name: 'Pro Monthly',
+          face_value_quota: 0,
+          total_qty: 1,
+          remain_qty: 1,
+          is_highlight: true,
+        },
+      ],
+      fixed_prizes: [],
+    }
+    vi.mocked(getLotteryPoolToday)
+      .mockResolvedValueOnce(dynamicPool)
+      .mockImplementationOnce(() => new Promise(() => {}))
+    vi.mocked(getLotteryMe)
+      .mockResolvedValueOnce({
+        state: {
+          ...baseState,
+          dynamic_wins_today: 0,
+          dynamic_win_limit_daily: 1,
+        },
+        my_records: [],
+        recent_winners: [],
+      })
+      .mockImplementationOnce(() => new Promise(() => {}))
+    vi.mocked(executeLotteryDraw).mockResolvedValue({
+      record: {
+        id: 1,
+        period_date: dynamicPool.period_date,
+        user_id: 1,
+        username: 'alice',
+        draw_seq: 1,
+        idempotency_key: 'k1',
+        bucket_used: 'daily',
+        bonus_bucket_id: 0,
+        tier_name: 'T1',
+        tier_index: 0,
+        yesterday_cash_quota: 25 * 500000,
+        effective_win_rate: 0.3,
+        won: true,
+        pool_item_id: 99,
+        prize_category: 'DYNAMIC',
+        prize_type: 'SUBSCRIPTION',
+        prize_name: 'Pro Monthly',
+        face_value_quota: 0,
+        cost_value_quota: 10 * 500000,
+        plan_id: 1,
+        fulfillment_ref: 'subscription:1',
+        created_at: 1800000000,
+      },
+      daily_quota: 0,
+      bonus_quota: 2,
+      next_effective_win_rate: 0.15,
+    })
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <I18nextProvider i18n={i18n}>
+            <DailyLottery />
+          </I18nextProvider>
+        </QueryClientProvider>
+      )
+      await user.click(await screen.findByRole('button', { name: 'Draw Now' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(/Pro Monthly/)).toBeInTheDocument()
+      const cachedPool = client.getQueryData<LotteryPoolTodayResponse>([
+        'lottery',
+        'pool',
+        'today',
+      ])
+      expect(cachedPool?.dynamic_prizes[0].remain_qty).toBe(0)
+      const cachedMe = client.getQueryData<{ state: LotteryUserState }>([
+        'lottery',
+        'me',
+        undefined,
+      ])
+      expect(cachedMe?.state.dynamic_wins_today).toBe(1)
+      expect(cachedMe?.state.wins_today).toBe(1)
+      expect(cachedMe?.state.miss_streak_today).toBe(0)
+      expect(
+        within(dialog).queryByRole('button', { name: 'Draw again' })
+      ).not.toBeInTheDocument()
+    } finally {
+      matchMedia.mockRestore()
+    }
+  })
 })
 
 describe('Lottery number formats', () => {

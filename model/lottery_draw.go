@@ -243,6 +243,8 @@ func SyncUserLotteryStateTx(tx *gorm.DB, userID int, cfg *LotteryConfig, nowUnix
 		uq.DailyGranted = false
 		uq.DailyDrawnCount = 0
 		uq.DailyDynamicWin = 0
+		uq.DailyFixedWin = 0
+		uq.DailyMissStreak = 0
 		changed = true
 	}
 
@@ -371,7 +373,11 @@ type LotteryUserState struct {
 	NearestBonusExpiry   int64               `json:"nearest_bonus_expiry"` // 0 = never expires or none
 	DrawnCountToday      int                 `json:"drawn_count_today"`
 	DynamicWinsToday     int                 `json:"dynamic_wins_today"`
+	FixedWinsToday       int                 `json:"fixed_wins_today"`
+	WinsToday            int                 `json:"wins_today"`
+	MissStreakToday      int                 `json:"miss_streak_today"`
 	DynamicWinLimitDaily int                 `json:"dynamic_win_limit_daily"`
+	DailyWinLimit        int                 `json:"daily_win_limit"`
 	EffectiveWinRate     float64             `json:"effective_win_rate"`
 	OpenStatus           string              `json:"open_status"`
 	OpensAtUnix          int64               `json:"opens_at_unix"`
@@ -405,6 +411,9 @@ func GetUserLotteryState(userID int) (*LotteryUserState, error) {
 		if err != nil {
 			return err
 		}
+		if cfg.DailyWinLimit > 0 && uq.DailyFixedWin+uq.DailyDynamicWin >= cfg.DailyWinLimit {
+			return common.NewMessage("Daily win limit reached")
+		}
 		var buckets []LotteryBonusBucket
 		if err := tx.Where("user_id = ? AND remaining > 0 AND (expires_at = 0 OR expires_at > ?)", userID, nowUnix).
 			Order("CASE WHEN expires_at = 0 THEN 1 ELSE 0 END ASC, expires_at ASC, id ASC").
@@ -434,8 +443,12 @@ func GetUserLotteryState(userID int) (*LotteryUserState, error) {
 			NearestBonusExpiry:   nearestExpiry,
 			DrawnCountToday:      uq.DailyDrawnCount,
 			DynamicWinsToday:     uq.DailyDynamicWin,
+			FixedWinsToday:       uq.DailyFixedWin,
+			WinsToday:            uq.DailyFixedWin + uq.DailyDynamicWin,
+			MissStreakToday:      uq.DailyMissStreak,
 			DynamicWinLimitDaily: cfg.DynamicWinLimitDaily,
-			EffectiveWinRate:     ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyDrawnCount),
+			DailyWinLimit:        cfg.DailyWinLimit,
+			EffectiveWinRate:     ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyMissStreak, uq.DailyFixedWin, uq.DailyDynamicWin),
 			OpenStatus:           openStatus,
 			OpensAtUnix:          opensAtUnix,
 			Tiers:                tiers,
@@ -510,6 +523,9 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 		if err != nil {
 			return err
 		}
+		if cfg.DailyWinLimit > 0 && uq.DailyFixedWin+uq.DailyDynamicWin >= cfg.DailyWinLimit {
+			return common.NewMessage("Daily win limit reached")
+		}
 
 		// Consume daily_quota first, then earliest-expiring bonus bucket.
 		bucketUsed := ""
@@ -544,7 +560,7 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 
 		tierName, tierIdx, _, _, _ := EvaluateUserTier(cfg.Tiers(), yesterdayCash)
 		effectiveTierIdx := max(tierIdx, 0)
-		winRate := ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyDrawnCount)
+		winRate := ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyMissStreak, uq.DailyFixedWin, uq.DailyDynamicWin)
 
 		drawSeq := uq.DailyDrawnCount + 1
 		idemKey := fmt.Sprintf("lottery_%s_%d_%d", periodDate, userID, drawSeq)
@@ -653,6 +669,15 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 			}
 		}
 
+		if record.Won {
+			uq.DailyMissStreak = 0
+			if record.PrizeCategory != LotteryPrizeCategoryDynamic {
+				uq.DailyFixedWin++
+			}
+		} else {
+			uq.DailyMissStreak++
+		}
+
 		uq.DailyDrawnCount = drawSeq
 		uq.UpdatedAt = nowUnix
 		if err := tx.Save(&uq).Error; err != nil {
@@ -676,7 +701,7 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 			Record:     record,
 			DailyQuota: uq.DailyQuota,
 			BonusQuota: bonusRemain,
-			NextRate:   ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyDrawnCount),
+			NextRate:   ComputeEffectiveWinRate(cfg, effectiveTierIdx, uq.DailyMissStreak, uq.DailyFixedWin, uq.DailyDynamicWin),
 		}
 		return nil
 	})

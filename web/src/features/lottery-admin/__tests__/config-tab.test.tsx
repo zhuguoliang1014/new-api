@@ -25,6 +25,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   previewDailyWinRate,
   previewDrawRate,
+  previewTierFloor,
 } from '@/features/lottery/lib/lottery-odds'
 import i18n from '@/i18n/config'
 
@@ -52,9 +53,13 @@ const rules: LotteryConfigView = {
   effective_mode: 'REMAINING_STOCK',
   base_win_rate: 0.1,
   max_win_rate: 0.2,
+  min_win_rate_ratio: 0.5,
   tier_bonus_step: 0.05,
   draw_count_bonus_step: 0.03,
+  fixed_win_decay_step: 0,
+  dynamic_win_decay_step: 0,
   dynamic_win_limit_daily: 1,
+  daily_win_limit: 0,
   tiers: [
     { name: 'First', min_cash_quota: 20 * 500000, daily_draws: 1 },
     { name: 'Second', min_cash_quota: 50 * 500000, daily_draws: 2 },
@@ -143,5 +148,65 @@ describe('Lottery configuration previews', () => {
     await user.type(cash, '5000')
     expect(screen.getByText('$180')).toBeInTheDocument()
     expect(saveAdminLotteryConfig).not.toHaveBeenCalled()
+  })
+  it('previews tier-relative floors and saves win decay and daily win limit settings', async () => {
+    const decayRules: LotteryConfigView = {
+      ...rules,
+      base_win_rate: 0.3,
+      max_win_rate: 0.7,
+      tier_bonus_step: 0.05,
+      min_win_rate_ratio: 0.5,
+      fixed_win_decay_step: 0.1,
+      dynamic_win_decay_step: 0.25,
+    }
+    expect(previewTierFloor(decayRules, 0)).toBeCloseTo(0.15)
+    expect(previewTierFloor(decayRules, 1)).toBeCloseTo(0.175)
+    expect(
+      previewDrawRate(decayRules, 0, 1, { fixedWins: 1 })
+    ).toBeCloseTo(0.2)
+    expect(
+      previewDrawRate(decayRules, 1, 1, { dynamicWins: 1 })
+    ).toBeCloseTo(0.175)
+    expect(
+      previewDrawRate(
+        { ...decayRules, daily_win_limit: 1 },
+        0,
+        1,
+        { fixedWins: 1 }
+      )
+    ).toBe(0)
+
+    vi.mocked(getAdminLotteryConfig).mockResolvedValue({
+      config: decayRules,
+      balance_unit_price: 1,
+    })
+    const user = renderConfig()
+    await user.click(
+      await screen.findByRole('button', { name: 'After 1 fixed win' })
+    )
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.getByText('25%')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'After 1 dynamic win' })
+    )
+    expect(screen.getByText('15%')).toBeInTheDocument()
+    expect(screen.getByText('17.5%')).toBeInTheDocument()
+
+    const floorInput = screen.getByLabelText('Min Win Rate Floor (% of Tier)')
+    await user.clear(floorInput)
+    await user.type(floorInput, '40')
+    const limitInput = screen.getByLabelText(
+      'Daily Win Limit / User (0 = Unlimited)'
+    )
+    await user.clear(limitInput)
+    await user.type(limitInput, '3')
+    await user.click(screen.getByRole('button', { name: 'Save Configuration' }))
+    await waitFor(() =>
+      expect(saveAdminLotteryConfig).toHaveBeenCalledWith({
+        ...decayRules,
+        min_win_rate_ratio: 0.4,
+        daily_win_limit: 3,
+      })
+    )
   })
 })

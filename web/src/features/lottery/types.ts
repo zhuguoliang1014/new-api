@@ -60,8 +60,12 @@ export interface LotteryPoolTodayResponse {
   base_win_rate: number
   tier_bonus_step: number
   max_win_rate: number
+  min_win_rate_ratio?: number
   draw_count_bonus_step: number
+  fixed_win_decay_step?: number
+  dynamic_win_decay_step?: number
   dynamic_win_limit_daily: number
+  daily_win_limit?: number
   gift_expire_days: number
   tiers: LotteryTierConfig[]
   visibility: LotteryVisibility
@@ -80,7 +84,11 @@ export interface LotteryUserState {
   nearest_bonus_expiry: number
   drawn_count_today: number
   dynamic_wins_today: number
+  fixed_wins_today?: number
+  wins_today?: number
+  miss_streak_today?: number
   dynamic_win_limit_daily: number
+  daily_win_limit?: number
   effective_win_rate: number
   open_status: LotteryOpenStatus
   opens_at_unix: number

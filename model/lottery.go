@@ -116,8 +116,12 @@ type LotteryConfig struct {
 	BaseWinRate          float64 `json:"base_win_rate" gorm:"not null"`
 	TierBonusStep        float64 `json:"tier_bonus_step" gorm:"not null"`
 	MaxWinRate           float64 `json:"max_win_rate" gorm:"not null"`
+	MinWinRateRatio      float64 `json:"min_win_rate_ratio" gorm:"not null;default:0.5"`
 	DrawCountBonusStep   float64 `json:"draw_count_bonus_step" gorm:"not null"`
+	FixedWinDecayStep    float64 `json:"fixed_win_decay_step" gorm:"not null;default:0.1"`
+	DynamicWinDecayStep  float64 `json:"dynamic_win_decay_step" gorm:"not null;default:0.25"`
 	DynamicWinLimitDaily int     `json:"dynamic_win_limit_daily" gorm:"not null"`
+	DailyWinLimit        int     `json:"daily_win_limit" gorm:"not null;default:0"`
 	TiersJSON            string  `json:"-" gorm:"type:text"`
 	OrderBonusRulesJSON  string  `json:"-" gorm:"type:text"`
 	UpdatedAt            int64   `json:"updated_at" gorm:"not null;default:0"`
@@ -139,8 +143,12 @@ type LotteryConfigView struct {
 	BaseWinRate          float64                `json:"base_win_rate"`
 	TierBonusStep        float64                `json:"tier_bonus_step"`
 	MaxWinRate           float64                `json:"max_win_rate"`
+	MinWinRateRatio      float64                `json:"min_win_rate_ratio"`
 	DrawCountBonusStep   float64                `json:"draw_count_bonus_step"`
+	FixedWinDecayStep    float64                `json:"fixed_win_decay_step"`
+	DynamicWinDecayStep  float64                `json:"dynamic_win_decay_step"`
 	DynamicWinLimitDaily int                    `json:"dynamic_win_limit_daily"`
+	DailyWinLimit        int                    `json:"daily_win_limit"`
 	Tiers                []LotteryTierConfig    `json:"tiers"`
 	OrderBonusRules      LotteryOrderBonusRules `json:"order_bonus_rules"`
 	UpdatedAt            int64                  `json:"updated_at"`
@@ -232,6 +240,8 @@ type LotteryUserQuota struct {
 	DailyGranted    bool   `json:"daily_granted" gorm:"not null"`
 	DailyDrawnCount int    `json:"daily_drawn_count" gorm:"not null;default:0"`
 	DailyDynamicWin int    `json:"daily_dynamic_wins" gorm:"not null;default:0"`
+	DailyFixedWin   int    `json:"daily_fixed_wins" gorm:"not null;default:0"`
+	DailyMissStreak int    `json:"daily_miss_streak" gorm:"not null;default:0"`
 	UpdatedAt       int64  `json:"updated_at" gorm:"not null;default:0"`
 }
 
@@ -337,8 +347,12 @@ func defaultLotteryConfig() LotteryConfig {
 		BaseWinRate:          0.30,
 		TierBonusStep:        0.05,
 		MaxWinRate:           0.70,
+		MinWinRateRatio:      0.5,
 		DrawCountBonusStep:   0.0,
+		FixedWinDecayStep:    0.10,
+		DynamicWinDecayStep:  0.25,
 		DynamicWinLimitDaily: 1,
+		DailyWinLimit:        0,
 		TiersJSON:            string(tiersJSON),
 		OrderBonusRulesJSON:  string(bonusJSON),
 	}
@@ -371,8 +385,26 @@ func normalizeLotteryConfig(cfg *LotteryConfig) {
 		b, _ := common.Marshal(LotteryOrderBonusRules{})
 		cfg.OrderBonusRulesJSON = string(b)
 	}
+	if math.IsNaN(cfg.MinWinRateRatio) || math.IsInf(cfg.MinWinRateRatio, 0) || cfg.MinWinRateRatio < 0 {
+		cfg.MinWinRateRatio = 0
+	} else if cfg.MinWinRateRatio > 1 {
+		cfg.MinWinRateRatio = 1
+	}
+	if math.IsNaN(cfg.FixedWinDecayStep) || math.IsInf(cfg.FixedWinDecayStep, 0) || cfg.FixedWinDecayStep < 0 {
+		cfg.FixedWinDecayStep = 0
+	} else if cfg.FixedWinDecayStep > 1 {
+		cfg.FixedWinDecayStep = 1
+	}
+	if math.IsNaN(cfg.DynamicWinDecayStep) || math.IsInf(cfg.DynamicWinDecayStep, 0) || cfg.DynamicWinDecayStep < 0 {
+		cfg.DynamicWinDecayStep = 0
+	} else if cfg.DynamicWinDecayStep > 1 {
+		cfg.DynamicWinDecayStep = 1
+	}
 	if cfg.DynamicWinLimitDaily < 0 {
 		cfg.DynamicWinLimitDaily = 0
+	}
+	if cfg.DailyWinLimit < 0 {
+		cfg.DailyWinLimit = 0
 	}
 }
 
@@ -485,8 +517,12 @@ func (c *LotteryConfig) ToView() LotteryConfigView {
 		BaseWinRate:          c.BaseWinRate,
 		TierBonusStep:        c.TierBonusStep,
 		MaxWinRate:           c.MaxWinRate,
+		MinWinRateRatio:      c.MinWinRateRatio,
 		DrawCountBonusStep:   c.DrawCountBonusStep,
+		FixedWinDecayStep:    c.FixedWinDecayStep,
+		DynamicWinDecayStep:  c.DynamicWinDecayStep,
 		DynamicWinLimitDaily: c.DynamicWinLimitDaily,
+		DailyWinLimit:        c.DailyWinLimit,
 		Tiers:                c.Tiers(),
 		OrderBonusRules:      c.OrderBonusRules(),
 		UpdatedAt:            c.UpdatedAt,
@@ -523,11 +559,23 @@ func SaveLotteryConfig(view LotteryConfigView, updatedBy int) (*LotteryConfig, e
 	if math.IsNaN(view.MaxWinRate) || math.IsInf(view.MaxWinRate, 0) || view.MaxWinRate < 0 || view.MaxWinRate > 1 || view.MaxWinRate < view.BaseWinRate {
 		return nil, common.NewMessage("Maximum win rate must be between base win rate and 1")
 	}
+	if math.IsNaN(view.MinWinRateRatio) || math.IsInf(view.MinWinRateRatio, 0) || view.MinWinRateRatio < 0 || view.MinWinRateRatio > 1 {
+		return nil, common.NewMessage("Minimum win rate ratio must be between 0 and 1")
+	}
 	if math.IsNaN(view.DrawCountBonusStep) || math.IsInf(view.DrawCountBonusStep, 0) || view.DrawCountBonusStep < 0 || view.DrawCountBonusStep > 1 {
 		return nil, common.NewMessage("Draw count bonus step must be between 0 and 1")
 	}
+	if math.IsNaN(view.FixedWinDecayStep) || math.IsInf(view.FixedWinDecayStep, 0) || view.FixedWinDecayStep < 0 || view.FixedWinDecayStep > 1 {
+		return nil, common.NewMessage("Win decay step must be between 0 and 1")
+	}
+	if math.IsNaN(view.DynamicWinDecayStep) || math.IsInf(view.DynamicWinDecayStep, 0) || view.DynamicWinDecayStep < 0 || view.DynamicWinDecayStep > 1 {
+		return nil, common.NewMessage("Win decay step must be between 0 and 1")
+	}
 	if view.DynamicWinLimitDaily < 0 || view.DynamicWinLimitDaily > 100 {
 		return nil, common.NewMessage("Daily dynamic win limit must be between 0 and 100")
+	}
+	if view.DailyWinLimit < 0 || view.DailyWinLimit > 100 {
+		return nil, common.NewMessage("Daily win limit must be between 0 and 100")
 	}
 	if view.EffectiveMode != LotteryEffectiveNextDay && view.EffectiveMode != LotteryEffectiveRemainingStock {
 		view.EffectiveMode = LotteryEffectiveNextDay
@@ -600,8 +648,12 @@ func SaveLotteryConfig(view LotteryConfigView, updatedBy int) (*LotteryConfig, e
 		BaseWinRate:          view.BaseWinRate,
 		TierBonusStep:        view.TierBonusStep,
 		MaxWinRate:           view.MaxWinRate,
+		MinWinRateRatio:      view.MinWinRateRatio,
 		DrawCountBonusStep:   view.DrawCountBonusStep,
+		FixedWinDecayStep:    view.FixedWinDecayStep,
+		DynamicWinDecayStep:  view.DynamicWinDecayStep,
 		DynamicWinLimitDaily: view.DynamicWinLimitDaily,
+		DailyWinLimit:        view.DailyWinLimit,
 		TiersJSON:            string(tiersJSON),
 		OrderBonusRulesJSON:  string(bonusJSON),
 		UpdatedAt:            now,
@@ -742,16 +794,45 @@ func EvaluateUserTier(tiers []LotteryTierConfig, netCashQuota int64) (name strin
 	return name, index, dailyDraws, nextMinQuota, nextTierName
 }
 
-// ComputeEffectiveWinRate computes Step 1 win probability within [0, max_win_rate].
-func ComputeEffectiveWinRate(cfg *LotteryConfig, tierIndex int, drawnCountToday int) float64 {
+// ComputeEffectiveWinRate computes Step 1 win probability within [tierFloor, max_win_rate],
+// where tierFloor = tierBase * min_win_rate_ratio. Consecutive misses increase the rate,
+// while fixed and dynamic wins decay it. Returns 0 when daily_win_limit is reached.
+func ComputeEffectiveWinRate(cfg *LotteryConfig, tierIndex int, missStreak int, fixedWins int, dynamicWins int) float64 {
 	if cfg == nil || tierIndex < 0 {
 		return 0
 	}
-	rate := cfg.BaseWinRate + float64(tierIndex)*cfg.TierBonusStep + float64(max(drawnCountToday, 0))*cfg.DrawCountBonusStep
-	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 {
+	totalWins := max(fixedWins, 0) + max(dynamicWins, 0)
+	if cfg.DailyWinLimit > 0 && totalWins >= cfg.DailyWinLimit {
 		return 0
 	}
-	return min(rate, cfg.MaxWinRate)
+	tierBase := min(cfg.BaseWinRate+float64(tierIndex)*cfg.TierBonusStep, cfg.MaxWinRate)
+	if math.IsNaN(tierBase) || math.IsInf(tierBase, 0) || tierBase <= 0 {
+		return 0
+	}
+	floorRatio := cfg.MinWinRateRatio
+	if math.IsNaN(floorRatio) || math.IsInf(floorRatio, 0) || floorRatio < 0 {
+		floorRatio = 0
+	} else if floorRatio > 1 {
+		floorRatio = 1
+	}
+	tierFloor := tierBase * floorRatio
+	rate := tierBase +
+		float64(max(missStreak, 0))*cfg.DrawCountBonusStep -
+		float64(max(fixedWins, 0))*cfg.FixedWinDecayStep -
+		float64(max(dynamicWins, 0))*cfg.DynamicWinDecayStep
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return tierFloor
+	}
+	if rate < tierFloor {
+		rate = tierFloor
+	}
+	if rate > cfg.MaxWinRate {
+		rate = cfg.MaxWinRate
+	}
+	if rate < 0 {
+		return 0
+	}
+	return rate
 }
 
 // ComputeSubscriptionCostQuotaFromCNY converts a subscription plan's CNY price into

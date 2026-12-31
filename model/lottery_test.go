@@ -221,11 +221,11 @@ func TestLotteryOpenWindowAndWinRates(t *testing.T) {
 	}
 
 	// Default win rate progression: 30% base, +5% per tier, 70% max cap.
-	assert.InDelta(t, 0.30, ComputeEffectiveWinRate(&cfg, 0, 0), 1e-9)
-	assert.InDelta(t, 0.35, ComputeEffectiveWinRate(&cfg, 1, 0), 1e-9)
-	assert.InDelta(t, 0.40, ComputeEffectiveWinRate(&cfg, 2, 0), 1e-9)
-	assert.InDelta(t, 0.45, ComputeEffectiveWinRate(&cfg, 3, 0), 1e-9)
-	assert.InDelta(t, 0.70, ComputeEffectiveWinRate(&cfg, 12, 0), 1e-9)
+	assert.InDelta(t, 0.30, ComputeEffectiveWinRate(&cfg, 0, 0, 0, 0), 1e-9)
+	assert.InDelta(t, 0.35, ComputeEffectiveWinRate(&cfg, 1, 0, 0, 0), 1e-9)
+	assert.InDelta(t, 0.40, ComputeEffectiveWinRate(&cfg, 2, 0, 0, 0), 1e-9)
+	assert.InDelta(t, 0.45, ComputeEffectiveWinRate(&cfg, 3, 0, 0, 0), 1e-9)
+	assert.InDelta(t, 0.70, ComputeEffectiveWinRate(&cfg, 12, 0, 0, 0), 1e-9)
 }
 
 func TestLotteryCashConsumptionAndRefundReversal(t *testing.T) {
@@ -1346,4 +1346,150 @@ func TestPurchaseSubscriptionWithBalanceRejectsGiftQuota(t *testing.T) {
 		assert.Zero(t, bal.GiftQuota)
 		assert.Equal(t, int(usdQ(10)), bal.Quota)
 	})
+}
+
+func TestLotteryMissStreakWinDecayAndDailyLimit(t *testing.T) {
+	db := setupLotteryTestDB(t)
+
+	// 1. Relative floor (default 50% of tier base) across tiers, 0%, 100%, and cap clamping.
+	cfg := defaultLotteryConfig()
+	assert.InDelta(t, 0.50, cfg.MinWinRateRatio, 1e-9)
+	assert.InDelta(t, 0.10, cfg.FixedWinDecayStep, 1e-9)
+	assert.InDelta(t, 0.25, cfg.DynamicWinDecayStep, 1e-9)
+	assert.Equal(t, 0, cfg.DailyWinLimit)
+	cfg.BaseWinRate = 0.30
+	cfg.TierBonusStep = 0.05
+	cfg.MaxWinRate = 0.70
+	cfg.DrawCountBonusStep = 0.05
+
+	// T1 base 30% -> floor 15%; T2 base 35% -> floor 17.5%; T5 base 50% -> floor 25%.
+	assert.InDelta(t, 0.20, ComputeEffectiveWinRate(&cfg, 0, 0, 1, 0), 1e-9)
+	assert.InDelta(t, 0.15, ComputeEffectiveWinRate(&cfg, 0, 0, 0, 1), 1e-9)
+	assert.InDelta(t, 0.175, ComputeEffectiveWinRate(&cfg, 1, 0, 0, 1), 1e-9)
+	assert.InDelta(t, 0.25, ComputeEffectiveWinRate(&cfg, 4, 0, 0, 1), 1e-9)
+	// High tier whose uncapped base > max_win_rate decays immediately from capped tierBase (70%).
+	assert.InDelta(t, 0.60, ComputeEffectiveWinRate(&cfg, 12, 0, 1, 0), 1e-9)
+	assert.InDelta(t, 0.35, ComputeEffectiveWinRate(&cfg, 12, 0, 0, 5), 1e-9)
+	// Miss streak raises probability up to MaxWinRate.
+	assert.InDelta(t, 0.40, ComputeEffectiveWinRate(&cfg, 0, 2, 0, 0), 1e-9)
+	assert.InDelta(t, 0.70, ComputeEffectiveWinRate(&cfg, 0, 20, 0, 0), 1e-9)
+	// Floor ratio 0% allows complete decay to 0%; 100% disables decay below tier base.
+	zeroFloor := cfg
+	zeroFloor.MinWinRateRatio = 0
+	assert.InDelta(t, 0.0, ComputeEffectiveWinRate(&zeroFloor, 0, 0, 5, 0), 1e-9)
+	fullFloor := cfg
+	fullFloor.MinWinRateRatio = 1.0
+	assert.InDelta(t, 0.35, ComputeEffectiveWinRate(&fullFloor, 1, 0, 5, 5), 1e-9)
+
+	// Validate config bounds for the new fields.
+	bad := cfg.ToView()
+	bad.MinWinRateRatio = 1.2
+	_, err := SaveLotteryConfig(bad, 1)
+	assert.Error(t, err)
+	bad = cfg.ToView()
+	bad.FixedWinDecayStep = -0.1
+	_, err = SaveLotteryConfig(bad, 1)
+	assert.Error(t, err)
+	bad = cfg.ToView()
+	bad.DynamicWinDecayStep = 1.1
+	_, err = SaveLotteryConfig(bad, 1)
+	assert.Error(t, err)
+	bad = cfg.ToView()
+	bad.DailyWinLimit = 101
+	_, err = SaveLotteryConfig(bad, 1)
+	assert.Error(t, err)
+
+	// Save active config with DailyWinLimit=2 and opening at 00:05 so draws work anytime.
+	activeView := cfg.ToView()
+	activeView.DrawStartHour = 0
+	activeView.DrawStartMinute = 5
+	activeView.DynamicWinLimitDaily = 1
+	activeView.DailyWinLimit = 2
+	_, err = SaveLotteryConfig(activeView, 1)
+	require.NoError(t, err)
+
+	today := LotteryPeriodDate(time.Now().Unix())
+	pool := LotteryDailyPool{
+		PeriodDate:       today,
+		TotalBudgetQuota: usdQ(100),
+		AllocatedQuota:   usdQ(50),
+		HasDynamicPrizes: true,
+		Status:           LotteryPoolStatusReady,
+		GeneratedAt:      time.Now().Unix(),
+	}
+	require.NoError(t, db.Create(&pool).Error)
+	fixedPrize := LotteryDailyPoolItem{
+		PoolID:         pool.Id,
+		PeriodDate:     today,
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		Name:           "Fixed $1",
+		FaceValueQuota: usdQ(1),
+		CostValueQuota: usdQ(1),
+		TotalQty:       5,
+		RemainingQty:   5,
+		Weight:         100,
+	}
+	require.NoError(t, db.Create(&fixedPrize).Error)
+
+	user := User{Username: "decay_user", AffCode: "decay_u", Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&user).Error)
+	_, err = GrantBonusDrawsAdmin(user.Id, 10, 7, "test", "decay_bonus_1")
+	require.NoError(t, err)
+
+	oldRand := lotteryRandFloatFn
+	t.Cleanup(func() { lotteryRandFloatFn = oldRand })
+
+	// 2. Miss increments miss streak: 0.30 -> 0.35.
+	lotteryRandFloatFn = func() (float64, error) { return 0.99, nil }
+	res1, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.False(t, res1.Record.Won)
+	assert.InDelta(t, 0.30, res1.Record.EffectiveWinRate, 1e-9)
+	assert.InDelta(t, 0.35, res1.NextRate, 1e-9)
+
+	// 3. Fixed win resets miss streak to 0 and applies fixed decay: 0.30 - 0.10 = 0.20.
+	lotteryRandFloatFn = func() (float64, error) { return 0.01, nil }
+	res2, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.True(t, res2.Record.Won)
+	assert.InDelta(t, 0.35, res2.Record.EffectiveWinRate, 1e-9)
+	assert.InDelta(t, 0.20, res2.NextRate, 1e-9)
+
+	// 4. Exhausted Step-2 stock counts as miss (no extra decay, increments miss streak: 0.20 -> 0.25).
+	require.NoError(t, db.Model(&LotteryDailyPoolItem{}).Where("id = ?", fixedPrize.Id).Update("remaining_qty", 0).Error)
+	res3, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.False(t, res3.Record.Won)
+	assert.InDelta(t, 0.20, res3.Record.EffectiveWinRate, 1e-9)
+	assert.InDelta(t, 0.25, res3.NextRate, 1e-9)
+
+	// 5. Second win hits DailyWinLimit=2 -> NextRate=0 and subsequent draw rejected without consuming quota.
+	require.NoError(t, db.Model(&LotteryDailyPoolItem{}).Where("id = ?", fixedPrize.Id).Update("remaining_qty", 5).Error)
+	res4, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.True(t, res4.Record.Won)
+	assert.InDelta(t, 0.0, res4.NextRate, 1e-9)
+	bonusBefore := res4.BonusQuota
+
+	_, err = ExecuteLotteryDraw(user.Id)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Daily win limit reached")
+	var bonusAfter int64
+	require.NoError(t, db.Model(&LotteryBonusBucket{}).Where("user_id = ?", user.Id).Select("remaining").Scan(&bonusAfter).Error)
+	assert.Equal(t, int64(bonusBefore), bonusAfter)
+
+	// 6. Period rollover resets daily_miss_streak and daily_fixed_wins.
+	require.NoError(t, db.Model(&LotteryUserQuota{}).Where("user_id = ?", user.Id).
+		Updates(map[string]any{"daily_period_date": "2020-01-01", "daily_miss_streak": 4, "daily_fixed_win": 2}).Error)
+	savedCfg, err := GetLotteryConfig()
+	require.NoError(t, err)
+	var synced *LotteryUserQuota
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		var syncErr error
+		synced, _, syncErr = SyncUserLotteryStateTx(tx, user.Id, savedCfg, time.Now().Unix(), 0)
+		return syncErr
+	}))
+	assert.Zero(t, synced.DailyMissStreak)
+	assert.Zero(t, synced.DailyFixedWin)
 }

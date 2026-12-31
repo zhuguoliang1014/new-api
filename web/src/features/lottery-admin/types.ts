@@ -49,8 +49,12 @@ export interface LotteryConfigView {
   base_win_rate: number
   tier_bonus_step: number
   max_win_rate: number
+  min_win_rate_ratio: number
   draw_count_bonus_step: number
+  fixed_win_decay_step: number
+  dynamic_win_decay_step: number
   dynamic_win_limit_daily: number
+  daily_win_limit: number
   tiers: LotteryTierConfig[]
   order_bonus_rules: LotteryOrderBonusRules
   updated_at?: number

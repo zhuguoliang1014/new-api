@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ArrowUpRight, Clock, Loader2, Ticket } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -56,10 +56,16 @@ interface DrawBoardProps {
   lastResult: LotteryDrawRecord | null
   onDismiss?: () => void
   onDraw: () => void
+  onOpenReached?: () => void
 }
 
-function Countdown(props: { target: number }) {
+function Countdown(props: { target: number; onReach?: () => void }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000))
+  const firedTargetRef = useRef<number | null>(null)
+  const onReachRef = useRef(props.onReach)
+  useEffect(() => {
+    onReachRef.current = props.onReach
+  }, [props.onReach])
   useEffect(() => {
     const timer = window.setInterval(
       () => setNow(Math.floor(Date.now() / 1000)),
@@ -67,6 +73,16 @@ function Countdown(props: { target: number }) {
     )
     return () => window.clearInterval(timer)
   }, [])
+  useEffect(() => {
+    if (
+      props.target > 0 &&
+      now >= props.target &&
+      firedTargetRef.current !== props.target
+    ) {
+      firedTargetRef.current = props.target
+      onReachRef.current?.()
+    }
+  }, [now, props.target])
   if (props.target <= now) return null
   return (
     <span className='inline-flex items-center gap-1 tabular-nums'>
@@ -74,6 +90,13 @@ function Countdown(props: { target: number }) {
       {formatCountdown(props.target, now)}
     </span>
   )
+}
+
+function hasReachedDailyWinLimit(state: LotteryUserState): boolean {
+  const limit = state.daily_win_limit ?? 0
+  if (limit <= 0) return false
+  const wins = state.wins_today ?? state.dynamic_wins_today
+  return wins >= limit
 }
 
 // Keep the whole day's lineup in place when the last unit or a personal limit is reached.
@@ -87,6 +110,7 @@ function prizeStatus(
     state.dynamic_win_limit_daily > 0 &&
     state.dynamic_wins_today >= state.dynamic_win_limit_daily
   if (
+    hasReachedDailyWinLimit(state) ||
     reachedLimit ||
     (item.min_yesterday_cash_quota ?? 0) > state.yesterday_cash_quota ||
     (state.daily_quota <= 0 && item.exclude_bonus_draw)
@@ -120,6 +144,7 @@ export function DrawBoard(props: DrawBoardProps) {
     pool.pool_ready &&
     pool.period_date === state.period_date
   const canDraw = open && chances > 0 && eligible && !props.isDrawing
+  const reachedDailyWinLimit = hasReachedDailyWinLimit(state)
   const time = formatOpenTimeLabel(pool.draw_start_hour, pool.draw_start_minute)
   let buttonLabel = t('Draw Now')
   if (props.isDrawing) buttonLabel = t('Drawing...')
@@ -128,6 +153,7 @@ export function DrawBoard(props: DrawBoardProps) {
   } else if (!open) buttonLabel = t('Settling Pool')
   else if (allClaimed) buttonLabel = t('All prizes claimed')
   else if (!chances) buttonLabel = t('No Draw Chances Left')
+  else if (reachedDailyWinLimit) buttonLabel = t('Daily win limit reached')
   else if (!eligible) buttonLabel = t('No eligible prizes left')
 
   const chancesLabel = t('Draws remaining · {{n}}', { n: chances })
@@ -185,7 +211,12 @@ export function DrawBoard(props: DrawBoardProps) {
               <strong key={chances}>{chancesLabel}</strong>
             </span>
           </Button>
-          {!open && <Countdown target={pool.opens_at_unix} />}
+          {!open && (
+            <Countdown
+              target={pool.opens_at_unix}
+              onReach={props.onOpenReached}
+            />
+          )}
           <WinnerFeed
             disabled={props.isDrawing}
             recentWinners={props.recentWinners ?? []}
