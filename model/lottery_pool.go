@@ -545,6 +545,8 @@ type AdminPoolDetailResponse struct {
 	OpenStatus         string                      `json:"open_status"`
 	OpensAtUnix        int64                       `json:"opens_at_unix"`
 	CanRegenerate      bool                        `json:"can_regenerate"`
+	CanReplenish       bool                        `json:"can_replenish"`
+	IsExhausted        bool                        `json:"is_exhausted"`
 }
 
 // GetLotteryPoolAdminDetail loads a daily pool snapshot with prize distribution and reconciliation.
@@ -655,7 +657,183 @@ func GetLotteryPoolAdminDetail(periodDate string) (*AdminPoolDetailResponse, err
 		OpenStatus:         openStatus,
 		OpensAtUnix:        opensAtUnix,
 		CanRegenerate:      totalDraws == 0 && periodDate == todayDate,
+		CanReplenish:       pool.Status == LotteryPoolStatusReady && periodDate == todayDate,
+		IsExhausted:        activeWeightSum == 0,
 	}, nil
+}
+
+// ComputeLotteryReplenishPlan allocates a fixed extra budget using active prizes,
+// without carryover or floor subsidies.
+func ComputeLotteryReplenishPlan(periodDate string, budgetQuota int64, prizes []LotteryPrize) PoolGenerationResult {
+	return ComputeLotteryPoolPlan(PoolGenerationInput{
+		PeriodDate:            periodDate,
+		YesterdayNetCashQuota: 0,
+		CarryoverInQuota:      0,
+		PoolRatio:             0,
+		MinPoolQuota:          budgetQuota,
+		MaxPoolQuota:          budgetQuota,
+		AllowSubsidy:          false,
+		MaxSubsidyQuota:       0,
+		Prizes:                prizes,
+	})
+}
+
+// SimulateLotteryReplenish previews prize allocation for a fixed replenish budget
+// without persisting changes.
+func SimulateLotteryReplenish(budgetQuota int64) (*PoolGenerationResult, error) {
+	if budgetQuota <= 0 {
+		return nil, common.NewMessage("Replenish budget must be greater than 0")
+	}
+	if budgetQuota > int64(common.MaxWalletQuota) {
+		return nil, common.NewMessage("Replenish budget exceeds supported quota limit")
+	}
+	var prizes []LotteryPrize
+	if err := DB.Where("is_active = ?", true).Order("sort_order ASC, id ASC").Find(&prizes).Error; err != nil {
+		return nil, err
+	}
+	res := ComputeLotteryReplenishPlan(LotteryPeriodDate(common.GetTimestamp()), budgetQuota, prizes)
+	return &res, nil
+}
+
+// ReplenishLotteryPoolForDate incrementally adds prizes allocated from budgetQuota
+// into today's active pool while preserving existing draw history. Any unallocated
+// budget remainder is discarded (not added to next_carryover_quota) so the pool
+// reconciliation diff stays 0.
+func ReplenishLotteryPoolForDate(periodDate string, budgetQuota int64, adminID int) (*LotteryDailyPool, []LotteryDailyPoolItem, *PoolGenerationResult, error) {
+	if _, err := time.ParseInLocation("2006-01-02", periodDate, LotteryTimezone()); err != nil {
+		return nil, nil, nil, common.NewMessage("Invalid period date")
+	}
+	now := common.GetTimestamp()
+	if periodDate != LotteryPeriodDate(now) {
+		return nil, nil, nil, common.NewMessage("Only today's pool can be replenished")
+	}
+	if budgetQuota <= 0 {
+		return nil, nil, nil, common.NewMessage("Replenish budget must be greater than 0")
+	}
+	if budgetQuota > int64(common.MaxWalletQuota) {
+		return nil, nil, nil, common.NewMessage("Replenish budget exceeds supported quota limit")
+	}
+	var prizes []LotteryPrize
+	if err := DB.Where("is_active = ?", true).Order("sort_order ASC, id ASC").Find(&prizes).Error; err != nil {
+		return nil, nil, nil, err
+	}
+	plan := ComputeLotteryReplenishPlan(periodDate, budgetQuota, prizes)
+	if plan.AllocatedQuota <= 0 || len(plan.Items) == 0 {
+		return nil, nil, nil, common.NewMessage("Replenish budget is too small to allocate any active prize")
+	}
+
+	var savedPool LotteryDailyPool
+	var savedItems []LotteryDailyPoolItem
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("period_date = ?", periodDate).First(&savedPool).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("Today's prize pool is not ready yet")
+			}
+			return err
+		}
+		if savedPool.Status != LotteryPoolStatusReady {
+			return common.NewMessage("Only an active pool can be replenished")
+		}
+		var existingItems []LotteryDailyPoolItem
+		if err := lockForUpdate(tx).Where("pool_id = ?", savedPool.Id).Order("id ASC").Find(&existingItems).Error; err != nil {
+			return err
+		}
+		addedQty := 0
+		for _, item := range plan.Items {
+			if item.TotalQty <= 0 {
+				continue
+			}
+			var match *LotteryDailyPoolItem
+			for i := range existingItems {
+				ex := &existingItems[i]
+				if ex.PrizeID == item.PrizeID &&
+					ex.Category == item.Category &&
+					ex.PrizeType == item.PrizeType &&
+					ex.PlanID == item.PlanID &&
+					ex.FaceValueQuota == item.FaceValueQuota &&
+					ex.CostValueQuota == item.CostValueQuota {
+					match = ex
+					break
+				}
+			}
+			if match != nil {
+				if err := tx.Model(&LotteryDailyPoolItem{}).Where("id = ?", match.Id).Updates(map[string]any{
+					"total_qty":                gorm.Expr("total_qty + ?", item.TotalQty),
+					"remaining_qty":            gorm.Expr("remaining_qty + ?", item.TotalQty),
+					"weight":                   item.Weight,
+					"min_yesterday_cash_quota": item.MinYesterdayCashQuota,
+					"exclude_bonus_draw":       item.ExcludeBonusDraw,
+					"name":                     item.Name,
+				}).Error; err != nil {
+					return err
+				}
+			} else {
+				row := LotteryDailyPoolItem{
+					PoolID:                savedPool.Id,
+					PeriodDate:            periodDate,
+					PrizeID:               item.PrizeID,
+					Category:              item.Category,
+					PrizeType:             item.PrizeType,
+					SkuCode:               item.SkuCode,
+					Name:                  item.Name,
+					PlanID:                item.PlanID,
+					FaceValueQuota:        item.FaceValueQuota,
+					CostValueQuota:        item.CostValueQuota,
+					TotalQty:              item.TotalQty,
+					RemainingQty:          item.TotalQty,
+					IssuedQty:             0,
+					Weight:                item.Weight,
+					IsHighlight:           item.IsHighlight,
+					AllocationReason:      item.AllocationReason,
+					SortOrder:             item.SortOrder,
+					MinYesterdayCashQuota: item.MinYesterdayCashQuota,
+					ExcludeBonusDraw:      item.ExcludeBonusDraw,
+					ReleaseScheduleJSON:   item.ReleaseScheduleJSON,
+				}
+				if err := tx.Create(&row).Error; err != nil {
+					return err
+				}
+				existingItems = append(existingItems, row)
+			}
+			addedQty += item.TotalQty
+		}
+
+		// Option B: only allocated cost is added to today's budget; unallocated remainder is discarded.
+		savedPool.TotalBudgetQuota += plan.AllocatedQuota
+		savedPool.AllocatedQuota += plan.AllocatedQuota
+		savedPool.HasDynamicPrizes = savedPool.HasDynamicPrizes || plan.HasDynamicPrizes
+
+		var notes []string
+		if savedPool.GenerationNotesJSON != "" {
+			_ = common.UnmarshalJsonStr(savedPool.GenerationNotesJSON, &notes)
+		}
+		unused := max(budgetQuota-plan.AllocatedQuota, 0)
+		notes = append(notes, fmt.Sprintf(
+			"Manual replenish by admin #%d at %s UTC+8: input %s, allocated %s (+%d prizes), unused %s discarded",
+			adminID,
+			time.Unix(now, 0).In(LotteryTimezone()).Format("15:04"),
+			formatQuotaUSDShort(budgetQuota),
+			formatQuotaUSDShort(plan.AllocatedQuota),
+			addedQty,
+			formatQuotaUSDShort(unused),
+		))
+		notesBytes, _ := common.Marshal(notes)
+		savedPool.GenerationNotesJSON = string(notesBytes)
+
+		if err := tx.Model(&LotteryDailyPool{}).Where("id = ?", savedPool.Id).Updates(map[string]any{
+			"total_budget_quota":    savedPool.TotalBudgetQuota,
+			"allocated_quota":       savedPool.AllocatedQuota,
+			"has_dynamic_prizes":    savedPool.HasDynamicPrizes,
+			"generation_notes_json": savedPool.GenerationNotesJSON,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Where("pool_id = ?", savedPool.Id).Order("category DESC, cost_value_quota DESC, sort_order ASC, id ASC").Find(&savedItems).Error
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return &savedPool, savedItems, &plan, nil
 }
 
 // SimulateLotteryPool runs ComputeLotteryPoolPlan using live active prizes and config

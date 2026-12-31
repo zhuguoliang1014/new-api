@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Calculator,
+  PlusCircle,
   RefreshCw,
   ChartNoAxesColumn,
   Wallet,
@@ -33,6 +34,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -57,6 +59,8 @@ import { handleServerError } from '@/lib/handle-server-error'
 import {
   generateAdminLotteryPool,
   getAdminLotteryPoolToday,
+  previewReplenishLotteryPool,
+  replenishAdminLotteryPool,
   simulateAdminLotteryPool,
 } from '../api'
 import type { PoolSimulationResult } from '../types'
@@ -95,6 +99,10 @@ export function TodayPoolTab() {
   const [simCashUSD, setSimCashUSD] = useState('1000')
   const [simCarryUSD, setSimCarryUSD] = useState('0')
   const [simResult, setSimResult] = useState<PoolSimulationResult | null>(null)
+  const [replenishOpen, setReplenishOpen] = useState(false)
+  const [replenishBudgetUSD, setReplenishBudgetUSD] = useState('50')
+  const [replenishPreview, setReplenishPreview] =
+    useState<PoolSimulationResult | null>(null)
 
   const poolQuery = useQuery({
     queryKey: ['lottery-admin', 'pool-today', selectedDate],
@@ -128,6 +136,35 @@ export function TodayPoolTab() {
     onSuccess: (res) => setSimResult(res),
     onError: (err) => handleServerError(err, t('Failed to simulate pool')),
   })
+
+  const replenishQuota = usdInputToQuota(replenishBudgetUSD, quotaPerUnit)
+  const replenishPreviewMutation = useMutation({
+    mutationFn: () => previewReplenishLotteryPool(replenishQuota),
+    onSuccess: (res) => setReplenishPreview(res),
+    onError: (err) =>
+      handleServerError(err, t('Failed to preview replenishment')),
+  })
+
+  const replenishMutation = useMutation({
+    mutationFn: () =>
+      replenishAdminLotteryPool({
+        period_date: selectedDate === todayDate ? undefined : selectedDate,
+        budget_quota: replenishQuota,
+      }),
+    onSuccess: () => {
+      toast.success(t('Prize pool replenished'))
+      setReplenishOpen(false)
+      setReplenishPreview(null)
+      void queryClient.invalidateQueries({ queryKey: ['lottery-admin'] })
+      void queryClient.invalidateQueries({ queryKey: ['lottery'] })
+    },
+    onError: (err) => handleServerError(err, t('Failed to replenish pool')),
+  })
+
+  const openReplenishDialog = () => {
+    setReplenishPreview(null)
+    setReplenishOpen(true)
+  }
 
   if (poolQuery.isLoading) {
     return <LoadingState message={t("Loading today's prize pool...")} />
@@ -242,6 +279,15 @@ export function TodayPoolTab() {
             <Calculator className='mr-2 size-4' aria-hidden='true' />
             {t('Simulate Budget')}
           </Button>
+          {pool && detail.can_replenish ? (
+            <Button
+              variant={detail.is_exhausted ? 'default' : 'outline'}
+              onClick={openReplenishDialog}
+            >
+              <PlusCircle className='mr-2 size-4' aria-hidden='true' />
+              {t('Replenish Pool')}
+            </Button>
+          ) : null}
           <Button
             variant='outline'
             disabled={
@@ -261,6 +307,20 @@ export function TodayPoolTab() {
           </Button>
         </div>
       </div>
+
+      {pool && detail.can_replenish && detail.is_exhausted ? (
+        <Alert className='flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'>
+          <AlertDescription className='text-sm text-inherit'>
+            {t(
+              "Today's prize pool is exhausted. Replenish it with an additional budget to resume draws."
+            )}
+          </AlertDescription>
+          <Button size='sm' onClick={openReplenishDialog}>
+            <PlusCircle className='mr-2 size-4' aria-hidden='true' />
+            {t('Replenish Pool')}
+          </Button>
+        </Alert>
+      ) : null}
 
       {!pool ? (
         <EmptyState
@@ -560,6 +620,146 @@ export function TodayPoolTab() {
                   ))}
                 </details>
               ) : null}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={replenishOpen}
+        onOpenChange={(open) => {
+          setReplenishOpen(open)
+          if (!open) setReplenishPreview(null)
+        }}
+      >
+        <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-xl'>
+          <DialogHeader>
+            <DialogTitle>{t("Replenish Today's Pool")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Allocate additional prizes into today's pool from an extra budget. Issued prizes remain intact and any unallocated remainder is discarded."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]'>
+            <div className='space-y-1'>
+              <Label htmlFor='lottery-replenish-budget'>
+                {t('Additional Budget (USD)')}
+              </Label>
+              <Input
+                id='lottery-replenish-budget'
+                type='number'
+                min='0'
+                step='0.01'
+                value={replenishBudgetUSD}
+                disabled={
+                  replenishPreviewMutation.isPending ||
+                  replenishMutation.isPending
+                }
+                onChange={(e) => {
+                  setReplenishPreview(null)
+                  setReplenishBudgetUSD(e.target.value)
+                }}
+              />
+            </div>
+            <Button
+              variant='outline'
+              disabled={
+                replenishPreviewMutation.isPending ||
+                replenishMutation.isPending ||
+                replenishQuota <= 0
+              }
+              onClick={() => replenishPreviewMutation.mutate()}
+            >
+              {t('Preview Allocation')}
+            </Button>
+          </div>
+
+          {replenishPreview ? (
+            <div className='space-y-3 pt-2 text-sm'>
+              <div className='flex flex-wrap gap-2 text-xs'>
+                <Badge variant='outline'>
+                  {t('Input: {{amount}}', {
+                    amount: usd(replenishPreview.total_budget_quota),
+                  })}
+                </Badge>
+                <Badge variant='outline'>
+                  {t('Allocated: {{amount}}', {
+                    amount: usd(replenishPreview.allocated_quota),
+                  })}
+                </Badge>
+                <Badge variant='secondary'>
+                  {t('Unused (discarded): {{amount}}', {
+                    amount: usd(
+                      Math.max(
+                        0,
+                        replenishPreview.total_budget_quota -
+                          replenishPreview.allocated_quota
+                      )
+                    ),
+                  })}
+                </Badge>
+              </div>
+              {replenishPreview.allocated_quota <= 0 ? (
+                <Alert variant='destructive'>
+                  <AlertDescription className='text-xs'>
+                    {t(
+                      'Replenish budget is too small to allocate any active prize'
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <div className='overflow-x-auto rounded-md border'>
+                  <table className='w-full text-xs'>
+                    <thead className='bg-muted/50 border-b'>
+                      <tr>
+                        <th className='px-3 py-2 text-left'>{t('Prize')}</th>
+                        <th className='px-3 py-2 text-right'>{t('+Qty')}</th>
+                        <th className='px-3 py-2 text-right'>
+                          {t('Allocated')}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {replenishPreview.items?.map((item) => (
+                        <tr
+                          key={`${item.prize_id}-${item.name}-${item.category}`}
+                          className='border-b last:border-0'
+                        >
+                          <td className='px-3 py-2 font-medium'>{item.name}</td>
+                          <td className='px-3 py-2 text-right tabular-nums'>
+                            +{item.total_qty}
+                          </td>
+                          <td className='text-muted-foreground px-3 py-2 text-right tabular-nums'>
+                            {usd(item.cost_value_quota * item.total_qty)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className='flex justify-end gap-2 pt-1'>
+                <Button
+                  variant='ghost'
+                  disabled={replenishMutation.isPending}
+                  onClick={() => {
+                    setReplenishOpen(false)
+                    setReplenishPreview(null)
+                  }}
+                >
+                  {t('Cancel')}
+                </Button>
+                <Button
+                  disabled={
+                    replenishMutation.isPending ||
+                    replenishPreview.allocated_quota <= 0
+                  }
+                  onClick={() => replenishMutation.mutate()}
+                >
+                  {t('Confirm Replenish')}
+                </Button>
+              </div>
             </div>
           ) : null}
         </DialogContent>

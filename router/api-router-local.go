@@ -59,6 +59,7 @@ func RegisterLocalRoutes(
 		lotteryAdminRoute.GET("/pools", controller.AdminListLotteryPools)
 		lotteryAdminRoute.POST("/pools/generate", controller.AdminGenerateLotteryPool)
 		lotteryAdminRoute.POST("/pools/simulate", controller.AdminSimulateLotteryPool)
+		lotteryAdminRoute.POST("/pools/replenish", controller.AdminReplenishLotteryPool)
 		lotteryAdminRoute.POST("/grants/user", controller.AdminGrantLotteryDraws)
 		lotteryAdminRoute.GET("/batches", controller.AdminListLotteryBatches)
 		lotteryAdminRoute.POST("/batches", controller.AdminCreateLotteryBatch)

@@ -148,6 +148,35 @@ export async function simulateAdminLotteryPool(payload: {
   return requireSuccess(response.data)
 }
 
+export async function previewReplenishLotteryPool(
+  budgetQuota: number
+): Promise<PoolSimulationResult> {
+  const response = await api.post<
+    ApiResponse<{ preview: PoolSimulationResult }>
+  >(
+    '/api/lottery/admin/pools/replenish',
+    { budget_quota: budgetQuota, preview: true },
+    mutationConfig
+  )
+  return requireSuccess(response.data).preview
+}
+
+export async function replenishAdminLotteryPool(payload: {
+  period_date?: string
+  budget_quota: number
+}): Promise<{
+  detail: AdminPoolDetailResponse
+  preview: PoolSimulationResult
+}> {
+  const response = await api.post<
+    ApiResponse<{
+      detail: AdminPoolDetailResponse
+      preview: PoolSimulationResult
+    }>
+  >('/api/lottery/admin/pools/replenish', payload, mutationConfig)
+  return requireSuccess(response.data)
+}
+
 export async function grantAdminLotteryDraws(payload: {
   user_id?: number
   username?: string

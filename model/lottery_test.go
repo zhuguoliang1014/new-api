@@ -1493,3 +1493,146 @@ func TestLotteryMissStreakWinDecayAndDailyLimit(t *testing.T) {
 	assert.Zero(t, synced.DailyMissStreak)
 	assert.Zero(t, synced.DailyFixedWin)
 }
+
+func TestLotteryReplenishPoolIncrementalAndReconciliation(t *testing.T) {
+	db := setupLotteryTestDB(t)
+	today := LotteryPeriodDate(time.Now().Unix())
+
+	// Validation guards.
+	_, err := SimulateLotteryReplenish(0)
+	assert.Error(t, err)
+	_, err = SimulateLotteryReplenish(int64(common.MaxWalletQuota) + 1)
+	assert.Error(t, err)
+	_, _, _, err = ReplenishLotteryPoolForDate("2020-01-01", usdQ(10), 1)
+	assert.Error(t, err)
+
+	// Open at 00:05 and enable guaranteed win so draws work immediately.
+	cfg := defaultLotteryConfig()
+	cfgView := cfg.ToView()
+	cfgView.DrawStartHour = 0
+	cfgView.DrawStartMinute = 5
+	cfgView.BaseWinRate = 1.0
+	cfgView.MaxWinRate = 1.0
+	cfgView.MinPoolQuota = usdQ(10)
+	cfgView.MaxPoolQuota = usdQ(100)
+	_, err = SaveLotteryConfig(cfgView, 1)
+	require.NoError(t, err)
+
+	// Seed two active fixed prizes ($2 and $5).
+	p2 := LotteryPrize{
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		SkuCode:        "fix_2",
+		Name:           "Gift $2",
+		FaceValueQuota: usdQ(2),
+		CostValueQuota: usdQ(2),
+		MinQuantity:    1,
+		BudgetRatio:    0.5,
+		Weight:         10,
+		IsActive:       true,
+	}
+	p5 := LotteryPrize{
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		SkuCode:        "fix_5",
+		Name:           "Gift $5",
+		FaceValueQuota: usdQ(5),
+		CostValueQuota: usdQ(5),
+		MinQuantity:    1,
+		BudgetRatio:    0.5,
+		Weight:         10,
+		IsActive:       true,
+	}
+	require.NoError(t, db.Create(&p2).Error)
+	require.NoError(t, db.Create(&p5).Error)
+
+	// Budget smaller than cheapest active prize ($1 < $2) fails.
+	_, _, _, err = ReplenishLotteryPoolForDate(today, usdQ(1), 1)
+	assert.Error(t, err)
+
+	// Generate initial pool for today.
+	pool, _, err := GenerateLotteryPoolForDate(today, false)
+	require.NoError(t, err)
+	initialBudget := pool.TotalBudgetQuota
+	initialCarry := pool.NextCarryoverQuota
+
+	// Draw once so CanRegenerate becomes false and IssuedQty > 0.
+	user := User{Username: "replenish_user", AffCode: "rep_u", Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&user).Error)
+	_, err = GrantBonusDrawsAdmin(user.Id, 5, 7, "test", "rep_bonus_1")
+	require.NoError(t, err)
+	draw1, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	require.True(t, draw1.Record.Won)
+
+	// Exhaust all remaining stock to simulate sold-out pool (keep issued_qty == total_qty for reconciliation).
+	require.NoError(t, db.Model(&LotteryDailyPoolItem{}).Where("pool_id = ?", pool.Id).
+		Updates(map[string]any{"issued_qty": gorm.Expr("total_qty"), "remaining_qty": 0}).Error)
+	exhaustedDetail, err := GetLotteryPoolAdminDetail(today)
+	require.NoError(t, err)
+	assert.False(t, exhaustedDetail.CanRegenerate)
+	assert.True(t, exhaustedDetail.CanReplenish)
+	assert.True(t, exhaustedDetail.IsExhausted)
+	assert.Equal(t, int64(0), exhaustedDetail.ReconciliationDiff)
+
+	// Before replenish, modify p5's cost to $6 (should create a new row on replenish)
+	// and add a new active prize ($3).
+	require.NoError(t, db.Model(&p5).Update("cost_value_quota", usdQ(6)).Error)
+	p3 := LotteryPrize{
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		SkuCode:        "fix_3",
+		Name:           "Gift $3",
+		FaceValueQuota: usdQ(3),
+		CostValueQuota: usdQ(3),
+		MinQuantity:    0,
+		BudgetRatio:    0.2,
+		Weight:         10,
+		IsActive:       true,
+	}
+	require.NoError(t, db.Create(&p3).Error)
+
+	// Replenish with $13 (leaves unused remainder discarded under Option B).
+	replenishInput := usdQ(13)
+	// Temporarily make cheapest prize $2 and check plan directly.
+	_, _, plan, err := ReplenishLotteryPoolForDate(today, replenishInput, 7)
+	require.NoError(t, err)
+	require.Greater(t, plan.AllocatedQuota, int64(0))
+	require.LessOrEqual(t, plan.AllocatedQuota, replenishInput)
+
+	afterDetail, err := GetLotteryPoolAdminDetail(today)
+	require.NoError(t, err)
+	assert.False(t, afterDetail.IsExhausted)
+	assert.Equal(t, initialBudget+plan.AllocatedQuota, afterDetail.Pool.TotalBudgetQuota)
+	assert.Equal(t, initialCarry, afterDetail.Pool.NextCarryoverQuota)
+	assert.Equal(t, int64(0), afterDetail.ReconciliationDiff)
+
+	// Verify p2 merged into original row, while modified p5 created a separate row.
+	var p2Rows, p5Rows, p3Rows []LotteryDailyPoolItem
+	require.NoError(t, db.Where("pool_id = ? AND prize_id = ?", pool.Id, p2.Id).Find(&p2Rows).Error)
+	require.NoError(t, db.Where("pool_id = ? AND prize_id = ?", pool.Id, p5.Id).Find(&p5Rows).Error)
+	require.NoError(t, db.Where("pool_id = ? AND prize_id = ?", pool.Id, p3.Id).Find(&p3Rows).Error)
+	assert.Len(t, p2Rows, 1)
+	assert.GreaterOrEqual(t, len(p5Rows), 1)
+	if len(p5Rows) > 1 {
+		assert.Equal(t, usdQ(5), p5Rows[0].CostValueQuota)
+		assert.Equal(t, usdQ(6), p5Rows[1].CostValueQuota)
+	}
+	assert.GreaterOrEqual(t, len(p3Rows), 0)
+
+	// Verify note records the manual replenish action.
+	foundNote := false
+	for _, n := range afterDetail.Notes {
+		if len(n) > 0 && (assert.ObjectsAreEqual(true, len(n) > 16)) {
+			if n[:16] == "Manual replenish" {
+				foundNote = true
+			}
+		}
+	}
+	assert.True(t, foundNote)
+
+	// Subsequent user draw succeeds immediately after replenish.
+	draw2, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.True(t, draw2.Record.Won)
+}

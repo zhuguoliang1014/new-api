@@ -173,6 +173,8 @@ export interface AdminPoolDetailResponse {
   open_status: LotteryOpenStatus
   opens_at_unix: number
   can_regenerate: boolean
+  can_replenish?: boolean
+  is_exhausted?: boolean
 }
 
 export interface PlannedPoolItem {

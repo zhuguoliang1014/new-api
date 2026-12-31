@@ -353,6 +353,66 @@ func AdminSimulateLotteryPool(c *gin.Context) {
 	})
 }
 
+// AdminReplenishLotteryPool previews or applies an incremental budget replenishment
+// to today's active prize pool while preserving issued draw records.
+func AdminReplenishLotteryPool(c *gin.Context) {
+	var req struct {
+		PeriodDate  string `json:"period_date"`
+		BudgetQuota int64  `json:"budget_quota"`
+		Preview     bool   `json:"preview"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid replenish payload")
+		return
+	}
+	if req.Preview {
+		plan, err := model.SimulateLotteryReplenish(req.BudgetQuota)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "",
+			"data": gin.H{
+				"preview": plan,
+			},
+		})
+		return
+	}
+	periodDate := strings.TrimSpace(req.PeriodDate)
+	if periodDate == "" {
+		periodDate = model.LotteryPeriodDate(common.GetTimestamp())
+	}
+	_, _, plan, err := model.ReplenishLotteryPoolForDate(periodDate, req.BudgetQuota, c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	detail, err := model.GetLotteryPoolAdminDetail(periodDate)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	unusedQuota := max(req.BudgetQuota-plan.AllocatedQuota, 0)
+	model.RecordAuditLog(c, model.AuditLog{
+		UserId:    c.GetInt("id"),
+		ActorRole: c.GetInt("role"),
+		Category:  model.AuditCategoryOperation,
+		Action:    "lottery.pool_replenished",
+		Success:   true,
+		Content:   fmt.Sprintf("period_date=%s input_quota=%d allocated_quota=%d unused_quota=%d", periodDate, req.BudgetQuota, plan.AllocatedQuota, unusedQuota),
+	})
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"detail":  detail,
+			"preview": plan,
+		},
+	})
+}
+
 // AdminGrantLotteryDraws grants bonus draws directly to a specified user (by user_id or username).
 func AdminGrantLotteryDraws(c *gin.Context) {
 	var req struct {
