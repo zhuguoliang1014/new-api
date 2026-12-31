@@ -23,6 +23,7 @@ import type {
   LotteryDrawResult,
   LotteryMeResponse,
   LotteryPoolTodayResponse,
+  LotteryWinningsPage,
 } from './types'
 
 type ApiResponse<T> = { success: boolean; message: string; data: T }
@@ -42,8 +43,20 @@ export async function getLotteryPoolToday(): Promise<LotteryPoolTodayResponse> {
 }
 
 export async function getLotteryMe(): Promise<LotteryMeResponse> {
-  const response =
-    await api.get<ApiResponse<LotteryMeResponse>>('/api/lottery/me')
+  const response = await api.get<ApiResponse<LotteryMeResponse>>(
+    '/api/lottery/me',
+    { params: { history: 'none' } }
+  )
+  return requireSuccess(response.data)
+}
+
+export async function getLotteryWinnings(
+  beforeId: string
+): Promise<LotteryWinningsPage> {
+  const response = await api.get<ApiResponse<LotteryWinningsPage>>(
+    '/api/lottery/winnings',
+    { params: { before_id: beforeId } }
+  )
   return requireSuccess(response.data)
 }
 

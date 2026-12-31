@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Edit, Plus, Trash2 } from 'lucide-react'
+import { Edit, Plus, Trash2, Crown, Coins } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,7 +29,6 @@ import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -51,8 +50,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import {
   formatLotteryUSD,
-  quotaToUSDInput,
-  usdInputToQuota,
+  formatLotteryPercent,
 } from '@/features/lottery/lib/lottery-format'
 import type {
   LotteryPrizeCategory,
@@ -69,6 +67,7 @@ import {
   updateAdminLotteryPrize,
 } from '../api'
 import type { LotteryPrize, LotteryPrizePayload } from '../types'
+import { NumberField } from './number-field'
 
 const EMPTY_FORM: LotteryPrizePayload = {
   category: 'FIXED',
@@ -145,7 +144,8 @@ export function PrizesTab() {
     )
   }
 
-  const { prizes, plans } = prizesQuery.data
+  const prizes = prizesQuery.data.prizes ?? []
+  const plans = prizesQuery.data.plans ?? []
   const fixedRatioSum = prizes
     .filter((p) => p.category === 'FIXED' && p.is_active)
     .reduce((acc, p) => acc + p.budget_ratio, 0)
@@ -154,6 +154,8 @@ export function PrizesTab() {
     setEditingId(null)
     setForm({
       ...EMPTY_FORM,
+      max_quantity: category === 'DYNAMIC' ? 1 : 0,
+      min_quantity: category === 'FIXED' ? 1 : 0,
       category,
       prize_type: category === 'FIXED' ? 'GIFT_BALANCE' : 'SUBSCRIPTION',
     })
@@ -178,6 +180,7 @@ export function PrizesTab() {
       sort_order: p.sort_order,
       min_yesterday_cash_quota: p.min_yesterday_cash_quota ?? 0,
       exclude_bonus_draw: p.exclude_bonus_draw ?? false,
+      release_schedule_json: p.release_schedule_json,
     })
     setDialogOpen(true)
   }
@@ -219,28 +222,70 @@ export function PrizesTab() {
   const prizeTypeLabel =
     form.prize_type === 'SUBSCRIPTION' ? t('Subscription') : t('Gift Balance')
 
+  const unit = quotaPerUnit || 500000
+  const usd = (value: number) => formatLotteryUSD(value, quotaPerUnit, locale)
+  const limited = form.category === 'DYNAMIC'
+  const unitCost = form.cost_value_quota || form.face_value_quota
+  const quantity = limited ? form.max_quantity : form.min_quantity
+  const eligibleWeight = prizes.reduce(
+    (total, p) =>
+      p.id !== editingId && p.is_active ? total + p.weight : total,
+    0
+  )
+  const weightShare =
+    form.weight > 0 ? form.weight / (eligibleWeight + form.weight) : 0
+  const cannotSave =
+    saveMutation.isPending ||
+    !form.name.trim() ||
+    (form.prize_type === 'SUBSCRIPTION' && !form.plan_id) ||
+    (form.is_active && unitCost <= 0) ||
+    (form.is_active &&
+      form.prize_type === 'GIFT_BALANCE' &&
+      form.face_value_quota <= 0)
+  const categories = [
+    {
+      key: 'FIXED',
+      title: t('Fixed Prize'),
+      hint: t('Reserve gift balances first. Split any extra budget by ratio.'),
+      action: t('Add Fixed Prize'),
+    },
+    {
+      key: 'DYNAMIC',
+      title: t('Dynamic Prize'),
+      hint: t(
+        'Use the remaining budget for subscriptions or balances, up to the daily limit.'
+      ),
+      action: t('Add Dynamic Prize'),
+    },
+  ] as const
   return (
-    <div className='space-y-4'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex items-center gap-2'>
-          <Button onClick={() => openCreate('DYNAMIC')}>
-            <Plus className='mr-2 size-4' aria-hidden='true' />
-            {t('Add Dynamic Prize')}
-          </Button>
-          <Button variant='outline' onClick={() => openCreate('FIXED')}>
-            <Plus className='mr-2 size-4' aria-hidden='true' />
-            {t('Add Fixed Prize')}
-          </Button>
-        </div>
-        {Math.abs(fixedRatioSum - 1) > 1e-4 && fixedRatioSum > 0 ? (
-          <Badge variant='secondary'>
-            {t('Fixed ratio sum: {{pct}}% (auto-normalized)', {
-              pct: (fixedRatioSum * 100).toFixed(1),
-            })}
-          </Badge>
-        ) : null}
+    <div className='space-y-5'>
+      <div className='grid gap-4 lg:grid-cols-2'>
+        {categories.map((category) => (
+          <div
+            key={category.key}
+            className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4'
+          >
+            <p className='text-muted-foreground min-w-40 flex-1 text-sm leading-relaxed'>
+              {category.hint}
+            </p>
+            <Button
+              variant={category.key === 'FIXED' ? 'default' : 'outline'}
+              onClick={() => openCreate(category.key)}
+            >
+              <Plus aria-hidden='true' />
+              {category.action}
+            </Button>
+          </div>
+        ))}
       </div>
-
+      {Math.abs(fixedRatioSum - 1) > 1e-4 && fixedRatioSum > 0 && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Fixed ratio sum: {{pct}}% (auto-normalized)', {
+            pct: (fixedRatioSum * 100).toFixed(1),
+          })}
+        </p>
+      )}
       {prizes.length === 0 ? (
         <EmptyState
           title={t('No prizes configured yet')}
@@ -249,529 +294,467 @@ export function PrizesTab() {
           )}
         />
       ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle className='text-base'>{t('Prize Templates')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='overflow-x-auto rounded-md border'>
-              <table className='w-full text-sm'>
-                <thead className='bg-muted/50 border-b text-xs'>
-                  <tr>
-                    <th className='px-3 py-2 text-left'>{t('Name')}</th>
-                    <th className='px-3 py-2 text-left'>{t('Category')}</th>
-                    <th className='px-3 py-2 text-left'>{t('Type')}</th>
-                    <th className='px-3 py-2 text-right'>{t('Face Value')}</th>
-                    <th className='px-3 py-2 text-right'>{t('Cost Value')}</th>
-                    <th className='px-3 py-2 text-right'>{t('Qty Rule')}</th>
-                    <th className='px-3 py-2 text-left'>{t('Eligibility')}</th>
-                    <th className='px-3 py-2 text-right'>{t('Weight')}</th>
-                    <th className='px-3 py-2 text-left'>{t('Active')}</th>
-                    <th className='px-3 py-2 text-right'>{t('Actions')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {prizes.map((p) => {
-                    const matchedPlan =
-                      p.prize_type === 'SUBSCRIPTION'
-                        ? planById.get(p.plan_id)
-                        : undefined
-                    return (
-                      <tr
-                        key={p.id}
-                        className='hover:bg-muted/30 border-b transition-colors last:border-0'
-                      >
-                        <td className='px-3 py-2 font-medium'>{p.name}</td>
-                        <td className='px-3 py-2'>
-                          <Badge
-                            variant={
-                              p.category === 'DYNAMIC' ? 'default' : 'secondary'
-                            }
-                          >
-                            {p.category === 'DYNAMIC'
-                              ? t('Dynamic Prize')
-                              : t('Fixed Prize')}
-                          </Badge>
-                        </td>
-                        <td className='px-3 py-2'>
-                          <Badge variant='outline' className='text-xs'>
-                            {p.prize_type === 'SUBSCRIPTION'
-                              ? t('Subscription')
-                              : t('Gift Balance')}
-                          </Badge>
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {p.prize_type === 'GIFT_BALANCE' ? (
-                            formatLotteryUSD(
-                              p.face_value_quota,
-                              quotaPerUnit,
-                              locale
-                            )
-                          ) : (
-                            <span className='text-muted-foreground text-xs'>
-                              {matchedPlan ? matchedPlan.title : '-'}
-                            </span>
-                          )}
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {formatLotteryUSD(
-                            p.cost_value_quota,
-                            quotaPerUnit,
-                            locale
-                          )}
-                        </td>
-                        <td className='px-3 py-2 text-right text-xs tabular-nums'>
-                          {p.category === 'DYNAMIC'
-                            ? `max ${p.max_quantity}`
-                            : `min ${p.min_quantity} · ${(p.budget_ratio * 100).toFixed(0)}%`}
-                        </td>
-                        <td className='px-3 py-2'>
-                          {p.min_yesterday_cash_quota > 0 ||
-                          p.exclude_bonus_draw ? (
-                            <div className='flex flex-wrap gap-1'>
-                              {p.min_yesterday_cash_quota > 0 ? (
-                                <Badge variant='outline' className='text-xs'>
-                                  {t('Min {{amount}}', {
-                                    amount: formatLotteryUSD(
-                                      p.min_yesterday_cash_quota,
-                                      quotaPerUnit,
-                                      locale
-                                    ),
-                                  })}
-                                </Badge>
-                              ) : null}
-                              {p.exclude_bonus_draw ? (
-                                <Badge variant='secondary' className='text-xs'>
-                                  {t('Daily Draws Only')}
-                                </Badge>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <span className='text-muted-foreground text-xs'>
-                              -
-                            </span>
-                          )}
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {p.weight}
-                        </td>
-                        <td className='px-3 py-2'>
-                          <Badge variant={p.is_active ? 'default' : 'outline'}>
-                            {p.is_active ? t('On') : t('Off')}
-                          </Badge>
-                        </td>
-                        <td className='px-3 py-2 text-right'>
-                          <div className='inline-flex items-center gap-1'>
-                            <Button
-                              variant='ghost'
-                              size='icon'
-                              aria-label={t('Edit prize')}
-                              onClick={() => openEdit(p)}
+        categories.map((category) => {
+          const items = prizes.filter((p) => p.category === category.key)
+          if (!items.length) return null
+          return (
+            <section key={category.key} className='space-y-3'>
+              <div className='flex items-center gap-2'>
+                <h3 className='font-semibold'>{category.title}</h3>
+                <Badge variant='secondary'>{items.length}</Badge>
+              </div>
+              <ul className='bg-card divide-y rounded-xl border'>
+                {items.map((p) => {
+                  const subscription = p.prize_type === 'SUBSCRIPTION'
+                  const Icon = subscription ? Crown : Coins
+                  return (
+                    <li
+                      key={p.id}
+                      className='grid grid-cols-[1fr_auto] items-center gap-4 px-4 py-4 lg:grid-cols-[1.4fr_1.2fr_1fr_auto]'
+                    >
+                      <div className='flex min-w-0 items-center gap-3'>
+                        <span
+                          className={
+                            subscription
+                              ? 'rounded-xl bg-teal-500/10 p-2.5 text-teal-500'
+                              : 'rounded-xl bg-amber-500/10 p-2.5 text-amber-500'
+                          }
+                        >
+                          <Icon className='size-5' aria-hidden='true' />
+                        </span>
+                        <div className='min-w-0'>
+                          <div className='flex flex-wrap items-center gap-2'>
+                            <strong className='wrap-anywhere'>{p.name}</strong>
+                            <Badge
+                              variant={p.is_active ? 'secondary' : 'outline'}
                             >
-                              <Edit className='size-4' aria-hidden='true' />
-                            </Button>
-                            <Button
-                              variant='ghost'
-                              size='icon'
-                              aria-label={t('Delete prize')}
-                              onClick={() => setDeletingPrize(p)}
-                            >
-                              <Trash2 className='size-4' aria-hidden='true' />
-                            </Button>
+                              {p.is_active ? t('On') : t('Off')}
+                            </Badge>
                           </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+                          <p className='text-muted-foreground mt-1 text-xs wrap-anywhere'>
+                            <span>
+                              {subscription
+                                ? t('Subscription')
+                                : t('Gift Balance')}
+                            </span>{' '}
+                            ·{' '}
+                            {subscription
+                              ? planById.get(p.plan_id)?.title
+                              : usd(p.face_value_quota)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className='space-y-1 text-xs tabular-nums'>
+                        <p>
+                          {t('Unit Cost')} {usd(p.cost_value_quota)} ·{' '}
+                          {t('Weight')} {p.weight}
+                        </p>
+                        <p className='text-muted-foreground'>
+                          {p.category === 'DYNAMIC'
+                            ? t('Max Daily Quantity')
+                            : t('Min Floor Quantity')}{' '}
+                          {p.category === 'DYNAMIC'
+                            ? p.max_quantity
+                            : p.min_quantity}{' '}
+                          {p.category === 'FIXED' &&
+                            ` · ${formatLotteryPercent(p.budget_ratio, locale)}`}
+                        </p>
+                      </div>
+                      <div className='flex flex-wrap gap-1 text-xs'>
+                        {p.min_yesterday_cash_quota > 0 && (
+                          <Badge variant='outline'>
+                            {t('Min {{amount}}', {
+                              amount: usd(p.min_yesterday_cash_quota),
+                            })}
+                          </Badge>
+                        )}
+                        {p.exclude_bonus_draw && (
+                          <Badge variant='secondary'>
+                            {t('Daily Draws Only')}
+                          </Badge>
+                        )}
+                        {p.min_yesterday_cash_quota === 0 &&
+                          !p.exclude_bonus_draw && (
+                            <span className='text-muted-foreground'>
+                              {t('No restrictions')}
+                            </span>
+                          )}
+                      </div>
+                      <div className='flex justify-end gap-1'>
+                        <Button
+                          aria-label={t('Edit prize')}
+                          variant='outline'
+                          size='sm'
+                          onClick={() => openEdit(p)}
+                        >
+                          <Edit aria-hidden='true' />
+                          {t('Edit')}
+                        </Button>
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          aria-label={t('Delete prize')}
+                          onClick={() => setDeletingPrize(p)}
+                        >
+                          <Trash2 aria-hidden='true' />
+                        </Button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )
+        })
       )}
-
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='sm:max-w-lg'>
-          <DialogHeader>
+        <DialogContent className='flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl'>
+          <DialogHeader className='border-b px-5 py-4'>
             <DialogTitle>
               {editingId !== null ? t('Edit Prize') : t('Create Prize')}
             </DialogTitle>
           </DialogHeader>
-          <div className='space-y-4'>
-            <div className='grid grid-cols-2 items-end gap-3'>
-              <div className='space-y-1'>
-                <Label>{t('Category')}</Label>
-                <Select
-                  value={form.category}
-                  onValueChange={(v) => {
-                    if (!v) return
-                    const cat = v as LotteryPrizeCategory
-                    if (cat === 'FIXED') {
-                      setForm({
-                        ...form,
-                        category: cat,
-                        prize_type: 'GIFT_BALANCE',
-                        plan_id: 0,
-                        max_quantity: 0,
-                        cost_value_quota: form.face_value_quota,
-                      })
-                    } else {
-                      setForm({
-                        ...form,
-                        category: cat,
-                        min_quantity: 0,
-                        budget_ratio: 0,
-                      })
-                    }
-                  }}
-                >
-                  <SelectTrigger className='w-full'>
-                    <SelectValue>{categoryLabel}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectItem value='DYNAMIC'>
-                      {t('Dynamic Prize')}
-                    </SelectItem>
-                    <SelectItem value='FIXED'>{t('Fixed Prize')}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className='space-y-1'>
-                <Label>{t('Type')}</Label>
-                <Select
-                  value={form.prize_type}
-                  disabled={form.category === 'FIXED'}
-                  onValueChange={(v) => {
-                    if (!v) return
-                    const nextType = v as LotteryPrizeType
-                    if (nextType === 'GIFT_BALANCE') {
-                      setForm({
-                        ...form,
-                        prize_type: nextType,
-                        plan_id: 0,
-                      })
-                    } else {
-                      setForm({
-                        ...form,
-                        prize_type: nextType,
-                        face_value_quota: 0,
-                      })
-                    }
-                  }}
-                >
-                  <SelectTrigger className='w-full'>
-                    <SelectValue>{prizeTypeLabel}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectItem value='GIFT_BALANCE'>
-                      {t('Gift Balance')}
-                    </SelectItem>
-                    <SelectItem value='SUBSCRIPTION'>
-                      {t('Subscription')}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className='grid grid-cols-2 items-end gap-3'>
-              <div className='space-y-1'>
-                <Label>{t('Prize Name')}</Label>
-                <Input
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
-              </div>
-              <div className='space-y-1'>
-                <Label>{t('SKU Code')}</Label>
-                <Input
-                  value={form.sku_code}
-                  onChange={(e) =>
-                    setForm({ ...form, sku_code: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-
-            {form.prize_type === 'SUBSCRIPTION' ? (
-              <div className='space-y-1'>
-                <Label>{t('Subscription Plan')}</Label>
-                <Select
-                  value={form.plan_id > 0 ? String(form.plan_id) : ''}
-                  onValueChange={(v) => {
-                    const pid = Number.parseInt(String(v), 10) || 0
-                    const ref = plans.find((pl) => pl.id === pid)
-                    setForm({
-                      ...form,
-                      plan_id: pid,
-                      name: form.name || ref?.title || '',
-                      cost_value_quota:
-                        form.cost_value_quota > 0
-                          ? form.cost_value_quota
-                          : (ref?.suggested_cost_quota ?? 0),
-                    })
-                  }}
-                >
-                  <SelectTrigger className='w-full'>
-                    <SelectValue placeholder={t('Select a plan')}>
-                      {selectedPlan
-                        ? formatPlanOption(selectedPlan)
-                        : undefined}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent
-                    alignItemWithTrigger={false}
-                    className='max-h-72'
-                  >
-                    {enabledPlans.length > 0 ? (
-                      <SelectGroup>
-                        <SelectLabel>{t('Enabled Plans')}</SelectLabel>
-                        {enabledPlans.map((pl) => (
-                          <SelectItem key={pl.id} value={String(pl.id)}>
-                            {formatPlanOption(pl)}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    ) : null}
-                    {enabledPlans.length > 0 && disabledPlans.length > 0 ? (
-                      <SelectSeparator />
-                    ) : null}
-                    {disabledPlans.length > 0 ? (
-                      <SelectGroup>
-                        <SelectLabel>{t('Disabled Plans')}</SelectLabel>
-                        {disabledPlans.map((pl) => (
-                          <SelectItem key={pl.id} value={String(pl.id)}>
-                            {formatPlanOption(pl)}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    ) : null}
-                  </SelectContent>
-                </Select>
-                {selectedPlan ? (
-                  <p className='text-muted-foreground text-xs'>
-                    {t('Suggested cost from plan price: {{amount}}', {
-                      amount: formatLotteryUSD(
-                        selectedPlan.suggested_cost_quota,
-                        quotaPerUnit,
-                        locale
-                      ),
-                    })}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <div className='space-y-1'>
-                <Label>{t('Face Value (USD)')}</Label>
-                <Input
-                  type='number'
-                  min='0'
-                  step='0.01'
-                  value={quotaToUSDInput(form.face_value_quota, quotaPerUnit)}
-                  onChange={(e) => {
-                    const q = usdInputToQuota(e.target.value, quotaPerUnit)
-                    setForm({
-                      ...form,
-                      face_value_quota: q,
-                      cost_value_quota:
-                        form.category === 'FIXED' ? q : form.cost_value_quota,
-                    })
-                  }}
-                />
-              </div>
-            )}
-
-            <div className='grid grid-cols-2 items-end gap-3'>
-              <div className='space-y-1'>
-                <Label>{t('Pool Cost Value (USD)')}</Label>
-                <Input
-                  type='number'
-                  min='0'
-                  step='0.01'
-                  disabled={form.category === 'FIXED'}
-                  value={quotaToUSDInput(form.cost_value_quota, quotaPerUnit)}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      cost_value_quota: usdInputToQuota(
-                        e.target.value,
-                        quotaPerUnit
-                      ),
-                    })
-                  }
-                />
-              </div>
-              <div className='space-y-1'>
-                <Label>{t('Weight')}</Label>
-                <Input
-                  type='number'
-                  min='0'
-                  value={form.weight}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      weight: Number.parseInt(e.target.value, 10) || 0,
-                    })
-                  }
-                />
-              </div>
-            </div>
-
-            {form.category === 'DYNAMIC' &&
-            form.prize_type === 'GIFT_BALANCE' &&
-            form.cost_value_quota > 0 &&
-            form.cost_value_quota < form.face_value_quota ? (
-              <Alert variant='destructive'>
-                <AlertDescription className='text-xs'>
-                  {t(
-                    'Warning: cost value is lower than face value. Saving requires explicit confirmation.'
-                  )}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
-            {form.category === 'DYNAMIC' ? (
+          <form
+            className='flex min-h-0 flex-col'
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!cannotSave) handleSubmit(false)
+            }}
+          >
+            <div className='min-h-0 space-y-4 overflow-y-auto p-5 text-sm'>
               <div className='grid grid-cols-2 items-end gap-3'>
                 <div className='space-y-1'>
-                  <Label>{t('Max Daily Quantity')}</Label>
-                  <Input
-                    type='number'
-                    min='0'
-                    value={form.max_quantity}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        max_quantity: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                  />
+                  <Label htmlFor='lottery-category'>{t('Category')}</Label>
+                  <Select
+                    value={form.category}
+                    onValueChange={(v) => {
+                      if (!v) return
+                      const cat = v as LotteryPrizeCategory
+                      if (cat === form.category) return
+                      if (cat === 'FIXED') {
+                        setForm({
+                          ...form,
+                          category: cat,
+                          prize_type: 'GIFT_BALANCE',
+                          plan_id: 0,
+                          max_quantity: 0,
+                          cost_value_quota: form.face_value_quota,
+                          min_quantity: 1,
+                        })
+                      } else {
+                        setForm({
+                          ...form,
+                          category: cat,
+                          max_quantity: 1,
+                          min_quantity: 0,
+                          budget_ratio: 0,
+                        })
+                      }
+                    }}
+                  >
+                    <SelectTrigger id='lottery-category' className='w-full'>
+                      <SelectValue>{categoryLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value='DYNAMIC'>
+                        {t('Dynamic Prize')}
+                      </SelectItem>
+                      <SelectItem value='FIXED'>{t('Fixed Prize')}</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className='space-y-1'>
-                  <Label>{t('Sort Order')}</Label>
-                  <Input
-                    type='number'
-                    value={form.sort_order}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        sort_order: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                  />
+                  <Label htmlFor='lottery-type'>{t('Type')}</Label>
+                  <Select
+                    value={form.prize_type}
+                    disabled={form.category === 'FIXED'}
+                    onValueChange={(v) => {
+                      if (!v) return
+                      const nextType = v as LotteryPrizeType
+                      if (nextType === form.prize_type) return
+                      if (nextType === 'GIFT_BALANCE') {
+                        setForm({
+                          ...form,
+                          prize_type: nextType,
+                          cost_value_quota: 0,
+                          plan_id: 0,
+                        })
+                      } else {
+                        setForm({
+                          ...form,
+                          prize_type: nextType,
+                          cost_value_quota: 0,
+                          face_value_quota: 0,
+                        })
+                      }
+                    }}
+                  >
+                    <SelectTrigger id='lottery-type' className='w-full'>
+                      <SelectValue>{prizeTypeLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectItem value='GIFT_BALANCE'>
+                        {t('Gift Balance')}
+                      </SelectItem>
+                      <SelectItem value='SUBSCRIPTION'>
+                        {t('Subscription')}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
-            ) : (
-              <div className='grid items-end gap-3 sm:grid-cols-3'>
-                <div className='space-y-1'>
-                  <Label>{t('Min Floor Quantity')}</Label>
-                  <Input
-                    type='number'
-                    min='0'
-                    value={form.min_quantity}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        min_quantity: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                  />
-                </div>
-                <div className='space-y-1'>
-                  <Label>{t('Expansion Ratio (%)')}</Label>
-                  <Input
-                    type='number'
-                    min='0'
-                    step='1'
-                    value={Number((form.budget_ratio * 100).toFixed(2))}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        budget_ratio:
-                          (Number.parseFloat(e.target.value) || 0) / 100,
-                      })
-                    }
-                  />
-                </div>
-                <div className='space-y-1'>
-                  <Label>{t('Sort Order')}</Label>
-                  <Input
-                    type='number'
-                    value={form.sort_order}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        sort_order: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-            )}
 
-            <div className='bg-muted/30 space-y-3 rounded-lg border p-3'>
-              <div className='space-y-1'>
-                <Label htmlFor='lottery-prize-min-spend'>
-                  {t('Min Yesterday Spend (USD, 0 = Any)')}
-                </Label>
-                <Input
-                  id='lottery-prize-min-spend'
-                  type='number'
-                  min='0'
-                  step='0.01'
-                  value={quotaToUSDInput(
-                    form.min_yesterday_cash_quota,
-                    quotaPerUnit
-                  )}
-                  onChange={(e) =>
+              <div className='grid grid-cols-2 items-end gap-3'>
+                <div className='space-y-1'>
+                  <Label htmlFor='lottery-prize-name'>{t('Prize Name')}</Label>
+                  <Input
+                    id='lottery-prize-name'
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+                <div className='space-y-1'>
+                  <Label htmlFor='lottery-sku-code'>{t('SKU Code')}</Label>
+                  <Input
+                    id='lottery-sku-code'
+                    value={form.sku_code}
+                    onChange={(e) =>
+                      setForm({ ...form, sku_code: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              {form.prize_type === 'SUBSCRIPTION' ? (
+                <div className='space-y-1'>
+                  <Label htmlFor='lottery-subscription-plan'>
+                    {t('Subscription Plan')}
+                  </Label>
+                  <Select
+                    value={form.plan_id > 0 ? String(form.plan_id) : ''}
+                    onValueChange={(v) => {
+                      const pid = Number.parseInt(String(v), 10) || 0
+                      const ref = plans.find((pl) => pl.id === pid)
+                      setForm({
+                        ...form,
+                        plan_id: pid,
+                        name: form.name || ref?.title || '',
+                        cost_value_quota:
+                          form.cost_value_quota > 0 &&
+                          form.cost_value_quota !==
+                            selectedPlan?.suggested_cost_quota
+                            ? form.cost_value_quota
+                            : (ref?.suggested_cost_quota ?? 0),
+                      })
+                    }}
+                  >
+                    <SelectTrigger
+                      id='lottery-subscription-plan'
+                      className='w-full'
+                    >
+                      <SelectValue placeholder={t('Select a plan')}>
+                        {selectedPlan
+                          ? formatPlanOption(selectedPlan)
+                          : undefined}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent
+                      alignItemWithTrigger={false}
+                      className='max-h-72'
+                    >
+                      {enabledPlans.length > 0 ? (
+                        <SelectGroup>
+                          <SelectLabel>{t('Enabled Plans')}</SelectLabel>
+                          {enabledPlans.map((pl) => (
+                            <SelectItem key={pl.id} value={String(pl.id)}>
+                              {formatPlanOption(pl)}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      ) : null}
+                      {enabledPlans.length > 0 && disabledPlans.length > 0 ? (
+                        <SelectSeparator />
+                      ) : null}
+                      {disabledPlans.length > 0 ? (
+                        <SelectGroup>
+                          <SelectLabel>{t('Disabled Plans')}</SelectLabel>
+                          {disabledPlans.map((pl) => (
+                            <SelectItem key={pl.id} value={String(pl.id)}>
+                              {formatPlanOption(pl)}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      ) : null}
+                    </SelectContent>
+                  </Select>
+                  {selectedPlan ? (
+                    <p className='text-muted-foreground text-xs'>
+                      {t('Suggested cost from plan price: {{amount}}', {
+                        amount: formatLotteryUSD(
+                          selectedPlan.suggested_cost_quota,
+                          quotaPerUnit,
+                          locale
+                        ),
+                      })}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <NumberField
+                  decimal
+                  label={t('Face Value (USD)')}
+                  value={form.face_value_quota / unit}
+                  onChange={(value) => {
+                    const face = Math.round(value * unit)
                     setForm({
                       ...form,
-                      min_yesterday_cash_quota: usdInputToQuota(
-                        e.target.value,
-                        quotaPerUnit
-                      ),
+                      face_value_quota: face,
+                      cost_value_quota:
+                        !limited ||
+                        form.cost_value_quota === form.face_value_quota
+                          ? face
+                          : form.cost_value_quota,
+                    })
+                  }}
+                />
+              )}
+              <h4 className='border-t pt-4 text-sm font-semibold'>
+                {t('Budget')} · {t('Qty Rule')}
+              </h4>
+              <div className='grid grid-cols-2 items-end gap-3'>
+                <NumberField
+                  decimal
+                  label={t('Pool Cost Value (USD)')}
+                  disabled={!limited}
+                  value={form.cost_value_quota / unit}
+                  onChange={(value) =>
+                    setForm({
+                      ...form,
+                      cost_value_quota: Math.round(value * unit),
                     })
                   }
                 />
-              </div>
-              <div className='flex items-start justify-between gap-3'>
-                <div className='space-y-0.5'>
-                  <Label htmlFor='lottery-prize-allow-bonus'>
-                    {t('Allow Bonus Draws')}
-                  </Label>
-                  <p className='text-muted-foreground text-xs'>
-                    {t(
-                      'When off, only daily consumption draws can win this prize.'
-                    )}
-                  </p>
-                </div>
-                <Switch
-                  id='lottery-prize-allow-bonus'
-                  checked={!form.exclude_bonus_draw}
-                  onCheckedChange={(checked) =>
-                    setForm({ ...form, exclude_bonus_draw: !checked })
-                  }
+                <NumberField
+                  label={t('Prize weight')}
+                  value={form.weight}
+                  onChange={(weight) => setForm({ ...form, weight })}
                 />
               </div>
-            </div>
+              {form.category === 'DYNAMIC' &&
+              form.prize_type === 'GIFT_BALANCE' &&
+              form.cost_value_quota > 0 &&
+              form.cost_value_quota < form.face_value_quota ? (
+                <Alert variant='destructive'>
+                  <AlertDescription className='text-xs'>
+                    {t(
+                      'Warning: cost value is lower than face value. Saving requires explicit confirmation.'
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
 
-            <div className='flex items-center justify-between pt-2'>
+              <div className='grid grid-cols-2 items-end gap-3 sm:flex [&>*]:flex-1'>
+                {limited ? (
+                  <NumberField
+                    label={t('Max Daily Quantity')}
+                    value={form.max_quantity}
+                    onChange={(max_quantity) =>
+                      setForm({ ...form, max_quantity })
+                    }
+                  />
+                ) : (
+                  <>
+                    <NumberField
+                      label={t('Min Floor Quantity')}
+                      value={form.min_quantity}
+                      onChange={(min_quantity) =>
+                        setForm({ ...form, min_quantity })
+                      }
+                    />
+                    <NumberField
+                      decimal
+                      label={t('Expansion Ratio (%)')}
+                      value={Number((form.budget_ratio * 100).toFixed(8))}
+                      onChange={(ratio) =>
+                        setForm({ ...form, budget_ratio: ratio / 100 })
+                      }
+                    />
+                  </>
+                )}
+                <NumberField
+                  label={t('Sort Order')}
+                  value={form.sort_order}
+                  min={Number.MIN_SAFE_INTEGER}
+                  onChange={(sort_order) => setForm({ ...form, sort_order })}
+                />
+              </div>
+              <div className='space-y-1 rounded-xl bg-teal-500/7 p-3 text-sm'>
+                <p className='font-medium'>
+                  {limited ? t('Max Daily Quantity') : t('Min Floor Quantity')}{' '}
+                  · {quantity} × {usd(unitCost)} = {usd(quantity * unitCost)}
+                </p>
+                <p className='text-muted-foreground text-xs leading-relaxed'>
+                  {limited ? categories[1].hint : categories[0].hint}
+                </p>
+                {form.is_active && (
+                  <p className='text-muted-foreground text-xs leading-relaxed'>
+                    {t(
+                      'If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.',
+                      { rate: formatLotteryPercent(weightShare, locale) }
+                    )}
+                  </p>
+                )}
+              </div>
+              <h4 className='text-sm font-semibold'>{t('Eligibility')}</h4>
+              <div className='bg-muted/30 space-y-3 rounded-lg border p-3'>
+                <NumberField
+                  label={t('Min Yesterday Spend (USD, 0 = Any)')}
+                  decimal
+                  value={form.min_yesterday_cash_quota / unit}
+                  onChange={(amount) =>
+                    setForm({
+                      ...form,
+                      min_yesterday_cash_quota: Math.round(amount * unit),
+                    })
+                  }
+                />
+                <div className='flex items-start justify-between gap-3'>
+                  <div className='space-y-0.5'>
+                    <Label htmlFor='lottery-prize-allow-bonus'>
+                      {t('Allow Bonus Draws')}
+                    </Label>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'When off, only daily consumption draws can win this prize.'
+                      )}
+                    </p>
+                  </div>
+                  <Switch
+                    id='lottery-prize-allow-bonus'
+                    checked={!form.exclude_bonus_draw}
+                    onCheckedChange={(checked) =>
+                      setForm({ ...form, exclude_bonus_draw: !checked })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+            <div className='flex shrink-0 items-center justify-between border-t px-5 py-3'>
               <div className='flex items-center gap-2'>
                 <Switch
+                  id='lottery-active'
                   checked={form.is_active}
                   onCheckedChange={(checked) =>
                     setForm({ ...form, is_active: checked })
                   }
                 />
-                <Label>{t('Active')}</Label>
+                <Label htmlFor='lottery-active'>{t('Active')}</Label>
               </div>
-              <Button
-                disabled={saveMutation.isPending}
-                onClick={() => handleSubmit(false)}
-              >
+              <Button type='submit' disabled={cannotSave}>
                 {t('Save Prize')}
               </Button>
             </div>
-          </div>
+          </form>
         </DialogContent>
       </Dialog>
 

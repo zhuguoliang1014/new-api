@@ -16,16 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import i18n from '@/i18n/config'
+import { toIntlLocale } from '@/i18n/languages'
+import zhCN from '@/i18n/locales/zh.json'
 
+import { getLotteryWinnings } from '../api'
 import { DrawBoard } from '../components/draw-board'
-import { RulesDialog } from '../components/rules-dialog'
+import { formatLotteryPercent } from '../lib/lottery-format'
 import type { LotteryPoolTodayResponse, LotteryUserState } from '../types'
+
+vi.mock('../api', () => ({ getLotteryWinnings: vi.fn() }))
 
 const baseState: LotteryUserState = {
   period_date: '2026-12-31',
@@ -82,7 +88,7 @@ const basePool: LotteryPoolTodayResponse = {
   pool_ready: true,
 }
 
-describe('Lottery DrawBoard & RulesDialog', () => {
+describe('Player lottery', () => {
   it('disables draw button before 06:00 open time', () => {
     const waitingPool: LotteryPoolTodayResponse = {
       ...basePool,
@@ -100,12 +106,12 @@ describe('Lottery DrawBoard & RulesDialog', () => {
         />
       </I18nextProvider>
     )
-    const btn = screen.getByRole('button')
+    const btn = screen.getByRole('button', { name: /06:00/ })
     expect(btn).toBeDisabled()
     expect(btn.textContent).toContain('06:00')
   })
 
-  it('shows banner notice and hides dynamic section when no dynamic prizes', () => {
+  it('shows only the total remaining chances and available prizes', () => {
     render(
       <I18nextProvider i18n={i18n}>
         <DrawBoard
@@ -118,11 +124,54 @@ describe('Lottery DrawBoard & RulesDialog', () => {
         />
       </I18nextProvider>
     )
-    expect(screen.getByText(basePool.banner_notice)).toBeInTheDocument()
+    expect(screen.queryByText(basePool.banner_notice)).not.toBeInTheDocument()
+    expect(screen.getByText('Draws remaining · 3')).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        /Bonus draws|Daily draws|Win rate|T1|T2|30%|Total budget|Activity Rules/i
+      )
+    ).not.toBeInTheDocument()
     expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
   })
 
-  it('keeps dynamic prize card with sold out badge when remain_qty is 0', () => {
+  it('can inspect a prize without drawing and switch interface languages', async () => {
+    const user = userEvent.setup()
+    const onDraw = vi.fn()
+    const instance = i18n.cloneInstance({
+      lng: 'en',
+      debug: false,
+      forkResourceStore: true,
+    })
+    instance.addResourceBundle('zhCN', 'translation', zhCN.translation)
+    render(
+      <I18nextProvider i18n={instance}>
+        <DrawBoard
+          pool={basePool}
+          state={baseState}
+          quotaPerUnit={500000}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={onDraw}
+        />
+      </I18nextProvider>
+    )
+    await user.click(screen.getByRole('button', { name: '$10 Gift Balance' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(
+      dialog.getByText('Gift balances expire 30 days after you win.')
+    ).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await act(async () => {
+      await instance.changeLanguage('zhCN')
+    })
+    expect(await screen.findByText('剩余 3 次')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '立即抽奖' })).toBeEnabled()
+    expect(onDraw).not.toHaveBeenCalled()
+  })
+
+  it('keeps a claimed prize in place with its details and lets other prizes be drawn', async () => {
+    const user = userEvent.setup()
+    const onDraw = vi.fn()
     const soldOutPool: LotteryPoolTodayResponse = {
       ...basePool,
       has_dynamic_prizes: true,
@@ -149,11 +198,57 @@ describe('Lottery DrawBoard & RulesDialog', () => {
           quotaPerUnit={500000}
           isDrawing={false}
           lastResult={null}
-          onDraw={vi.fn()}
+          onDraw={onDraw}
         />
       </I18nextProvider>
     )
-    expect(screen.getByText('Starter Monthly')).toBeInTheDocument()
+    const prizeList = screen.getAllByRole('listitem')
+    expect(prizeList).toHaveLength(2)
+    const first = within(prizeList[0])
+    expect(first.getByText('Fully claimed')).toBeInTheDocument()
+    await user.click(first.getByRole('button', { name: /Starter Monthly/ }))
+    expect(
+      within(await screen.findByRole('dialog')).getByText('Fully claimed')
+    ).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(onDraw).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Draw Now' }))
+    expect(onDraw).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates an open detail and disables drawing when the last unit is claimed', async () => {
+    const user = userEvent.setup()
+    const onDraw = vi.fn()
+    const board = (stock: number) => (
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={{
+            ...basePool,
+            fixed_prizes: [{ ...basePool.fixed_prizes[0], remain_qty: stock }],
+          }}
+          state={baseState}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={onDraw}
+        />
+      </I18nextProvider>
+    )
+    const { rerender } = render(board(1))
+    await user.click(screen.getByRole('button', { name: '$10 Gift Balance' }))
+    const details = within(await screen.findByRole('dialog'))
+    expect(details.queryByText('Fully claimed')).not.toBeInTheDocument()
+    rerender(board(0))
+    expect(details.getByText('Fully claimed')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(screen.getByText('$10 Gift Balance')).toBeVisible()
+    expect(screen.getByText('Fully claimed')).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'All prizes claimed' })
+    ).toBeDisabled()
+    expect(onDraw).not.toHaveBeenCalled()
+    rerender(board(1))
+    expect(screen.queryByText('Fully claimed')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Draw Now' })).toBeEnabled()
   })
 
   it('triggers onDraw when open and user has chances', async () => {
@@ -171,26 +266,70 @@ describe('Lottery DrawBoard & RulesDialog', () => {
         />
       </I18nextProvider>
     )
-    await user.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button', { name: 'Draw Now' }))
     expect(onDraw).toHaveBeenCalledTimes(1)
   })
 
-  it('renders public disclosure rules dialog with inventory', () => {
+  it('loads personal wins on demand and pages independently from the masked feed', async () => {
+    const user = userEvent.setup()
+    const win = {
+      id: '15',
+      created_at: 1800000001,
+      prize_name: 'Personal reward',
+    }
+    vi.mocked(getLotteryWinnings)
+      .mockResolvedValueOnce({ items: [win], next_before_id: '15' })
+      .mockResolvedValueOnce({
+        items: [{ ...win, id: '10', prize_name: 'Older reward' }],
+        next_before_id: '0',
+      })
     render(
-      <I18nextProvider i18n={i18n}>
-        <RulesDialog
-          open
-          onOpenChange={vi.fn()}
-          pool={basePool}
-          quotaPerUnit={500000}
-        />
-      </I18nextProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nextProvider i18n={i18n}>
+          <DrawBoard
+            pool={basePool}
+            state={baseState}
+            isDrawing={false}
+            lastResult={null}
+            onDraw={vi.fn()}
+            recentWinners={[
+              {
+                masked_username: 'r***d',
+                prize_name: 'Week pass',
+                prize_category: 'DYNAMIC',
+                created_at: 1800000002,
+              },
+            ]}
+          />
+        </I18nextProvider>
+      </QueryClientProvider>
     )
-    expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
-    expect(screen.getByText('2026-12-31', { exact: false })).toBeInTheDocument()
+    expect(getLotteryWinnings).not.toHaveBeenCalled()
+    expect(screen.getByText('r***d won Week pass')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'My winnings' }))
+    const mine = within(
+      await screen.findByRole('dialog', { name: 'My winnings' })
+    )
+    expect(await mine.findByText('Personal reward')).toBeInTheDocument()
+    await user.click(mine.getByRole('button', { name: 'Show more' }))
+    expect(await mine.findByText('Older reward')).toBeInTheDocument()
+    expect(getLotteryWinnings).toHaveBeenLastCalledWith('15')
+    expect(
+      mine.queryByRole('button', { name: 'Show more' })
+    ).not.toBeInTheDocument()
+    expect(
+      mine.queryByText(/Missed reward|Week pass|No prize/)
+    ).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Recent Winners' }))
+    const all = within(
+      await screen.findByRole('dialog', { name: 'Recent Winners' })
+    )
+    expect(all.getByText('Week pass')).toBeInTheDocument()
+    expect(all.queryByText('Personal reward')).not.toBeInTheDocument()
   })
 
-  it('shows min yesterday spend and daily-only hints on restricted prizes', () => {
+  it('distinguishes personal restrictions from sold-out stock without explaining tiers', () => {
     const restrictedPool: LotteryPoolTodayResponse = {
       ...basePool,
       has_dynamic_prizes: true,
@@ -223,7 +362,133 @@ describe('Lottery DrawBoard & RulesDialog', () => {
         />
       </I18nextProvider>
     )
-    expect(screen.getByText('Daily Draws Only')).toBeInTheDocument()
-    expect(screen.getByText('Requires', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('VIP Monthly')).toBeInTheDocument()
+    expect(screen.getByText('Not available for this draw')).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Fully claimed|Daily Draws Only|Requires/)
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
   })
+})
+
+describe('Draw eligibility guard', () => {
+  it.each([
+    { name: 'sold out', prize: { remain_qty: 0 }, state: {} },
+    {
+      name: 'minimum spend not met',
+      prize: { min_yesterday_cash_quota: 30 * 500000 },
+      state: {},
+    },
+    {
+      name: 'bonus-only user and daily-only prize',
+      prize: { exclude_bonus_draw: true },
+      state: { daily_quota: 0 },
+    },
+    {
+      name: 'limited prize already won',
+      prize: { category: 'DYNAMIC' as const },
+      state: { dynamic_wins_today: 1 },
+    },
+  ])('does not use a chance when $name', async ({ prize, state }) => {
+    const onDraw = vi.fn()
+    const item = { ...basePool.fixed_prizes[0], ...prize }
+    const limited = item.category === 'DYNAMIC'
+    render(
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={{
+            ...basePool,
+            has_dynamic_prizes: limited,
+            dynamic_prizes: limited ? [item] : [],
+            fixed_prizes: limited ? [] : [item],
+          }}
+          state={{ ...baseState, ...state }}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={onDraw}
+        />
+      </I18nextProvider>
+    )
+    const button = screen.getByRole('button', {
+      name:
+        item.remain_qty === 0
+          ? 'All prizes claimed'
+          : 'No eligible prizes left',
+    })
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(onDraw).not.toHaveBeenCalled()
+  })
+  it('allows daily-only prizes without explaining qualifying buckets or win rates', () => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={{
+            ...basePool,
+            fixed_prizes: [
+              { ...basePool.fixed_prizes[0], exclude_bonus_draw: true },
+            ],
+          }}
+          state={{ ...baseState, effective_win_rate: 0.045 }}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={vi.fn()}
+        />
+      </I18nextProvider>
+    )
+    expect(screen.queryByText('4.5%')).not.toBeInTheDocument()
+    expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Draw Now' })).toBeEnabled()
+  })
+  it.each([
+    { state: baseState, pending: true, label: 'Drawing...' },
+    {
+      state: { ...baseState, daily_quota: 0, bonus_quota: 0 },
+      pending: false,
+      label: 'No Draw Chances Left',
+    },
+    {
+      state: { ...baseState, period_date: '2026-12-30' },
+      pending: false,
+      label: 'Settling Pool',
+    },
+  ])(
+    'prevents extra requests while showing $label',
+    async ({ state, pending, label }) => {
+      const onDraw = vi.fn()
+      render(
+        <I18nextProvider i18n={i18n}>
+          <DrawBoard
+            pool={basePool}
+            state={state}
+            isDrawing={pending}
+            lastResult={null}
+            onDraw={onDraw}
+          />
+        </I18nextProvider>
+      )
+      const button = screen.getByRole('button', { name: label })
+      expect(button).toBeDisabled()
+      await userEvent.click(button)
+      expect(onDraw).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('Lottery number formats', () => {
+  it.each(['zhCN', 'zhTW', 'en', 'ja', 'fr', 'ru', 'vi', 'invalid_locale'])(
+    'keeps small probabilities nonzero in %s',
+    (language) => {
+      const locale = toIntlLocale(language)
+      expect(formatLotteryPercent(0.000005, locale)).not.toBe(
+        formatLotteryPercent(0, locale)
+      )
+      expect(formatLotteryPercent(0.125, locale)).toBe(
+        new Intl.NumberFormat(locale, {
+          style: 'percent',
+          maximumFractionDigits: 2,
+        }).format(0.125)
+      )
+    }
+  )
 })

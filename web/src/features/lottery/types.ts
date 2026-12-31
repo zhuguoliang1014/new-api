@@ -119,6 +119,17 @@ export interface MaskedWinnerFeedItem {
   created_at: number
 }
 
+export interface LotteryWinning {
+  id: string
+  prize_name: string
+  created_at: number
+}
+
+export interface LotteryWinningsPage {
+  items: LotteryWinning[]
+  next_before_id: string
+}
+
 export interface LotteryMeResponse {
   state: LotteryUserState
   my_records: LotteryDrawRecord[]

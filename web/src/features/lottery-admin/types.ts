@@ -74,6 +74,7 @@ export interface LotteryPrize {
   sort_order: number
   min_yesterday_cash_quota: number
   exclude_bonus_draw: boolean
+  release_schedule_json?: string
   created_at?: number
   updated_at?: number
 }
@@ -94,6 +95,7 @@ export interface LotteryPrizePayload {
   sort_order: number
   min_yesterday_cash_quota: number
   exclude_bonus_draw: boolean
+  release_schedule_json?: string
   confirm_below_face_value?: boolean
 }
 

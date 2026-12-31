@@ -46,7 +46,7 @@ export function formatLotteryPercent(
 ): string {
   return new Intl.NumberFormat(locale, {
     style: 'percent',
-    maximumFractionDigits: 1,
+    maximumFractionDigits: rate > 0 && rate < 0.0001 ? 6 : 2,
   }).format(rate)
 }
 

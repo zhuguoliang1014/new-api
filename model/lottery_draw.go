@@ -695,6 +695,41 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 	return &result, nil
 }
 
+// LotteryWinning is the public receipt, without the draw's internal accounting fields.
+type LotteryWinning struct {
+	Id        int64  `json:"id,string"`
+	PrizeName string `json:"prize_name"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type LotteryWinningsPage struct {
+	Items        []LotteryWinning `json:"items"`
+	NextBeforeID int64            `json:"next_before_id,string"`
+}
+
+// ListLotteryWinnings pages by receipt ID so new draws cannot shift an older page.
+func ListLotteryWinnings(userID int, beforeID int64) (*LotteryWinningsPage, error) {
+	if userID <= 0 {
+		return nil, common.NewMessage("Invalid user ID")
+	}
+	const pageSize = 20
+	query := DB.Model(&LotteryDrawRecord{}).
+		Select("id", "prize_name", "created_at").
+		Where("user_id = ? AND won = ?", userID, true)
+	if beforeID > 0 {
+		query = query.Where("id < ?", beforeID)
+	}
+	page := &LotteryWinningsPage{Items: make([]LotteryWinning, 0, pageSize+1)}
+	if err := query.Order("id DESC").Limit(pageSize + 1).Find(&page.Items).Error; err != nil {
+		return nil, err
+	}
+	if len(page.Items) > pageSize {
+		page.Items = page.Items[:pageSize]
+		page.NextBeforeID = page.Items[pageSize-1].Id
+	}
+	return page, nil
+}
+
 // MaskedWinnerFeedItem represents one public anonymized winning entry.
 type MaskedWinnerFeedItem struct {
 	MaskedUsername string `json:"masked_username"`

@@ -78,6 +78,7 @@ describe('PrizesTab safeguard and localized selects', () => {
           sort_order: 20,
           min_yesterday_cash_quota: 0,
           exclude_bonus_draw: false,
+          release_schedule_json: '[{"hour":9,"minute":0,"ratio":1}]',
           created_at: 1,
           updated_at: 1,
         },
@@ -115,6 +116,7 @@ describe('PrizesTab safeguard and localized selects', () => {
         expect.objectContaining({
           prize_type: 'GIFT_BALANCE',
           plan_id: 0,
+          release_schedule_json: '[{"hour":9,"minute":0,"ratio":1}]',
           min_quantity: 0,
           budget_ratio: 0,
         })
@@ -158,5 +160,27 @@ describe('PrizesTab safeguard and localized selects', () => {
         })
       )
     })
+  })
+  it('shows the floor cost before saving a small balance prize', async () => {
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nextProvider i18n={i18n}>
+          <PrizesTab />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Add Fixed Prize' })
+    )
+    const face = screen.getByLabelText('Face Value (USD)')
+    await user.clear(face)
+    await user.type(face, '0.35')
+    const floor = screen.getByLabelText('Min Floor Quantity')
+    await user.clear(floor)
+    await user.type(floor, '20')
+    expect(screen.getByText(/20 × \$0\.35 = \$7/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Pool Cost Value (USD)')).toBeDisabled()
+    expect(updateAdminLotteryPrize).not.toHaveBeenCalled()
   })
 })

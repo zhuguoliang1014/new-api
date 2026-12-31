@@ -16,6 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  ChartPie,
+  SlidersHorizontal,
+  Gift,
+  Ticket,
+  History,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -36,18 +43,38 @@ export function LotteryAdmin() {
         {t('Lottery Management')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
-        <Tabs defaultValue='today' className='space-y-4'>
-          <TabsList className='flex-wrap'>
-            <TabsTrigger value='today'>{t("Today's Pool")}</TabsTrigger>
-            <TabsTrigger value='config'>{t('Config & Visibility')}</TabsTrigger>
-            <TabsTrigger value='prizes'>{t('Prizes')}</TabsTrigger>
-            <TabsTrigger value='grants'>{t('Grants & Batches')}</TabsTrigger>
-            <TabsTrigger value='records'>{t('History & Records')}</TabsTrigger>
-          </TabsList>
+        <Tabs defaultValue='today' className='min-w-0 gap-5'>
+          <div className='max-w-full overflow-x-auto border-b pb-1'>
+            <TabsList
+              variant='line'
+              className='h-10! gap-2 max-sm:h-auto! max-sm:w-full max-sm:gap-0 max-sm:[&>button]:h-auto max-sm:[&>button]:flex-col max-sm:[&>button]:px-1 max-sm:[&>button]:text-xs'
+            >
+              <TabsTrigger className='px-3' value='today'>
+                <ChartPie aria-hidden='true' />
+                {t("Today's Pool")}
+              </TabsTrigger>
+              <TabsTrigger className='px-3' value='config'>
+                <SlidersHorizontal aria-hidden='true' />
+                {t('Config & Visibility')}
+              </TabsTrigger>
+              <TabsTrigger className='px-3' value='prizes'>
+                <Gift aria-hidden='true' />
+                {t('Prizes')}
+              </TabsTrigger>
+              <TabsTrigger className='px-3' value='grants'>
+                <Ticket aria-hidden='true' />
+                {t('Grants & Batches')}
+              </TabsTrigger>
+              <TabsTrigger className='px-3' value='records'>
+                <History aria-hidden='true' />
+                {t('History & Records')}
+              </TabsTrigger>
+            </TabsList>
+          </div>
           <TabsContent value='today'>
             <TodayPoolTab />
           </TabsContent>
-          <TabsContent value='config'>
+          <TabsContent value='config' keepMounted>
             <ConfigTab />
           </TabsContent>
           <TabsContent value='prizes'>

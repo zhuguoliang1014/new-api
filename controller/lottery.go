@@ -13,12 +13,12 @@ import (
 )
 
 type lotteryPublicPrizeItem struct {
-	Id             int64  `json:"id"`
-	Category       string `json:"category"`
-	PrizeType      string `json:"prize_type"`
-	SkuCode        string `json:"sku_code"`
-	Name           string `json:"name"`
-	FaceValueQuota int64  `json:"face_value_quota"`
+	Id                    int64  `json:"id"`
+	Category              string `json:"category"`
+	PrizeType             string `json:"prize_type"`
+	SkuCode               string `json:"sku_code"`
+	Name                  string `json:"name"`
+	FaceValueQuota        int64  `json:"face_value_quota"`
 	TotalQty              int    `json:"total_qty"`
 	RemainQty             int    `json:"remain_qty"`
 	IsHighlight           bool   `json:"is_highlight"`
@@ -59,13 +59,17 @@ func GetLotteryPoolToday(c *gin.Context) {
 		hasDynamic = pool.HasDynamicPrizes
 		bannerNotice = pool.BannerNotice
 		for _, item := range items {
+			// The draw excludes zero-weight entries even when they have stock.
+			if item.Weight <= 0 {
+				continue
+			}
 			pub := lotteryPublicPrizeItem{
-				Id:             item.Id,
-				Category:       item.Category,
-				PrizeType:      item.PrizeType,
-				SkuCode:        item.SkuCode,
-				Name:           item.Name,
-				FaceValueQuota: item.FaceValueQuota,
+				Id:                    item.Id,
+				Category:              item.Category,
+				PrizeType:             item.PrizeType,
+				SkuCode:               item.SkuCode,
+				Name:                  item.Name,
+				FaceValueQuota:        item.FaceValueQuota,
 				TotalQty:              item.TotalQty,
 				RemainQty:             item.RemainingQty,
 				IsHighlight:           item.IsHighlight,
@@ -129,10 +133,13 @@ func GetLotteryMe(c *gin.Context) {
 	if l, err := strconv.Atoi(c.DefaultQuery("limit", "20")); err == nil && l > 0 && l <= 50 {
 		limit = l
 	}
-	var myRecords []model.LotteryDrawRecord
-	if err := model.DB.Where("user_id = ?", userId).Order("id DESC").Limit(limit).Find(&myRecords).Error; err != nil {
-		common.ApiError(c, err)
-		return
+	myRecords := []model.LotteryDrawRecord{}
+	// Older clients still consume the mixed history. The new page loads wins on demand.
+	if c.Query("history") != "none" {
+		if err := model.DB.Where("user_id = ?", userId).Order("id DESC").Limit(limit).Find(&myRecords).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	winners, err := model.GetRecentMaskedWinners(20)
 	if err != nil {
@@ -148,6 +155,21 @@ func GetLotteryMe(c *gin.Context) {
 			"recent_winners": winners,
 		},
 	})
+}
+
+// GetLotteryWinnings returns only the signed-in user's awarded prizes.
+func GetLotteryWinnings(c *gin.Context) {
+	beforeID, err := strconv.ParseInt(c.DefaultQuery("before_id", "0"), 10, 64)
+	if err != nil || beforeID < 0 {
+		common.ApiError(c, common.NewMessage("Invalid request parameter format"))
+		return
+	}
+	page, err := model.ListLotteryWinnings(c.GetInt("id"), beforeID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": page})
 }
 
 // ExecuteLotteryDraw runs one atomic draw for the authenticated user.

@@ -180,6 +180,8 @@ export function GrantsTab() {
                 </td>
                 <td className='px-3 py-2'>
                   <Switch
+                    aria-label={b.title}
+                    disabled={toggleMutation.isPending}
                     checked={b.is_active}
                     onCheckedChange={(checked) =>
                       toggleMutation.mutate({
@@ -210,7 +212,7 @@ export function GrantsTab() {
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-5'>
+        <CardContent className='grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1.5fr_auto]'>
           <div className='space-y-1'>
             <Label htmlFor='lottery-grant-user'>{t('User')}</Label>
             <UserSearchPicker
@@ -220,8 +222,9 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Draws')}</Label>
+            <Label htmlFor='lottery-draws'>{t('Draws')}</Label>
             <Input
+              id='lottery-draws'
               type='number'
               min='1'
               value={grantCount}
@@ -229,8 +232,11 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Expire Days (0 = Never)')}</Label>
+            <Label htmlFor='lottery-expire-days-0-never'>
+              {t('Expire Days (0 = Never)')}
+            </Label>
             <Input
+              id='lottery-expire-days-0-never'
               type='number'
               min='0'
               value={grantExpireDays}
@@ -238,8 +244,9 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Note')}</Label>
+            <Label htmlFor='lottery-note'>{t('Note')}</Label>
             <Input
+              id='lottery-note'
               value={grantNote}
               onChange={(e) => setGrantNote(e.target.value)}
             />
@@ -256,11 +263,11 @@ export function GrantsTab() {
         </CardContent>
       </Card>
 
-      <Card>
+      <details className='bg-card space-y-4 rounded-xl border py-4'>
+        <summary className='cursor-pointer px-5 text-base font-semibold'>
+          {t('Create Lazy Global Grant Batch')}
+        </summary>
         <CardHeader>
-          <CardTitle className='text-base'>
-            {t('Create Lazy Global Grant Batch')}
-          </CardTitle>
           <CardDescription>
             {t(
               'Avoids mass DB writes. Eligible users automatically claim once when visiting the lottery page.'
@@ -269,21 +276,22 @@ export function GrantsTab() {
         </CardHeader>
         <CardContent className='grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           <div className='space-y-1'>
-            <Label>{t('Batch Title')}</Label>
+            <Label htmlFor='lottery-batch-title'>{t('Batch Title')}</Label>
             <Input
+              id='lottery-batch-title'
               value={batchTitle}
               onChange={(e) => setBatchTitle(e.target.value)}
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Target Bucket')}</Label>
+            <Label htmlFor='lottery-target-bucket'>{t('Target Bucket')}</Label>
             <Select
               value={batchBucket}
               onValueChange={(v) => {
                 if (v === 'daily' || v === 'bonus') setBatchBucket(v)
               }}
             >
-              <SelectTrigger className='w-full'>
+              <SelectTrigger id='lottery-target-bucket' className='w-full'>
                 <SelectValue>
                   {batchBucket === 'daily'
                     ? t('Daily Bucket')
@@ -297,8 +305,11 @@ export function GrantsTab() {
             </Select>
           </div>
           <div className='space-y-1'>
-            <Label>{t('Draws per User')}</Label>
+            <Label htmlFor='lottery-draws-per-user'>
+              {t('Draws per User')}
+            </Label>
             <Input
+              id='lottery-draws-per-user'
               type='number'
               min='1'
               value={batchCount}
@@ -306,8 +317,11 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Batch Expire Days (0 = Never)')}</Label>
+            <Label htmlFor='lottery-batch-expire-days-0-never'>
+              {t('Batch Expire Days (0 = Never)')}
+            </Label>
             <Input
+              id='lottery-batch-expire-days-0-never'
               type='number'
               min='0'
               max='3650'
@@ -316,8 +330,11 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Require Active Days (0 = Any)')}</Label>
+            <Label htmlFor='lottery-require-active-days-0-any'>
+              {t('Require Active Days (0 = Any)')}
+            </Label>
             <Input
+              id='lottery-require-active-days-0-any'
               type='number'
               min='0'
               value={batchActiveDays}
@@ -325,8 +342,11 @@ export function GrantsTab() {
             />
           </div>
           <div className='space-y-1'>
-            <Label>{t('Max Claims (0 = Unlimited)')}</Label>
+            <Label htmlFor='lottery-max-claims-0-unlimited'>
+              {t('Max Claims (0 = Unlimited)')}
+            </Label>
             <Input
+              id='lottery-max-claims-0-unlimited'
               type='number'
               min='0'
               value={batchMaxClaims}
@@ -336,10 +356,11 @@ export function GrantsTab() {
           <div className='flex items-end justify-between gap-2 pb-1'>
             <div className='flex items-center gap-2'>
               <Switch
+                id='lottery-paid-only'
                 checked={batchRequireTopup}
                 onCheckedChange={setBatchRequireTopup}
               />
-              <Label>{t('Paid Users Only')}</Label>
+              <Label htmlFor='lottery-paid-only'>{t('Paid Users Only')}</Label>
             </div>
             <Button
               disabled={createBatchMutation.isPending || !batchTitle.trim()}
@@ -349,7 +370,7 @@ export function GrantsTab() {
             </Button>
           </div>
         </CardContent>
-      </Card>
+      </details>
 
       <Card>
         <CardHeader>

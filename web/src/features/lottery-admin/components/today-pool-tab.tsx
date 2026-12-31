@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Calculator, RefreshCw } from 'lucide-react'
+import {
+  Calculator,
+  RefreshCw,
+  ChartNoAxesColumn,
+  Wallet,
+  Coins,
+  Ticket,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -26,7 +33,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -59,11 +65,11 @@ const BAR_COLORS = [
   'bg-blue-500',
   'bg-emerald-500',
   'bg-amber-500',
-  'bg-violet-500',
+  'bg-teal-500',
   'bg-rose-500',
   'bg-cyan-500',
-  'bg-indigo-500',
-  'bg-teal-500',
+  'bg-orange-500',
+  'bg-lime-500',
 ]
 
 function getTodayUTC8Date(): string {
@@ -144,8 +150,56 @@ export function TodayPoolTab() {
     openStatusLabel = t('Waiting')
   }
 
+  const usd = (value: number) => formatLotteryUSD(value, quotaPerUnit, locale)
+  const issued = detail.issued_dynamic_quota + detail.issued_fixed_quota
+  const actualRate =
+    detail.total_draws > 0
+      ? formatLotteryPercent(detail.total_wins / detail.total_draws, locale)
+      : '—'
+  const metrics = pool
+    ? [
+        {
+          icon: ChartNoAxesColumn,
+          title: t('Actual win rate'),
+          value: actualRate,
+          hint: t('{{wins}} wins in {{draws}} draws', {
+            wins: detail.total_wins,
+            draws: detail.total_draws,
+          }),
+          tone: 'text-teal-600 dark:text-teal-300',
+        },
+        {
+          icon: Wallet,
+          title: t('Total Available Budget'),
+          value: usd(detail.budget_plus_subsidy),
+          hint: t('Carryover in {{in}} · Subsidy {{sub}}', {
+            in: usd(pool.carryover_in_quota),
+            sub: usd(pool.subsidy_used_quota),
+          }),
+          tone: 'text-blue-600 dark:text-blue-300',
+        },
+        {
+          icon: Ticket,
+          title: t('Issued cost'),
+          value: usd(issued),
+          hint: t('Allocated: {{amount}}', {
+            amount: usd(pool.allocated_quota),
+          }),
+          tone: 'text-emerald-600 dark:text-emerald-300',
+        },
+        {
+          icon: Coins,
+          title: t('Yesterday Net Cash'),
+          value: usd(pool.yesterday_net_cash_quota),
+          hint: t('Ratio {{ratio}}', {
+            ratio: formatLotteryPercent(pool.pool_ratio, locale),
+          }),
+          tone: 'text-amber-600 dark:text-amber-300',
+        },
+      ]
+    : []
   return (
-    <div className='space-y-6'>
+    <div className='space-y-5'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex flex-wrap items-center gap-2'>
           <Input
@@ -166,12 +220,8 @@ export function TodayPoolTab() {
               {t('Today')}
             </Button>
           ) : null}
-          {pool ? (
-            <Badge
-              variant={
-                detail.reconciliation_diff === 0 ? 'default' : 'destructive'
-              }
-            >
+          {pool && detail.reconciliation_diff !== 0 ? (
+            <Badge variant='destructive'>
               {t('Reconciliation diff: {{amount}}', {
                 amount: formatLotteryUSD(
                   detail.reconciliation_diff,
@@ -181,17 +231,19 @@ export function TodayPoolTab() {
               })}
             </Badge>
           ) : null}
-          <Badge variant='outline'>
-            {t('Status: {{status}}', { status: openStatusLabel })}
-          </Badge>
+          {selectedDate === todayDate && (
+            <Badge variant='outline'>
+              {t('Status: {{status}}', { status: openStatusLabel })}
+            </Badge>
+          )}
         </div>
         <div className='flex flex-wrap items-center gap-2'>
-          <Button variant='outline' onClick={() => setSimOpen(true)}>
+          <Button onClick={() => setSimOpen(true)}>
             <Calculator className='mr-2 size-4' aria-hidden='true' />
             {t('Simulate Budget')}
           </Button>
           <Button
-            variant='default'
+            variant='outline'
             disabled={
               generateMutation.isPending ||
               (pool !== null && !detail.can_regenerate)
@@ -219,261 +271,134 @@ export function TodayPoolTab() {
         />
       ) : (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-            <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
-                  {t('Yesterday Net Cash')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className='text-xl font-bold tabular-nums'>
-                  {formatLotteryUSD(
-                    pool.yesterday_net_cash_quota,
-                    quotaPerUnit,
-                    locale
-                  )}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Ratio {{ratio}}', {
-                    ratio: formatLotteryPercent(pool.pool_ratio, locale),
-                  })}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
-                  {t('Total Available Budget')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className='text-xl font-bold tabular-nums'>
-                  {formatLotteryUSD(
-                    detail.budget_plus_subsidy,
-                    quotaPerUnit,
-                    locale
-                  )}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Carryover in {{in}} · Subsidy {{sub}}', {
-                    in: formatLotteryUSD(
-                      pool.carryover_in_quota,
-                      quotaPerUnit,
-                      locale
-                    ),
-                    sub: formatLotteryUSD(
-                      pool.subsidy_used_quota,
-                      quotaPerUnit,
-                      locale
-                    ),
-                  })}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
-                  {t('Allocated / Carryover Out')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className='text-xl font-bold tabular-nums'>
-                  {formatLotteryUSD(pool.allocated_quota, quotaPerUnit, locale)}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Next carryover {{out}}', {
-                    out: formatLotteryUSD(
-                      pool.next_carryover_quota,
-                      quotaPerUnit,
-                      locale
-                    ),
-                  })}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className='pb-2'>
-                <CardTitle className='text-muted-foreground text-xs font-medium'>
-                  {t('Draws / Wins Today')}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className='text-xl font-bold tabular-nums'>
-                  {detail.total_draws} / {detail.total_wins}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Issued {{amount}}', {
-                    amount: formatLotteryUSD(
-                      detail.issued_fixed_quota + detail.issued_dynamic_quota,
-                      quotaPerUnit,
-                      locale
-                    ),
-                  })}
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className='text-base'>
-                {t('Budget Distribution by Prize')}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className='space-y-4'>
-              {detail.items.length === 0 ? (
-                <p className='text-muted-foreground text-sm'>
-                  {t('No prizes allocated into today pool.')}
-                </p>
-              ) : (
-                <>
-                  <div className='flex h-6 w-full overflow-hidden rounded-full border'>
-                    {detail.items.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className={BAR_COLORS[idx % BAR_COLORS.length]}
-                        style={{
-                          width: `${Math.max(item.budget_share_pct, 0)}%`,
-                        }}
-                        title={`${item.name}: ${item.budget_share_pct.toFixed(1)}%`}
-                      />
-                    ))}
-                  </div>
-                  <div className='flex flex-wrap gap-3 text-xs'>
-                    {detail.items.map((item, idx) => (
-                      <div key={item.id} className='flex items-center gap-1.5'>
-                        <span
-                          className={`inline-block size-2.5 rounded-full ${BAR_COLORS[idx % BAR_COLORS.length]}`}
-                        />
-                        <span>
-                          {item.name} ({item.budget_share_pct.toFixed(1)}%)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
+          <dl className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
+            {metrics.map(({ icon: Icon, title, value, hint, tone }) => (
+              <div
+                key={title}
+                className='bg-card flex min-w-0 flex-col gap-2 rounded-xl border p-4 first:border-teal-500/30 first:bg-teal-500/5'
+              >
+                <dt className='text-muted-foreground flex items-center gap-2 text-sm'>
+                  <Icon
+                    className={`size-4 shrink-0 ${tone}`}
+                    aria-hidden='true'
+                  />
+                  {title}
+                </dt>
+                <dd className='text-2xl font-bold wrap-anywhere tabular-nums'>
+                  {value}
+                </dd>
+                <dd className='text-muted-foreground text-xs'>{hint}</dd>
+              </div>
+            ))}
+          </dl>
+          <Card className='gap-4'>
+            <CardHeader className='flex flex-wrap items-center justify-between gap-2'>
               <CardTitle className='text-base'>
                 {t('Prize Allocation & Stock Breakdown')}
               </CardTitle>
+              <span className='text-muted-foreground text-xs'>
+                {t('Next carryover {{out}}', {
+                  out: usd(pool.next_carryover_quota),
+                })}
+              </span>
             </CardHeader>
             <CardContent>
-              <div className='overflow-x-auto rounded-md border'>
-                <table className='w-full text-sm'>
-                  <thead className='bg-muted/50 border-b text-xs'>
-                    <tr>
-                      <th className='px-3 py-2 text-left font-medium'>
-                        {t('Prize')}
-                      </th>
-                      <th className='px-3 py-2 text-left font-medium'>
-                        {t('Category')}
-                      </th>
-                      <th className='px-3 py-2 text-right font-medium'>
-                        {t('Unit Cost')}
-                      </th>
-                      <th className='px-3 py-2 text-right font-medium'>
-                        {t('Total / Issued / Left')}
-                      </th>
-                      <th className='px-3 py-2 text-right font-medium'>
-                        {t('Budget Share')}
-                      </th>
-                      <th className='px-3 py-2 text-right font-medium'>
-                        {t('Active Weight')}
-                      </th>
-                      <th className='px-3 py-2 text-left font-medium'>
-                        {t('Status')}
-                      </th>
-                      <th className='px-3 py-2 text-left font-medium'>
-                        {t('Allocation Reason')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.items.map((item) => (
-                      <tr
-                        key={item.id}
-                        className='hover:bg-muted/30 border-b transition-colors last:border-0'
-                      >
-                        <td className='px-3 py-2 font-medium'>
-                          {item.name}
-                          {item.is_highlight ? (
-                            <Badge variant='outline' className='ml-2'>
-                              {t('Highlight')}
-                            </Badge>
-                          ) : null}
-                        </td>
-                        <td className='px-3 py-2'>
-                          <Badge
-                            variant={
-                              item.category === 'DYNAMIC'
-                                ? 'default'
-                                : 'secondary'
-                            }
-                          >
-                            {item.category === 'DYNAMIC'
-                              ? t('Dynamic Prize')
-                              : t('Fixed Prize')}
-                          </Badge>
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {formatLotteryUSD(
-                            item.cost_value_quota,
-                            quotaPerUnit,
-                            locale
+              {detail.items.length === 0 && (
+                <p className='text-muted-foreground'>
+                  {t('No prizes allocated into today pool.')}
+                </p>
+              )}
+              <div className='divide-y'>
+                {detail.items.map((item, index) => {
+                  let status = t('Available')
+                  if (item.status === 'expired') status = t('Expired')
+                  if (item.status === 'sold_out') status = t('Exhausted')
+                  const color = BAR_COLORS[index % BAR_COLORS.length]
+                  return (
+                    <div
+                      key={item.id}
+                      className='grid grid-cols-2 items-center gap-x-5 gap-y-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[1.4fr_1fr_1fr_.65fr]'
+                    >
+                      <div className='col-span-2 min-w-0 lg:col-span-1'>
+                        <div className='flex flex-wrap items-center gap-2'>
+                          <strong className='wrap-anywhere'>{item.name}</strong>
+                          <Badge variant='outline'>{status}</Badge>
+                          {item.is_highlight && (
+                            <Badge variant='secondary'>{t('Highlight')}</Badge>
                           )}
-                        </td>
-                        <td className='px-3 py-2 text-right font-mono tabular-nums'>
+                        </div>
+                        <p className='text-muted-foreground mt-1 text-xs'>
+                          {item.category === 'DYNAMIC'
+                            ? t('Dynamic Prize')
+                            : t('Fixed Prize')}{' '}
+                          · {t('Unit Cost')} {usd(item.cost_value_quota)}
+                        </p>
+                      </div>
+                      <div className='space-y-1.5'>
+                        <div className='flex flex-wrap justify-between gap-1 text-xs'>
+                          <span className='text-muted-foreground'>
+                            {t('Budget Share')}
+                          </span>
+                          <strong>
+                            {formatLotteryPercent(
+                              item.budget_share_pct / 100,
+                              locale
+                            )}
+                          </strong>
+                        </div>
+                        <div className='bg-muted h-2 overflow-hidden rounded-full'>
+                          <div
+                            className={`h-full rounded-full ${color}`}
+                            style={{ width: `${item.budget_share_pct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className='text-right tabular-nums'>
+                        <p className='text-muted-foreground text-xs'>
+                          {t('Total / Issued / Left')}
+                        </p>
+                        <p className='mt-1 font-semibold'>
                           {item.total_qty} / {item.issued_qty} /{' '}
                           {item.remaining_qty}
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {item.budget_share_pct.toFixed(1)}%
-                        </td>
-                        <td className='px-3 py-2 text-right tabular-nums'>
-                          {item.active_weight_share_pct.toFixed(1)}%
-                        </td>
-                        <td className='px-3 py-2'>
-                          <Badge
-                            variant={
-                              item.status === 'available'
-                                ? 'default'
-                                : 'secondary'
-                            }
-                          >
-                            {item.status === 'available'
-                              ? t('Available')
-                              : t('Exhausted')}
-                          </Badge>
-                        </td>
-                        <td className='text-muted-foreground px-3 py-2 text-xs'>
-                          {item.allocation_reason}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </p>
+                      </div>
+                      <div className='col-span-2 flex justify-between gap-1 text-right tabular-nums lg:col-span-1 lg:block'>
+                        <p className='text-muted-foreground text-xs'>
+                          {t('Issued cost')}
+                        </p>
+                        <strong>{usd(item.issued_cost_quota)}</strong>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </CardContent>
           </Card>
-
-          {detail.notes.length > 0 ? (
-            <Alert>
-              <AlertDescription className='space-y-1 text-xs'>
-                <div className='font-semibold'>
-                  {t('Generation & Degradation Notes')}
-                </div>
-                {detail.notes.map((note) => (
-                  <div key={note}>• {note}</div>
-                ))}
-              </AlertDescription>
-            </Alert>
-          ) : null}
+          <details className='bg-card rounded-xl border px-5 py-4 text-sm'>
+            <summary className='cursor-pointer font-medium'>
+              {t('Generation & Degradation Notes')}
+            </summary>
+            <div className='text-muted-foreground mt-4 space-y-2 text-xs'>
+              <p>
+                {t('Reconciliation diff: {{amount}}', {
+                  amount: usd(detail.reconciliation_diff),
+                })}
+              </p>
+              {detail.items.map((item) => (
+                <p key={item.id}>
+                  <strong>{item.name}</strong> · {t('Active Weight')}{' '}
+                  {formatLotteryPercent(
+                    item.active_weight_share_pct / 100,
+                    locale
+                  )}{' '}
+                  · {item.allocation_reason}
+                </p>
+              ))}
+              {detail.notes?.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </div>
+          </details>
         </>
       )}
 
@@ -501,27 +426,47 @@ export function TodayPoolTab() {
           </DialogHeader>
           <div className='grid items-end gap-4 sm:grid-cols-3'>
             <div className='space-y-1'>
-              <Label>{t('Yesterday Net Cash (USD)')}</Label>
+              <Label htmlFor='lottery-sim-cash'>
+                {t('Yesterday Net Cash (USD)')}
+              </Label>
               <Input
+                id='lottery-sim-cash'
                 type='number'
                 min='0'
                 value={simCashUSD}
-                onChange={(e) => setSimCashUSD(e.target.value)}
+                disabled={simMutation.isPending}
+                onChange={(e) => {
+                  setSimResult(null)
+                  setSimCashUSD(e.target.value)
+                }}
               />
             </div>
             <div className='space-y-1'>
-              <Label>{t('Carryover In (USD)')}</Label>
+              <Label htmlFor='lottery-sim-carry'>
+                {t('Carryover In (USD)')}
+              </Label>
               <Input
+                id='lottery-sim-carry'
                 type='number'
                 min='0'
                 value={simCarryUSD}
-                onChange={(e) => setSimCarryUSD(e.target.value)}
+                disabled={simMutation.isPending}
+                onChange={(e) => {
+                  setSimResult(null)
+                  setSimCarryUSD(e.target.value)
+                }}
               />
             </div>
             <div className='flex items-end'>
               <Button
                 className='w-full'
-                disabled={simMutation.isPending}
+                disabled={
+                  simMutation.isPending ||
+                  !simCashUSD ||
+                  !simCarryUSD ||
+                  Number(simCashUSD) < 0 ||
+                  Number(simCarryUSD) < 0
+                }
                 onClick={() => simMutation.mutate()}
               >
                 {t('Run Simulation')}
@@ -575,11 +520,11 @@ export function TodayPoolTab() {
                     <tr>
                       <th className='px-3 py-2 text-left'>{t('Prize')}</th>
                       <th className='px-3 py-2 text-right'>{t('Qty')}</th>
-                      <th className='px-3 py-2 text-left'>{t('Reason')}</th>
+                      <th className='px-3 py-2 text-left'>{t('Allocated')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {simResult.items.map((item) => (
+                    {simResult.items?.map((item) => (
                       <tr
                         key={`${item.prize_id}-${item.name}-${item.category}`}
                         className='border-b last:border-0'
@@ -589,19 +534,31 @@ export function TodayPoolTab() {
                           {item.total_qty}
                         </td>
                         <td className='text-muted-foreground px-3 py-2'>
-                          {item.allocation_reason}
+                          {usd(item.cost_value_quota * item.total_qty)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              {simResult.notes.length > 0 ? (
-                <div className='text-muted-foreground space-y-1 text-xs'>
-                  {simResult.notes.map((n) => (
+              {simResult.notes?.length > 0 ||
+              simResult.skipped_items?.length ? (
+                <details className='text-muted-foreground space-y-1 text-xs'>
+                  <summary className='cursor-pointer'>
+                    {t('Generation & Degradation Notes')}
+                  </summary>
+                  {[
+                    ...(simResult.items ?? []),
+                    ...(simResult.skipped_items ?? []),
+                  ].map((item) => (
+                    <p key={item.prize_id}>
+                      {item.name} · {item.allocation_reason}
+                    </p>
+                  ))}
+                  {simResult.notes?.map((n) => (
                     <div key={n}>• {n}</div>
                   ))}
-                </div>
+                </details>
               ) : null}
             </div>
           ) : null}

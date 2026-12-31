@@ -148,7 +148,7 @@ export function RecordsTab() {
         onRetry={() => void recordsQuery.refetch()}
       />
     )
-  } else if (!recordsQuery.data || recordsQuery.data.items.length === 0) {
+  } else if (!recordsQuery.data?.items?.length) {
     recordsBody = (
       <EmptyState
         title={t('No draw records found')}
@@ -180,6 +180,9 @@ export function RecordsTab() {
                   </td>
                   <td className='px-3 py-2'>
                     {r.username} (#{r.user_id})
+                    <p className='text-muted-foreground text-xs'>
+                      {r.tier_name} · {t('Draw #{{n}}', { n: r.draw_seq })}
+                    </p>
                   </td>
                   <td className='px-3 py-2'>
                     <Badge variant='outline'>
@@ -233,13 +236,6 @@ export function RecordsTab() {
   return (
     <div className='space-y-6'>
       <Card>
-        <CardHeader>
-          <CardTitle className='text-base'>{t('Daily Pool History')}</CardTitle>
-        </CardHeader>
-        <CardContent>{poolsBody}</CardContent>
-      </Card>
-
-      <Card>
         <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
           <CardTitle className='text-base'>{t('Draw Records')}</CardTitle>
           <div className='flex flex-wrap items-center gap-3'>
@@ -255,18 +251,25 @@ export function RecordsTab() {
             />
             <div className='flex items-center gap-2'>
               <Switch
+                id='lottery-won-only'
                 checked={wonOnly}
                 onCheckedChange={(checked) => {
                   setWonOnly(checked)
                   setPage(1)
                 }}
               />
-              <Label>{t('Winners Only')}</Label>
+              <Label htmlFor='lottery-won-only'>{t('Winners Only')}</Label>
             </div>
           </div>
         </CardHeader>
         <CardContent className='space-y-4'>{recordsBody}</CardContent>
       </Card>
+      <details className='bg-card space-y-4 rounded-xl border p-4'>
+        <summary className='cursor-pointer font-semibold'>
+          {t('Daily Pool History')}
+        </summary>
+        {poolsBody}
+      </details>
     </div>
   )
 }
