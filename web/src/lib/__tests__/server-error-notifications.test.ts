@@ -30,9 +30,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { saveModelPricing } from '@/features/model-pricing/api'
 import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
+import { clearAuthentication } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
 import { api } from '@/lib/http-client'
 import { createAppQueryClient } from '@/lib/query-client'
+import { RateLimitError } from '@/lib/rate-limit'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
   createServerError,
@@ -277,7 +279,7 @@ it('handles circular error causes and prioritizes translated stable error codes'
   expect(notify).toHaveBeenCalledTimes(1)
 })
 
-it.each([200, 401])(
+it.each([200, 401, 429])(
   'refreshes a 401 through the real auth client and only reports a terminal failure (refresh HTTP %i)',
   async (refreshStatus) => {
     window.history.replaceState({}, '', '/sign-in')
@@ -304,23 +306,23 @@ it.each([200, 401])(
       access_expires_at: 2_000_000_000,
     }
     const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
-    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(
-      function (this: XMLHttpRequest) {
-        Object.defineProperties(this, {
-          status: { value: refreshStatus, configurable: true },
-          statusText: { value: 'Refresh response', configurable: true },
-          responseText: {
-            value: JSON.stringify({
-              success: refreshStatus === 200,
-              data: fresh,
-            }),
-            configurable: true,
-          },
-          readyState: { value: 4, configurable: true },
-        })
-        this.onloadend?.(new ProgressEvent('loadend'))
-      }
-    )
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
+      this: XMLHttpRequest
+    ) {
+      Object.defineProperties(this, {
+        status: { value: refreshStatus, configurable: true },
+        statusText: { value: 'Refresh response', configurable: true },
+        responseText: {
+          value: JSON.stringify({
+            success: refreshStatus === 200,
+            data: fresh,
+          }),
+          configurable: true,
+        },
+        readyState: { value: 4, configurable: true },
+      })
+      this.onloadend?.(new ProgressEvent('loadend'))
+    })
     let requests = 0
     api.defaults.adapter = async (config) => {
       requests++
@@ -357,6 +359,15 @@ it.each([200, 401])(
       expect(requests).toBe(2)
       expect(notify).not.toHaveBeenCalled()
       expect(useAuthStore.getState().auth.accessToken).toBe('fresh-access')
+    } else if (refreshStatus === 429) {
+      expect(requests).toBe(1)
+      expect(useAuthStore.getState().auth.session?.sid).toBe(
+        original.session.sid
+      )
+      expect(
+        client.getQueryState(['refresh', refreshStatus])?.error
+      ).toBeInstanceOf(RateLimitError)
+      clearAuthentication(false, 'idle')
     } else {
       expect(requests).toBe(1)
       expect(notify.mock.calls.map(([message]) => message)).toEqual([

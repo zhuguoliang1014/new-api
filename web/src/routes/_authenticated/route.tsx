@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
 import { resolveAuthentication } from '@/lib/auth-session'
+import { RateLimitError } from '@/lib/rate-limit'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated')({
@@ -28,7 +29,14 @@ export const Route = createFileRoute('/_authenticated')({
     // present. That skip is an optimization for public pages and must not
     // decide a protected route, so resolve against the server before
     // redirecting. An in-memory session returns without a request.
-    await resolveAuthentication()
+    const outcome = await resolveAuthentication()
+    if (
+      outcome.kind === 'transient_error' &&
+      outcome.error instanceof RateLimitError
+    ) {
+      // A throttled refresh establishes neither a session nor a logout.
+      throw outcome.error
+    }
 
     const { auth } = useAuthStore.getState()
 

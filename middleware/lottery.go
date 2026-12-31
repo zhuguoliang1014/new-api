@@ -45,3 +45,12 @@ func LotteryAccessAuth() gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// LotteryDrawRateLimit isolates frequent, authenticated draws from the shared
+// login/refresh IP budget. Run after UserAuth and LotteryAccessAuth.
+func LotteryDrawRateLimit() gin.HandlerFunc {
+	if !common.CriticalRateLimitEnable {
+		return defNext
+	}
+	return userRateLimitFactory(10, 10, "lottery-draw")
+}

@@ -21,6 +21,7 @@ import axios from 'axios'
 import { t } from 'i18next'
 
 import { publishAuthSessionEvent } from '@/lib/auth-session-sync'
+import { asRateLimitError, type RateLimitError } from '@/lib/rate-limit'
 import { hasSessionHint } from '@/lib/session-hint'
 import {
   useAuthStore,
@@ -79,6 +80,7 @@ const authClient = axios.create({
 const refreshRaceDelays = [80, 200, 500] as const
 let refreshPromise: Promise<RefreshOutcome> | null = null
 let authEpoch = 0
+let refreshLimit: { epoch: number; error: RateLimitError } | undefined
 
 class AuthRefreshSupersededError extends Error {
   constructor() {
@@ -333,11 +335,34 @@ async function performRefreshWithBrowserLock(
 }
 
 export function refreshAuthentication(): Promise<RefreshOutcome> {
+  // Boot, route guards and API responses can all ask for the same refresh.
+  // Respect Retry-After for this session only, even after the request settles.
+  if (
+    refreshLimit?.epoch === authEpoch &&
+    refreshLimit.error.retryAt > Date.now()
+  ) {
+    useAuthStore.getState().auth.setBootstrapState('idle')
+    return Promise.resolve({
+      kind: 'transient_error',
+      error: refreshLimit.error,
+    })
+  }
   if (!refreshPromise) {
     const refreshEpoch = authEpoch
-    refreshPromise = performRefreshWithBrowserLock(refreshEpoch).finally(() => {
-      refreshPromise = null
-    })
+    refreshPromise = performRefreshWithBrowserLock(refreshEpoch)
+      .then((outcome): RefreshOutcome => {
+        if (outcome.kind === 'transient_error' && refreshEpoch === authEpoch) {
+          const error = asRateLimitError(outcome.error)
+          if (error) {
+            refreshLimit = { epoch: refreshEpoch, error }
+            return { kind: 'transient_error', error }
+          }
+        }
+        return outcome
+      })
+      .finally(() => {
+        refreshPromise = null
+      })
   }
   return refreshPromise
 }

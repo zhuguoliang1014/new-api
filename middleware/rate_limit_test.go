@@ -356,3 +356,51 @@ func TestGlobalWebRateLimitCountsFrontendFilesInStaticBucket(t *testing.T) {
 		assert.Equal(t, "1", webCount)
 	})
 }
+
+func TestLotteryDrawRateLimitIsIndependentOfLoginAndRefresh(t *testing.T) {
+	server, _ := useRateLimitMiniRedis(t)
+	enabled, num, duration := common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration
+	t.Cleanup(func() {
+		common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = enabled, num, duration
+	})
+	common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = true, 20, 1200
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	ok := func(c *gin.Context) { c.Status(http.StatusNoContent) }
+	userID := 42
+	router.GET("/draw", func(c *gin.Context) { c.Set("id", userID) }, LotteryDrawRateLimit(), ok)
+	router.GET("/refresh", CriticalRateLimit(), ok)
+	router.GET("/login", CriticalRateLimit(), ok)
+	const network = "192.0.2.10:12345"
+	request := func(path string) int { return performRateLimitRequest(router, path, network).Code }
+
+	// A normal series of draws plus session renewals must not lock out the network.
+	for range 5 {
+		for range 3 {
+			require.Equal(t, http.StatusNoContent, request("/draw"))
+		}
+		require.Equal(t, http.StatusNoContent, request("/refresh"))
+		server.FastForward(10 * time.Second)
+	}
+	for range 10 {
+		require.Equal(t, http.StatusNoContent, request("/draw"))
+	}
+	limited := performRateLimitRequest(router, "/draw", "192.0.2.11:12345")
+	require.Equal(t, http.StatusTooManyRequests, limited.Code)
+	require.Equal(t, "10", limited.Header().Get("Retry-After"))
+	require.Equal(t, http.StatusTooManyRequests, request("/draw"))
+	userID = 43
+	require.Equal(t, http.StatusNoContent, request("/draw"))
+	userID = 0
+	require.Equal(t, http.StatusUnauthorized, request("/draw"))
+
+	for range 15 {
+		require.Equal(t, http.StatusNoContent, request("/refresh"))
+	}
+	require.Equal(t, http.StatusTooManyRequests, request("/login"))
+	server.FastForward(10 * time.Second)
+	userID = 42
+	require.Equal(t, http.StatusNoContent, request("/draw"))
+	require.Equal(t, http.StatusTooManyRequests, request("/refresh"))
+}

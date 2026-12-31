@@ -26,6 +26,7 @@ import {
   refreshAuthentication,
 } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
+import { RateLimitError } from '@/lib/rate-limit'
 import {
   getServerErrorMessage,
   safeServerErrorMessage,
@@ -122,6 +123,13 @@ api.interceptors.response.use(
             }
           }
           return api.request(config)
+        }
+
+        if (
+          outcome.kind === 'transient_error' &&
+          outcome.error instanceof RateLimitError
+        ) {
+          throw outcome.error
         }
 
         if (outcome.kind === 'anonymous' || outcome.kind === 'out_of_sync') {

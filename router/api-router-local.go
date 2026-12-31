@@ -42,7 +42,7 @@ func RegisterLocalRoutes(
 		lotteryRoute.GET("/pool/today", controller.GetLotteryPoolToday)
 		lotteryRoute.GET("/me", controller.GetLotteryMe)
 		lotteryRoute.GET("/winnings", controller.GetLotteryWinnings)
-		lotteryRoute.POST("/draw", middleware.CriticalRateLimit(), controller.ExecuteLotteryDraw)
+		lotteryRoute.POST("/draw", middleware.LotteryDrawRateLimit(), controller.ExecuteLotteryDraw)
 	}
 
 	// Admin-only lottery management routes

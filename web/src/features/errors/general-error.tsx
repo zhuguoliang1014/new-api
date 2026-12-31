@@ -20,7 +20,9 @@ import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { RateLimitError } from '@/lib/rate-limit'
 import { cn } from '@/lib/utils'
 
 const FEEDBACK_URL = 'https://github.com/QuantumNous/new-api/issues'
@@ -45,7 +47,17 @@ export function GeneralError({
 }: GeneralErrorProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { history } = useRouter()
+  const router = useRouter()
+  const { history } = router
+  useEffect(() => {
+    if (!(error instanceof RateLimitError)) return
+    // Re-run the visible route's auth guard. Never replay a mutation or a preload.
+    const timer = window.setTimeout(
+      () => void router.invalidate(),
+      Math.max(0, error.retryAt - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [router, error])
   useEffect(() => {
     if (
       !(error instanceof Error) ||
@@ -67,6 +79,17 @@ export function GeneralError({
     }
     window.location.reload()
   }, [error])
+
+  if (error instanceof RateLimitError) {
+    return (
+      <LoadingState
+        className='h-svh'
+        message={t(
+          'Too many requests. Your session will be checked again automatically.'
+        )}
+      />
+    )
+  }
 
   const status = getHttpStatus(error)
   const isRateLimited = status === 429
