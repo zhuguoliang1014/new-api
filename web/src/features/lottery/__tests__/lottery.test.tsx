@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
@@ -32,9 +32,10 @@ import {
   getLotteryPoolToday,
   getLotteryWinnings,
 } from '../api'
-import { DailyLottery } from '../index'
 import { DrawBoard } from '../components/draw-board'
+import { DailyLottery } from '../index'
 import { formatLotteryPercent } from '../lib/lottery-format'
+import { poolLap } from '../lib/pool-lap'
 import type { LotteryPoolTodayResponse, LotteryUserState } from '../types'
 
 vi.mock('../api', () => ({
@@ -103,6 +104,79 @@ const basePool: LotteryPoolTodayResponse = {
 }
 
 describe('Player lottery', () => {
+  it.each([
+    [958, 230],
+    [958, 895],
+    [310, 1400],
+  ])(
+    'swims a closed lap at even speed inside a %d × %d pool',
+    (width, height) => {
+      const { frames, duration } = poolLap(width, height)
+      expect(frames.at(-1)).toMatchObject({
+        x: frames[0].x,
+        y: frames[0].y,
+        frame: frames[0].frame,
+        offset: 1,
+      })
+      const speeds = frames.slice(1).map(({ x, y, frame, offset }, i) => {
+        expect(x).toBeGreaterThanOrEqual(0)
+        expect(x).toBeLessThanOrEqual(width)
+        expect(y).toBeGreaterThanOrEqual(0)
+        expect(y).toBeLessThanOrEqual(height)
+        expect(frame).toBeGreaterThanOrEqual(0)
+        expect(frame).toBeLessThan(32)
+        const prev = frames[i]
+        return (
+          (Math.hypot(x - prev.x, y - prev.y) * 1000) /
+          ((offset - prev.offset) * duration)
+        )
+      })
+      expect(Math.max(...speeds)).toBeCloseTo(Math.min(...speeds))
+    }
+  )
+
+  it('keeps chances and waits for Retry-After without retrying the draw or refetching stock', async () => {
+    vi.mocked(getLotteryPoolToday).mockResolvedValue(basePool)
+    vi.mocked(getLotteryMe).mockResolvedValue({
+      state: baseState,
+      my_records: [],
+      recent_winners: [],
+    })
+    vi.mocked(executeLotteryDraw).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 429, headers: { 'retry-after': '3' } },
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <DailyLottery />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    const button = await screen.findByRole('button', { name: 'Draw Now' })
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(button)
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(button).toHaveAccessibleName('Retry in 3s')
+      expect(button).toBeDisabled()
+      fireEvent.click(button)
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(button).toBeEnabled()
+      expect(button).toHaveAccessibleName('Draw Now')
+      expect(screen.getByText('Draws remaining · 3')).toBeVisible()
+      expect(executeLotteryDraw).toHaveBeenCalledTimes(1)
+      expect(getLotteryMe).toHaveBeenCalledTimes(1)
+      expect(getLotteryPoolToday).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      client.clear()
+    }
+  })
+
   it('disables draw button before 06:00 open time', () => {
     const waitingPool: LotteryPoolTodayResponse = {
       ...basePool,
@@ -146,6 +220,56 @@ describe('Player lottery', () => {
       )
     ).not.toBeInTheDocument()
     expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
+  })
+
+  it('keeps prizes in later rows reachable by keyboard with their full names', async () => {
+    const user = userEvent.setup()
+    const onDraw = vi.fn()
+    const name = 'Annual subscription with a very long plan name on a phone'
+    const prizes = Array.from({ length: 7 }, (_, index) => ({
+      ...basePool.fixed_prizes[0],
+      id: index + 1,
+      name: index === 6 ? name : `Gift ${index + 1}`,
+    }))
+    render(
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={{ ...basePool, fixed_prizes: prizes }}
+          state={baseState}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={onDraw}
+        />
+      </I18nextProvider>
+    )
+    const pool = screen.getByRole('region', { name: "Today's prizes" })
+    const list = within(pool).getByRole('list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(7)
+    within(list).getByRole('button', { name: 'Gift 6' }).focus()
+    await user.tab()
+    expect(within(list).getByRole('button', { name })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('dialog', { name })).toBeVisible()
+    expect(onDraw).not.toHaveBeenCalled()
+  })
+
+  it('keeps the preparation notice in the prize area when the pool is empty', () => {
+    render(
+      <I18nextProvider i18n={i18n}>
+        <DrawBoard
+          pool={{ ...basePool, fixed_prizes: [], pool_ready: false }}
+          state={baseState}
+          isDrawing={false}
+          lastResult={null}
+          onDraw={vi.fn()}
+        />
+      </I18nextProvider>
+    )
+    const pool = screen.getByRole('region', { name: "Today's prizes" })
+    expect(
+      within(pool).getByText('Prize pool is being prepared.')
+    ).toBeVisible()
+    expect(within(pool).queryByRole('list')).not.toBeInTheDocument()
   })
 
   it('can inspect a prize without drawing and switch interface languages', async () => {
@@ -343,7 +467,8 @@ describe('Player lottery', () => {
     expect(all.queryByText('Personal reward')).not.toBeInTheDocument()
   })
 
-  it('distinguishes personal restrictions from sold-out stock without explaining tiers', () => {
+  it('shows in-stock prizes without personal restrictions in the pool and details', async () => {
+    const user = userEvent.setup()
     const restrictedPool: LotteryPoolTodayResponse = {
       ...basePool,
       has_dynamic_prizes: true,
@@ -376,12 +501,18 @@ describe('Player lottery', () => {
         />
       </I18nextProvider>
     )
-    expect(screen.getByText('VIP Monthly')).toBeInTheDocument()
-    expect(screen.getByText('Not available for this draw')).toBeInTheDocument()
+    const prize = screen.getByRole('button', { name: 'VIP Monthly' })
+    expect(prize).toHaveAttribute('data-availability', 'available')
     expect(
-      screen.queryByText(/Fully claimed|Daily Draws Only|Requires/)
-    ).not.toBeInTheDocument()
-    expect(screen.getByText('$10 Gift Balance')).toBeInTheDocument()
+      screen.getByRole('button', { name: '$10 Gift Balance' })
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Draw Now' })).toBeEnabled()
+    await user.click(prize)
+    const dialog = await screen.findByRole('dialog', { name: 'VIP Monthly' })
+    expect(within(dialog).getByText('Subscription')).toBeVisible()
+    expect(dialog).not.toHaveTextContent(
+      /Not available for this draw|Fully claimed|Daily Draws Only|Requires/
+    )
   })
 })
 
@@ -422,6 +553,11 @@ describe('Draw eligibility guard', () => {
           onDraw={onDraw}
         />
       </I18nextProvider>
+    )
+    const pool = screen.getByRole('list')
+    const prizeButton = within(pool).getByRole('button')
+    expect(prizeButton).toHaveAccessibleName(
+      item.remain_qty === 0 ? /Fully claimed/ : item.name
     )
     const button = screen.getByRole('button', {
       name:
@@ -486,6 +622,9 @@ describe('Draw eligibility guard', () => {
           />
         </I18nextProvider>
       )
+      expect(
+        screen.getByRole('button', { name: '$10 Gift Balance' })
+      ).toBeVisible()
       const button = screen.getByRole('button', { name: label })
       expect(button).toBeDisabled()
       await userEvent.click(button)

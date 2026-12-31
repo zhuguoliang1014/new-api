@@ -23,8 +23,14 @@ import { useTranslation } from 'react-i18next'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
+import { useCountdown } from '@/hooks/use-countdown'
 import { useStatus } from '@/hooks/use-status'
-import { handleServerError } from '@/lib/handle-server-error'
+import {
+  handleServerError,
+  markServerErrorHandled,
+} from '@/lib/handle-server-error'
+import { asRateLimitError } from '@/lib/rate-limit'
+import { getServerErrorStatus } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { executeLotteryDraw, getLotteryMe, getLotteryPoolToday } from './api'
@@ -41,6 +47,7 @@ export function DailyLottery() {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const queryClient = useQueryClient()
   const submitting = useRef(false)
+  const cooldown = useCountdown()
   const [lastResult, setLastResult] = useState<LotteryDrawRecord | null>(null)
 
   const quotaPerUnit = status?.quota_per_unit as number | undefined
@@ -141,14 +148,24 @@ export function DailyLottery() {
       }
       setLastResult(res.record)
     },
-    onSettled: async () => {
+    onSettled: async (_, error) => {
       try {
+        // Throttling happens before the draw, so neither chances nor stock changed.
+        if (getServerErrorStatus(error) === 429) return
         await queryClient.invalidateQueries({ queryKey: ['lottery'] })
       } finally {
         submitting.current = false
       }
     },
     onError: (err) => {
+      const limit = asRateLimitError(err)
+      if (limit) {
+        markServerErrorHandled(err)
+        cooldown.start(
+          Math.max(1, Math.ceil((limit.retryAt - Date.now()) / 1000))
+        )
+        return
+      }
       handleServerError(err, t('Failed to draw lottery'))
     },
   })
@@ -175,10 +192,11 @@ export function DailyLottery() {
         state={meQuery.data.state}
         quotaPerUnit={quotaPerUnit}
         isDrawing={drawMutation.isPending}
+        retrySeconds={cooldown.isActive ? cooldown.secondsLeft : 0}
         lastResult={lastResult}
         onDismiss={() => setLastResult(null)}
         onDraw={() => {
-          if (submitting.current) return
+          if (submitting.current || cooldown.isActive) return
           submitting.current = true
           drawMutation.mutate()
         }}

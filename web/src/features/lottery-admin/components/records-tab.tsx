@@ -32,6 +32,7 @@ import { Switch } from '@/components/ui/switch'
 import {
   formatLotteryPercent,
   formatLotteryUSD,
+  getTodayUTC8Date,
 } from '@/features/lottery/lib/lottery-format'
 import { useStatus } from '@/hooks/use-status'
 import { toIntlLocale } from '@/i18n/languages'
@@ -45,7 +46,7 @@ export function RecordsTab() {
   const quotaPerUnit = status?.quota_per_unit as number | undefined
 
   const [page, setPage] = useState(1)
-  const [periodDate, setPeriodDate] = useState('')
+  const [periodDate, setPeriodDate] = useState(getTodayUTC8Date)
   const [wonOnly, setWonOnly] = useState(false)
 
   const poolsQuery = useQuery({

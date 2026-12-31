@@ -354,14 +354,134 @@ For commercial licensing, please contact support@quantumnous.com
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
-.lottery-shelf {
+/* Stretch the straight parts of the rim, keeping its corners round at any row count. */
+.lottery-pool {
+  --bend: clamp(4rem, 15%, 11.5rem);
+  --depth: clamp(2.85rem, 8vw, 5.5rem);
+  position: relative;
+  isolation: isolate;
   display: grid;
-  grid-template-columns: repeat(
-    auto-fit,
-    minmax(min(100%, max(16%, 9.2rem)), 1fr)
+  align-items: center;
+  min-height: calc(2 * var(--depth) + 2.5rem);
+  margin: clamp(1.05rem, 2.3vw, 1.8rem) -1.2% 0;
+  padding: calc(0.73 * var(--depth)) max(6%, var(--depth) * 0.63)
+    calc(1.05 * var(--depth));
+  color: #08294b;
+}
+.lottery-basin,
+.lottery-basin::before,
+.lottery-basin::after,
+.lottery-pool::before,
+.lottery-swim-lane {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+.lottery-basin {
+  inset: 0;
+  z-index: -2;
+}
+.lottery-basin::before {
+  --water: url('../features/lottery/assets/pool-water.webp');
+  inset: calc(var(--depth) * 0.27) calc(var(--bend) * 0.11)
+    calc(var(--depth) * 0.3);
+  border-radius: calc(var(--bend) * 0.7) / calc(var(--depth) * 0.62);
+  background:
+    linear-gradient(184deg, #1d8ae76b, #44def960 49%, #bafff7c4 96%),
+    var(--water) center / 28rem auto,
+    #73d5ff;
+  box-shadow:
+    inset 0 1.7rem 1.3rem -1rem #035aa694,
+    inset 0 -0.75rem 1rem #e8ffffba;
+}
+.lottery-basin::after {
+  inset: 0;
+  filter: drop-shadow(0 0.62rem 0.58rem #0765b320);
+  border-image: url('../features/lottery/assets/pool-rim.webp') 234 360 /
+    var(--depth) var(--bend) stretch;
+}
+.lottery-pool::before {
+  z-index: -1;
+  left: 17%;
+  top: calc(var(--depth) * -0.25);
+  width: calc(var(--depth) * 0.81);
+  height: calc(var(--depth) * 1.03);
+  background: url('../features/lottery/assets/pool-ladder.webp') center /
+    contain no-repeat;
+  filter: drop-shadow(1px 3px 2px #07518145);
+}
+/* Keep the waterline inside the rim and the whole lane behind the prize buttons. */
+.lottery-swim-lane {
+  --duck-size: calc(var(--depth) * 0.84);
+  inset: calc(var(--depth) * 0.52) max(3.6%, var(--depth) * 0.43)
+    calc(var(--depth) * 0.46);
+  z-index: -1;
+}
+.lottery-swimmer {
+  position: absolute;
+  left: 80%;
+  width: var(--duck-size);
+  height: var(--duck-size);
+  margin: calc(-0.74 * var(--duck-size)) 0 0 calc(-0.5 * var(--duck-size));
+}
+.lottery-swimmer::before {
+  content: '';
+  position: absolute;
+  inset: 62% 0 9%;
+  background: radial-gradient(
+    ellipse,
+    #0d7094ba,
+    #1689b15c 54%,
+    transparent 70%
   );
-  gap: 1.3rem 1cqw;
-  margin-top: clamp(0.625rem, 1.5cqw, 1.45rem);
+  border: 1.5px solid #eaffffdb;
+  border-top-color: transparent;
+  border-radius: 50%;
+  box-shadow: 0 2px 3px #0185b861;
+}
+.lottery-duck {
+  position: absolute;
+  inset: 0;
+  background: url('../features/lottery/assets/pool-duck.webp') 6.4516% 0 / 3200%
+    100% no-repeat;
+  transform-origin: 50% 74%;
+}
+.lottery-wake {
+  position: absolute;
+  left: 50%;
+  top: 74%;
+  width: 124%;
+  height: 100%;
+  transform-origin: 0 0;
+}
+.lottery-wake::before,
+.lottery-wake::after {
+  content: '';
+  position: absolute;
+  inset: -44% 0 55% 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-left-color: #e6ffffa3;
+  border-bottom-color: #f5ffffd6;
+  transform: rotate(12deg);
+  box-shadow: 0 2px 2px #019bd736;
+}
+.lottery-wake::after {
+  transform: scaleY(-1) rotate(12deg);
+  top: -55%;
+  bottom: 44%;
+}
+.lottery-floats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 0.9rem;
+  min-width: 0;
+}
+.lottery-floats > li {
+  flex: 1 1 clamp(99.9% / var(--pool-columns), 7rem, 33.33%);
+  max-width: min(33.33%, 14.5rem);
+  min-width: 0;
 }
 .lottery-item {
   height: auto;
@@ -371,34 +491,84 @@ For commercial licensing, please contact support@quantumnous.com
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 0.6rem;
-  padding: 0.42rem 0.3rem 0.85rem;
+  gap: clamp(0.35rem, 0.82vw, 0.65rem);
+  padding: 0 0.12rem 0.2rem;
   border-radius: 1.25rem;
   color: inherit;
   white-space: normal;
-  font-size: clamp(0.875rem, 1.47cqw, 1.28rem);
-  font-weight: 650;
+  font-size: clamp(0.875rem, 1.4vw, 1.18rem);
+  font-weight: 700;
   line-height: 1.4;
   cursor: pointer;
 }
+.lottery-item:hover,
+.lottery-item:focus-visible {
+  background: transparent;
+  color: inherit;
+}
+.lottery-item:focus-visible {
+  outline: 2px solid #073f83;
+}
 .lottery-thumbnail {
   position: relative;
-  width: 100%;
-  max-width: clamp(8rem, 13.5cqw, 12rem);
-  aspect-ratio: 4/3;
+  width: 78%;
+  max-width: clamp(6.7rem, 12vw, 9.6rem);
   display: grid;
-  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
 }
 .lottery-thumbnail::before {
   content: '';
   position: absolute;
-  bottom: 4%;
-  width: 68%;
-  height: 9%;
+  bottom: -2%;
+  width: 113%;
+  height: 47%;
+  border: 2px solid #efffffaa;
+  border-top-color: transparent;
   border-radius: 50%;
-  background: #1b35502b;
-  filter: blur(0.42rem);
-  transition: transform 0.32s;
+  background: radial-gradient(
+    ellipse,
+    #03558f88 30%,
+    #0074b848 58%,
+    transparent 72%
+  );
+  box-shadow:
+    0 2px 3px #0087ad4f,
+    inset 0 -1px 4px #fff9;
+}
+.lottery-float {
+  --ring: url('../features/lottery/assets/pool-ring.webp');
+  position: relative;
+  width: 100%;
+  padding-bottom: 5%;
+}
+.lottery-float[data-featured='true'] {
+  --ring: url('../features/lottery/assets/pool-gold.webp');
+}
+.lottery-float,
+.lottery-float::after {
+  background: var(--ring) center bottom / 100% auto no-repeat;
+}
+/* The prize tucks behind the near half of the same ring. */
+.lottery-float::after {
+  content: '';
+  position: absolute;
+  inset: 58% 0 0;
+  clip-path: polygon(
+    0 0,
+    15% 11%,
+    25% 19%,
+    35% 27%,
+    43% 31%,
+    50% 32%,
+    57% 31%,
+    65% 27%,
+    75% 19%,
+    85% 11%,
+    100% 0,
+    100% 100%,
+    0 100%
+  );
 }
 .lottery-gift {
   width: 100%;
@@ -406,12 +576,19 @@ For commercial licensing, please contact support@quantumnous.com
   position: relative;
   transition: transform 0.38s cubic-bezier(0.22, 0.86, 0.31, 1.45);
 }
-.lottery-item:not([data-availability='available']) .lottery-gift {
-  filter: grayscale(0.8);
-  opacity: 0.6;
+.lottery-float .lottery-gift {
+  top: -2%;
+  left: -4.5%;
+  width: 109%;
+  max-width: none;
+  filter: drop-shadow(0 3px 2px #02456f33);
 }
-.lottery-item:not([data-availability='available']) .lottery-name {
-  color: var(--muted-ink);
+.lottery-floats > li:nth-child(even) .lottery-thumbnail {
+  transform: translateY(-5%);
+}
+.lottery-item[data-availability='claimed'] .lottery-float {
+  filter: saturate(0.16);
+  opacity: 0.78;
 }
 .lottery-name {
   display: -webkit-box;
@@ -419,23 +596,132 @@ For commercial licensing, please contact support@quantumnous.com
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  max-width: 100%;
+  text-wrap: balance;
+  text-shadow: 0 1px 3px #ffffffd6;
 }
 .lottery-badge {
   position: absolute;
-  bottom: 12%;
-  max-width: 100%;
-  padding: 0.3em 0.85em;
-  font-size: clamp(0.72rem, 1.2cqw, 1rem);
+  bottom: 15%;
+  max-width: 122%;
+  width: max-content;
+  padding: 0.26em 0.78em;
+  font-size: clamp(0.72rem, 1.12vw, 0.94rem);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.35;
   border-radius: 1rem;
-  background: #243249ec;
+  background: #19304b;
   color: #fff;
   overflow-wrap: anywhere;
 }
-.lottery-item:hover {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-  color: inherit;
+@media (max-width: 50rem) {
+  .lottery-pool::before {
+    left: 28%;
+  }
+  .lottery-floats > li {
+    flex-basis: 33.33%;
+  }
+  /* When one would be left alone, let the last two share a row. */
+  .lottery-floats > li:nth-last-child(2):nth-child(3n),
+  .lottery-floats > li:last-child:nth-child(3n + 4) {
+    flex-basis: 40%;
+    max-width: 40%;
+  }
+}
+@media (max-width: 40rem) {
+  .lottery-pool {
+    margin-inline: -0.2rem;
+  }
+  .lottery-item {
+    font-size: clamp(0.72rem, 3.32vw, 0.91rem);
+    padding-inline: 0;
+  }
+  .lottery-thumbnail {
+    max-width: 6.4rem;
+  }
+  .lottery-badge {
+    font-size: 0.67rem;
+    padding: 0.23em 0.48em;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lottery-basin::before {
+    --water: url('../features/lottery/assets/pool-current.webp');
+  }
+  .lottery-duck {
+    animation: lottery-paddle 1.85s ease-in-out infinite alternate;
+  }
+  .lottery-wake {
+    animation: lottery-wash 1.45s ease-in-out infinite alternate;
+  }
+  .lottery-float {
+    animation: lottery-bob 4.2s ease-in-out infinite alternate;
+  }
+  .lottery-floats > li:nth-child(even) .lottery-float {
+    animation-delay: -3.4s;
+  }
+  .lottery-floats > li:nth-child(3n) .lottery-float {
+    animation-delay: -5.8s;
+  }
+  .lottery-item:is(:focus-visible, :hover) .lottery-thumbnail::after,
+  .lottery-show[data-drawing='true'] .lottery-thumbnail::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    bottom: 1%;
+    width: 100%;
+    height: 45%;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: lottery-ripple 1.15s ease-out both;
+  }
+  .lottery-thumbnail::before {
+    transition:
+      transform 0.5s,
+      opacity 0.5s;
+  }
+  .lottery-item:is(:focus-visible, :hover) .lottery-gift {
+    transform: translateY(-13%) rotate(5deg);
+  }
+  .lottery-item:is(:focus-visible, :hover) .lottery-thumbnail::before {
+    transform: scale(1.13);
+    opacity: 0.62;
+  }
+}
+@keyframes lottery-paddle {
+  from {
+    transform: translateY(1.5%) rotate(-3deg);
+  }
+  to {
+    transform: translateY(-2.5%) rotate(3deg);
+  }
+}
+@keyframes lottery-wash {
+  from {
+    opacity: 0.44;
+  }
+  to {
+    opacity: 0.96;
+  }
+}
+@keyframes lottery-ripple {
+  from {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.34);
+    opacity: 0;
+  }
+}
+@keyframes lottery-bob {
+  from {
+    transform: translateY(1%) rotate(-1.5deg);
+  }
+  to {
+    transform: translateY(-3%) rotate(1.5deg);
+  }
 }
 .lottery-paper {
   padding: 1.65rem;
@@ -565,6 +851,10 @@ For commercial licensing, please contact support@quantumnous.com
   background-image: linear-gradient(#1a467c78, transparent 60%);
 }
 @container lottery (max-width: 48rem) {
+  /* An open sidebar can also leave too little space for a full row. */
+  .lottery-floats > li {
+    flex-basis: 33.33%;
+  }
   .lottery-stage {
     --gutter: 6cqw;
     grid-template-columns: 48% 52%;
@@ -584,12 +874,6 @@ For commercial licensing, please contact support@quantumnous.com
   .lottery-draw-label,
   .lottery-remaining {
     padding-inline: clamp(0.65rem, 1.65cqw, 0.925rem);
-  }
-  .lottery-shelf {
-    grid-template-columns: repeat(auto-fit, minmax(18%, 1fr));
-  }
-  .lottery-thumbnail {
-    max-width: 7.6rem;
   }
 }
 @container lottery (max-width: 39rem) {
@@ -687,27 +971,6 @@ For commercial licensing, please contact support@quantumnous.com
     font-size: 0.78rem;
     gap: 0.25rem;
   }
-  .lottery-shelf {
-    grid-template-columns: repeat(auto-fit, minmax(30%, 1fr));
-    gap: 0.72rem 0.16rem;
-    margin-top: 0.56rem;
-  }
-  .lottery-item {
-    gap: 0.44rem;
-    font-size: clamp(0.78rem, 3.45cqw, 0.94rem);
-    padding: 0.16rem 0.05rem 0.35rem;
-  }
-  .lottery-thumbnail {
-    max-width: 6.4rem;
-  }
-  .lottery-badge {
-    font-size: 0.685rem;
-    padding: 0.23em 0.64em;
-    bottom: 5%;
-  }
-  .lottery-name {
-    padding-inline: 0.22rem;
-  }
 }
 @media (hover: hover) {
   .lottery-draw:enabled:hover {
@@ -717,12 +980,6 @@ For commercial licensing, please contact support@quantumnous.com
   }
   .lottery-draw:enabled:hover svg {
     transform: translate(2px, -2px);
-  }
-  .lottery-item:hover .lottery-gift {
-    transform: translateY(-6%) rotate(4deg);
-  }
-  .lottery-item:hover .lottery-thumbnail::before {
-    transform: scale(0.82);
   }
 }
 
@@ -915,12 +1172,14 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .lottery-wake {
+    display: none;
+  }
   .lottery-show *,
   .lottery-paper * {
     transition: none;
     animation: none;
   }
-  .lottery-item:hover .lottery-gift,
   .lottery-draw:enabled:hover svg {
     transform: none;
   }

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ArrowUpRight, Clock, Loader2, Ticket } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,7 @@ import type {
   MaskedWinnerFeedItem,
 } from '../types'
 import { LuckySky, LuckySignature } from './lucky-sky'
+import { PoolDuck } from './pool-duck'
 import { PrizeArt } from './prize-art'
 import { WinnerFeed, MyWinningsButton } from './winner-feed'
 
@@ -53,6 +54,7 @@ interface DrawBoardProps {
   quotaPerUnit?: number
   recentWinners?: MaskedWinnerFeedItem[]
   isDrawing: boolean
+  retrySeconds?: number
   lastResult: LotteryDrawRecord | null
   onDismiss?: () => void
   onDraw: () => void
@@ -99,25 +101,25 @@ function hasReachedDailyWinLimit(state: LotteryUserState): boolean {
   return wins >= limit
 }
 
-// Keep the whole day's lineup in place when the last unit or a personal limit is reached.
-function prizeStatus(
+// The pool shows stock. Personal eligibility only controls the draw action.
+function isClaimed(item: LotteryPublicPrizeItem): boolean {
+  return item.remain_qty <= 0
+}
+
+function isEligibleForDraw(
   item: LotteryPublicPrizeItem,
   state: LotteryUserState
-): 'claimed' | 'unavailable' | 'available' {
-  if (item.remain_qty <= 0) return 'claimed'
+): boolean {
+  if (isClaimed(item)) return false
   const reachedLimit =
     item.category === 'DYNAMIC' &&
     state.dynamic_win_limit_daily > 0 &&
     state.dynamic_wins_today >= state.dynamic_win_limit_daily
-  if (
-    hasReachedDailyWinLimit(state) ||
-    reachedLimit ||
-    (item.min_yesterday_cash_quota ?? 0) > state.yesterday_cash_quota ||
-    (state.daily_quota <= 0 && item.exclude_bonus_draw)
-  ) {
-    return 'unavailable'
-  }
-  return 'available'
+  return (
+    !reachedLimit &&
+    (item.min_yesterday_cash_quota ?? 0) <= state.yesterday_cash_quota &&
+    (state.daily_quota > 0 || !item.exclude_bonus_draw)
+  )
 }
 
 export function DrawBoard(props: DrawBoardProps) {
@@ -126,29 +128,33 @@ export function DrawBoard(props: DrawBoardProps) {
   const { state, pool, lastResult } = props
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const chances = state.daily_quota + state.bonus_quota
-  const prizes = [...pool.dynamic_prizes, ...pool.fixed_prizes].map((item) => ({
-    ...item,
-    availability: prizeStatus(item, state),
-  }))
+  const prizes = [...pool.dynamic_prizes, ...pool.fixed_prizes]
+  // Spread prizes across whole rows before the available width forces wrapping.
+  const rows = Math.max(1, Math.ceil(prizes.length / 6))
+  const poolLayout = {
+    '--pool-columns': Math.ceil(prizes.length / rows),
+  } as CSSProperties
   const selectedPrize = prizes.find((item) => item.id === selectedId)
-  const eligible = prizes.some((item) => item.availability === 'available')
-  const allClaimed =
-    prizes.length > 0 && prizes.every((item) => item.availability === 'claimed')
-  const statusLabels = {
-    claimed: t('Fully claimed'),
-    unavailable: t('Not available for this draw'),
-    available: '',
-  }
+  const eligible = prizes.some((item) => isEligibleForDraw(item, state))
+  const allClaimed = prizes.length > 0 && prizes.every(isClaimed)
   const open =
     pool.open_status === 'open' &&
     pool.pool_ready &&
     pool.period_date === state.period_date
-  const canDraw = open && chances > 0 && eligible && !props.isDrawing
   const reachedDailyWinLimit = hasReachedDailyWinLimit(state)
+  const canDraw =
+    open &&
+    chances > 0 &&
+    !reachedDailyWinLimit &&
+    eligible &&
+    !props.isDrawing &&
+    !props.retrySeconds
   const time = formatOpenTimeLabel(pool.draw_start_hour, pool.draw_start_minute)
   let buttonLabel = t('Draw Now')
   if (props.isDrawing) buttonLabel = t('Drawing...')
-  else if (pool.open_status === 'waiting_open') {
+  else if (props.retrySeconds) {
+    buttonLabel = t('Retry in {{seconds}}s', { seconds: props.retrySeconds })
+  } else if (pool.open_status === 'waiting_open') {
     buttonLabel = t('Opens at {{time}} UTC+8', { time })
   } else if (!open) buttonLabel = t('Settling Pool')
   else if (allClaimed) buttonLabel = t('All prizes claimed')
@@ -223,46 +229,58 @@ export function DrawBoard(props: DrawBoardProps) {
           />
         </div>
       </section>
-      <section className='lottery-prizes'>
+      <section
+        className='lottery-prizes'
+        aria-labelledby='lottery-prizes-title'
+      >
         <header>
-          <h2>{t("Today's prizes")}</h2>
+          <h2 id='lottery-prizes-title'>{t("Today's prizes")}</h2>
           <MyWinningsButton disabled={props.isDrawing} />
         </header>
-        {prizes.length > 0 ? (
-          <ul className='lottery-shelf'>
-            {prizes.map((item) => {
-              const status = item.availability
-              return (
-                <li key={item.id}>
-                  <Button
-                    className='lottery-item'
-                    variant='ghost'
-                    aria-haspopup='dialog'
-                    disabled={props.isDrawing}
-                    data-availability={status}
-                    onClick={() => setSelectedId(item.id)}
-                  >
-                    <span className='lottery-thumbnail'>
-                      {prizeImage(item)}
-                      {status !== 'available' && (
-                        <span className='lottery-badge'>
-                          {statusLabels[status]}
+        <div className='lottery-pool'>
+          <div className='lottery-basin' aria-hidden='true' />
+          <PoolDuck />
+          {prizes.length > 0 ? (
+            <ul className='lottery-floats' style={poolLayout}>
+              {prizes.map((item) => {
+                const claimed = isClaimed(item)
+                return (
+                  <li key={item.id}>
+                    <Button
+                      className='lottery-item'
+                      variant='ghost'
+                      aria-haspopup='dialog'
+                      disabled={props.isDrawing}
+                      data-availability={claimed ? 'claimed' : 'available'}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className='lottery-thumbnail'>
+                        <span
+                          className='lottery-float'
+                          data-featured={item.is_highlight}
+                        >
+                          {prizeImage(item)}
                         </span>
-                      )}
-                    </span>
-                    <span className='lottery-name'>{item.name}</span>
-                  </Button>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
-          <p className='py-6 text-center'>
-            {open
-              ? t('No eligible prizes left')
-              : t('Prize pool is being prepared.')}
-          </p>
-        )}
+                        {claimed && (
+                          <span className='lottery-badge'>
+                            {t('Fully claimed')}
+                          </span>
+                        )}
+                      </span>
+                      <span className='lottery-name'>{item.name}</span>
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p className='py-6 text-center font-medium'>
+              {open
+                ? t('No eligible prizes left')
+                : t('Prize pool is being prepared.')}
+            </p>
+          )}
+        </div>
       </section>
       {selectedPrize && (
         <Dialog
@@ -280,9 +298,9 @@ export function DrawBoard(props: DrawBoardProps) {
               {selectedPrize.name}
             </DialogTitle>
             <DialogDescription className='text-inherit'>
-              {selectedPrize.availability !== 'available' && (
+              {isClaimed(selectedPrize) && (
                 <strong className='lottery-detail-status'>
-                  {statusLabels[selectedPrize.availability]}
+                  {t('Fully claimed')}
                 </strong>
               )}
               {selectedPrize.prize_type === 'SUBSCRIPTION' ? (

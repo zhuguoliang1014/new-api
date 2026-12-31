@@ -50,6 +50,7 @@ import { Label } from '@/components/ui/label'
 import {
   formatLotteryPercent,
   formatLotteryUSD,
+  getTodayUTC8Date,
   usdInputToQuota,
 } from '@/features/lottery/lib/lottery-format'
 import { useStatus } from '@/hooks/use-status'
@@ -75,10 +76,6 @@ const BAR_COLORS = [
   'bg-orange-500',
   'bg-lime-500',
 ]
-
-function getTodayUTC8Date(): string {
-  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
-}
 
 export function TodayPoolTab() {
   const { t, i18n } = useTranslation()

@@ -50,6 +50,10 @@ export function formatLotteryPercent(
   }).format(rate)
 }
 
+export function getTodayUTC8Date(): string {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+}
+
 export function formatOpenTimeLabel(hour: number, minute: number): string {
   const h = String(hour).padStart(2, '0')
   const m = String(minute).padStart(2, '0')
