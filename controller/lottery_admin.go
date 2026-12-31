@@ -139,18 +139,18 @@ func (r *lotteryPrizeRequest) toModel() *model.LotteryPrize {
 		faceValueQuota = 0
 	}
 	return &model.LotteryPrize{
-		Category:            r.Category,
-		PrizeType:           r.PrizeType,
-		SkuCode:             r.SkuCode,
-		Name:                r.Name,
-		PlanID:              planID,
-		FaceValueQuota:      faceValueQuota,
-		CostValueQuota:      r.CostValueQuota,
-		MaxQuantity:         r.MaxQuantity,
-		MinQuantity:         r.MinQuantity,
-		BudgetRatio:         r.BudgetRatio,
-		Weight:              r.Weight,
-		IsActive:            r.IsActive,
+		Category:              r.Category,
+		PrizeType:             r.PrizeType,
+		SkuCode:               r.SkuCode,
+		Name:                  r.Name,
+		PlanID:                planID,
+		FaceValueQuota:        faceValueQuota,
+		CostValueQuota:        r.CostValueQuota,
+		MaxQuantity:           r.MaxQuantity,
+		MinQuantity:           r.MinQuantity,
+		BudgetRatio:           r.BudgetRatio,
+		Weight:                r.Weight,
+		IsActive:              r.IsActive,
 		SortOrder:             r.SortOrder,
 		MinYesterdayCashQuota: r.MinYesterdayCashQuota,
 		ExcludeBonusDraw:      r.ExcludeBonusDraw,
@@ -505,7 +505,7 @@ func AdminCreateLotteryBatch(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid draw count")
 		return
 	}
-	if req.RequireActiveDays < 0 || req.RequireActiveDays > 365 || req.MaxClaims < 0 {
+	if req.ExpiresAt < 0 || req.RequireActiveDays < 0 || req.RequireActiveDays > 365 || req.MaxClaims < 0 {
 		common.ApiErrorT(c, "Invalid batch eligibility criteria")
 		return
 	}

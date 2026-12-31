@@ -2,7 +2,6 @@ package controller
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,12 +51,13 @@ func TestAdminGrantLotteryDraws(t *testing.T) {
 	})
 
 	t.Run("grants by username", func(t *testing.T) {
-		body, _ := json.Marshal(map[string]any{
+		body, err := common.Marshal(map[string]any{
 			"username":    "lottery_target",
 			"count":       3,
 			"expire_days": 7,
 			"note":        "vip bonus",
 		})
+		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/api/lottery/admin/grants/user", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -68,7 +68,7 @@ func TestAdminGrantLotteryDraws(t *testing.T) {
 			Success bool                     `json:"success"`
 			Data    model.LotteryBonusBucket `json:"data"`
 		}
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.True(t, resp.Success)
 		assert.Equal(t, target.Id, resp.Data.UserID)
 		assert.Equal(t, 3, resp.Data.Granted)
@@ -80,11 +80,12 @@ func TestAdminGrantLotteryDraws(t *testing.T) {
 	})
 
 	t.Run("unknown username returns User not found", func(t *testing.T) {
-		body, _ := json.Marshal(map[string]any{
+		body, err := common.Marshal(map[string]any{
 			"username":    "does_not_exist",
 			"count":       1,
 			"expire_days": 7,
 		})
+		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/api/lottery/admin/grants/user", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -94,8 +95,35 @@ func TestAdminGrantLotteryDraws(t *testing.T) {
 			Success bool   `json:"success"`
 			Message string `json:"message"`
 		}
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.False(t, resp.Success)
 		assert.Equal(t, "User not found", resp.Message)
+	})
+
+	t.Run("batch rejects negative expires_at", func(t *testing.T) {
+		batchRouter := gin.New()
+		batchRouter.POST("/api/lottery/admin/batches", func(c *gin.Context) {
+			c.Set("id", 1)
+			c.Set("role", common.RoleAdminUser)
+			AdminCreateLotteryBatch(c)
+		})
+		body, err := common.Marshal(map[string]any{
+			"title":      "Bad Expiry",
+			"draw_count": 1,
+			"expires_at": -1,
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/lottery/admin/batches", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		batchRouter.ServeHTTP(rec, req)
+
+		var resp struct {
+			Success bool   `json:"success"`
+			Message string `json:"message"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &resp))
+		assert.False(t, resp.Success)
+		assert.Equal(t, "Invalid batch eligibility criteria", resp.Message)
 	})
 }

@@ -59,8 +59,10 @@ func setupLotteryTestDB(t *testing.T) *gorm.DB {
 	// Run AutoMigrate twice to confirm idempotency.
 	require.NoError(t, db.AutoMigrate(models...))
 	require.NoError(t, db.AutoMigrate(models...))
+	invalidateLotteryConfigCache()
 
 	t.Cleanup(func() {
+		invalidateLotteryConfigCache()
 		DB = oldDB
 		common.SetMainDatabaseType(oldType)
 		common.RedisEnabled = oldRedis
@@ -1557,6 +1559,11 @@ func TestLotteryReplenishPoolIncrementalAndReconciliation(t *testing.T) {
 	initialCarry := pool.NextCarryoverQuota
 
 	// Draw once so CanRegenerate becomes false and IssuedQty > 0.
+	// Pin RNG so the test is deterministic even with default 10% fixed-win decay.
+	oldRand := lotteryRandFloatFn
+	lotteryRandFloatFn = func() (float64, error) { return 0.01, nil }
+	t.Cleanup(func() { lotteryRandFloatFn = oldRand })
+
 	user := User{Username: "replenish_user", AffCode: "rep_u", Role: common.RoleCommonUser}
 	require.NoError(t, db.Create(&user).Error)
 	_, err = GrantBonusDrawsAdmin(user.Id, 5, 7, "test", "rep_bonus_1")
@@ -1635,4 +1642,27 @@ func TestLotteryReplenishPoolIncrementalAndReconciliation(t *testing.T) {
 	draw2, err := ExecuteLotteryDraw(user.Id)
 	require.NoError(t, err)
 	assert.True(t, draw2.Record.Won)
+}
+
+func TestLotteryConfigCacheCopyAndInvalidation(t *testing.T) {
+	setupLotteryTestDB(t)
+
+	cfg1, err := GetLotteryConfig()
+	require.NoError(t, err)
+	assert.Equal(t, LotteryVisibilityAdmin, cfg1.Visibility)
+
+	// Mutating the returned struct must not corrupt the cached value.
+	cfg1.Visibility = LotteryVisibilityDisabled
+	cfg2, err := GetLotteryConfig()
+	require.NoError(t, err)
+	assert.Equal(t, LotteryVisibilityAdmin, cfg2.Visibility)
+
+	// SaveLotteryConfig immediately invalidates the cache.
+	view := cfg2.ToView()
+	view.Visibility = LotteryVisibilityAll
+	_, err = SaveLotteryConfig(view, 1)
+	require.NoError(t, err)
+	cfg3, err := GetLotteryConfig()
+	require.NoError(t, err)
+	assert.Equal(t, LotteryVisibilityAll, cfg3.Visibility)
 }

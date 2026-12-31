@@ -27,18 +27,18 @@ type PoolGenerationInput struct {
 
 // PlannedPoolItem describes a single prize row computed by ComputeLotteryPoolPlan.
 type PlannedPoolItem struct {
-	PrizeID             int64  `json:"prize_id"`
-	Category            string `json:"category"`
-	PrizeType           string `json:"prize_type"`
-	SkuCode             string `json:"sku_code"`
-	Name                string `json:"name"`
-	PlanID              int    `json:"plan_id"`
-	FaceValueQuota      int64  `json:"face_value_quota"`
-	CostValueQuota      int64  `json:"cost_value_quota"`
-	TotalQty            int    `json:"total_qty"`
-	Weight              int    `json:"weight"`
-	IsHighlight         bool   `json:"is_highlight"`
-	AllocationReason    string `json:"allocation_reason"`
+	PrizeID               int64  `json:"prize_id"`
+	Category              string `json:"category"`
+	PrizeType             string `json:"prize_type"`
+	SkuCode               string `json:"sku_code"`
+	Name                  string `json:"name"`
+	PlanID                int    `json:"plan_id"`
+	FaceValueQuota        int64  `json:"face_value_quota"`
+	CostValueQuota        int64  `json:"cost_value_quota"`
+	TotalQty              int    `json:"total_qty"`
+	Weight                int    `json:"weight"`
+	IsHighlight           bool   `json:"is_highlight"`
+	AllocationReason      string `json:"allocation_reason"`
 	SortOrder             int    `json:"sort_order"`
 	MinYesterdayCashQuota int64  `json:"min_yesterday_cash_quota"`
 	ExcludeBonusDraw      bool   `json:"exclude_bonus_draw"`
@@ -462,22 +462,22 @@ func GenerateLotteryPoolForDate(periodDate string, forceRegenerateIfUnused bool)
 		savedItems = make([]LotteryDailyPoolItem, 0, len(plan.Items))
 		for _, item := range plan.Items {
 			row := LotteryDailyPoolItem{
-				PoolID:              savedPool.Id,
-				PeriodDate:          periodDate,
-				PrizeID:             item.PrizeID,
-				Category:            item.Category,
-				PrizeType:           item.PrizeType,
-				SkuCode:             item.SkuCode,
-				Name:                item.Name,
-				PlanID:              item.PlanID,
-				FaceValueQuota:      item.FaceValueQuota,
-				CostValueQuota:      item.CostValueQuota,
-				TotalQty:            item.TotalQty,
-				RemainingQty:        item.TotalQty,
-				IssuedQty:           0,
-				Weight:              item.Weight,
-				IsHighlight:         item.IsHighlight,
-				AllocationReason:    item.AllocationReason,
+				PoolID:                savedPool.Id,
+				PeriodDate:            periodDate,
+				PrizeID:               item.PrizeID,
+				Category:              item.Category,
+				PrizeType:             item.PrizeType,
+				SkuCode:               item.SkuCode,
+				Name:                  item.Name,
+				PlanID:                item.PlanID,
+				FaceValueQuota:        item.FaceValueQuota,
+				CostValueQuota:        item.CostValueQuota,
+				TotalQty:              item.TotalQty,
+				RemainingQty:          item.TotalQty,
+				IssuedQty:             0,
+				Weight:                item.Weight,
+				IsHighlight:           item.IsHighlight,
+				AllocationReason:      item.AllocationReason,
 				SortOrder:             item.SortOrder,
 				MinYesterdayCashQuota: item.MinYesterdayCashQuota,
 				ExcludeBonusDraw:      item.ExcludeBonusDraw,
@@ -491,6 +491,17 @@ func GenerateLotteryPoolForDate(periodDate string, forceRegenerateIfUnused bool)
 		return nil
 	})
 	if err != nil {
+		if !forceRegenerateIfUnused {
+			var existing LotteryDailyPool
+			if findErr := DB.Where("period_date = ?", periodDate).First(&existing).Error; findErr == nil {
+				var items []LotteryDailyPoolItem
+				if itemsErr := DB.Where("pool_id = ?", existing.Id).
+					Order("category DESC, cost_value_quota DESC, sort_order ASC, id ASC").
+					Find(&items).Error; itemsErr == nil {
+					return &existing, items, nil
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	return &savedPool, savedItems, nil

@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -164,25 +165,25 @@ type LotteryReleaseSlot struct {
 
 // LotteryPrize defines a dynamic or fixed prize template configured by admins.
 type LotteryPrize struct {
-	Id                  int64   `json:"id" gorm:"primaryKey"`
-	Category            string  `json:"category" gorm:"type:varchar(16);not null;index"`
-	PrizeType           string  `json:"prize_type" gorm:"type:varchar(24);not null"`
-	SkuCode             string  `json:"sku_code" gorm:"type:varchar(64);not null"`
-	Name                string  `json:"name" gorm:"type:varchar(128);not null"`
-	PlanID              int     `json:"plan_id" gorm:"not null;default:0"`
-	FaceValueQuota      int64   `json:"face_value_quota" gorm:"not null;default:0"`
-	CostValueQuota      int64   `json:"cost_value_quota" gorm:"not null;default:0"`
-	MaxQuantity         int     `json:"max_quantity" gorm:"not null;default:0"`
-	MinQuantity         int     `json:"min_quantity" gorm:"not null;default:0"`
-	BudgetRatio         float64 `json:"budget_ratio" gorm:"not null;default:0"`
-	Weight              int     `json:"weight" gorm:"not null;default:0"`
-	IsActive            bool    `json:"is_active" gorm:"not null"`
+	Id                    int64   `json:"id" gorm:"primaryKey"`
+	Category              string  `json:"category" gorm:"type:varchar(16);not null;index"`
+	PrizeType             string  `json:"prize_type" gorm:"type:varchar(24);not null"`
+	SkuCode               string  `json:"sku_code" gorm:"type:varchar(64);not null"`
+	Name                  string  `json:"name" gorm:"type:varchar(128);not null"`
+	PlanID                int     `json:"plan_id" gorm:"not null;default:0"`
+	FaceValueQuota        int64   `json:"face_value_quota" gorm:"not null;default:0"`
+	CostValueQuota        int64   `json:"cost_value_quota" gorm:"not null;default:0"`
+	MaxQuantity           int     `json:"max_quantity" gorm:"not null;default:0"`
+	MinQuantity           int     `json:"min_quantity" gorm:"not null;default:0"`
+	BudgetRatio           float64 `json:"budget_ratio" gorm:"not null;default:0"`
+	Weight                int     `json:"weight" gorm:"not null;default:0"`
+	IsActive              bool    `json:"is_active" gorm:"not null"`
 	SortOrder             int     `json:"sort_order" gorm:"not null;default:0"`
 	MinYesterdayCashQuota int64   `json:"min_yesterday_cash_quota" gorm:"not null;default:0"`
 	ExcludeBonusDraw      bool    `json:"exclude_bonus_draw" gorm:"not null;default:false"`
 	ReleaseScheduleJSON   string  `json:"release_schedule_json" gorm:"type:text"`
-	CreatedAt           int64   `json:"created_at" gorm:"not null;default:0"`
-	UpdatedAt           int64   `json:"updated_at" gorm:"not null;default:0"`
+	CreatedAt             int64   `json:"created_at" gorm:"not null;default:0"`
+	UpdatedAt             int64   `json:"updated_at" gorm:"not null;default:0"`
 }
 
 // LotteryDailyPool stores the daily generated pool snapshot and reconciliation totals.
@@ -208,23 +209,23 @@ type LotteryDailyPool struct {
 
 // LotteryDailyPoolItem stores one prize allocation inside a daily pool snapshot.
 type LotteryDailyPoolItem struct {
-	Id                  int64  `json:"id" gorm:"primaryKey"`
-	PoolID              int64  `json:"pool_id" gorm:"not null;index"`
-	PeriodDate          string `json:"period_date" gorm:"type:varchar(10);not null;index"`
-	PrizeID             int64  `json:"prize_id" gorm:"not null;default:0"`
-	Category            string `json:"category" gorm:"type:varchar(16);not null"`
-	PrizeType           string `json:"prize_type" gorm:"type:varchar(24);not null"`
-	SkuCode             string `json:"sku_code" gorm:"type:varchar(64);not null"`
-	Name                string `json:"name" gorm:"type:varchar(128);not null"`
-	PlanID              int    `json:"plan_id" gorm:"not null;default:0"`
-	FaceValueQuota      int64  `json:"face_value_quota" gorm:"not null;default:0"`
-	CostValueQuota      int64  `json:"cost_value_quota" gorm:"not null;default:0"`
-	TotalQty            int    `json:"total_qty" gorm:"not null;default:0"`
-	RemainingQty        int    `json:"remaining_qty" gorm:"not null;default:0"`
-	IssuedQty           int    `json:"issued_qty" gorm:"not null;default:0"`
-	Weight              int    `json:"weight" gorm:"not null;default:0"`
-	IsHighlight         bool   `json:"is_highlight" gorm:"not null"`
-	AllocationReason    string `json:"allocation_reason" gorm:"type:varchar(255);not null"`
+	Id                    int64  `json:"id" gorm:"primaryKey"`
+	PoolID                int64  `json:"pool_id" gorm:"not null;index"`
+	PeriodDate            string `json:"period_date" gorm:"type:varchar(10);not null;index"`
+	PrizeID               int64  `json:"prize_id" gorm:"not null;default:0"`
+	Category              string `json:"category" gorm:"type:varchar(16);not null"`
+	PrizeType             string `json:"prize_type" gorm:"type:varchar(24);not null"`
+	SkuCode               string `json:"sku_code" gorm:"type:varchar(64);not null"`
+	Name                  string `json:"name" gorm:"type:varchar(128);not null"`
+	PlanID                int    `json:"plan_id" gorm:"not null;default:0"`
+	FaceValueQuota        int64  `json:"face_value_quota" gorm:"not null;default:0"`
+	CostValueQuota        int64  `json:"cost_value_quota" gorm:"not null;default:0"`
+	TotalQty              int    `json:"total_qty" gorm:"not null;default:0"`
+	RemainingQty          int    `json:"remaining_qty" gorm:"not null;default:0"`
+	IssuedQty             int    `json:"issued_qty" gorm:"not null;default:0"`
+	Weight                int    `json:"weight" gorm:"not null;default:0"`
+	IsHighlight           bool   `json:"is_highlight" gorm:"not null"`
+	AllocationReason      string `json:"allocation_reason" gorm:"type:varchar(255);not null"`
 	SortOrder             int    `json:"sort_order" gorm:"not null;default:0"`
 	MinYesterdayCashQuota int64  `json:"min_yesterday_cash_quota" gorm:"not null;default:0"`
 	ExcludeBonusDraw      bool   `json:"exclude_bonus_draw" gorm:"not null;default:false"`
@@ -408,24 +409,65 @@ func normalizeLotteryConfig(cfg *LotteryConfig) {
 	}
 }
 
+const lotteryConfigCacheTTL = 5 * time.Second
+
+var (
+	lotteryConfigCacheMu    sync.RWMutex
+	lotteryConfigCacheDB    *gorm.DB
+	lotteryConfigCacheVal   LotteryConfig
+	lotteryConfigCacheValid bool
+	lotteryConfigCacheExp   int64
+	lotteryConfigCacheGen   uint64
+)
+
+func invalidateLotteryConfigCache() {
+	lotteryConfigCacheMu.Lock()
+	lotteryConfigCacheValid = false
+	lotteryConfigCacheDB = nil
+	lotteryConfigCacheExp = 0
+	lotteryConfigCacheGen++
+	lotteryConfigCacheMu.Unlock()
+}
+
 // GetLotteryConfig returns the active singleton config, falling back to safe
 // defaults (admin_only visibility, 06:00 open, 30% base / +5% tier / 70% cap).
+// Uses a short-TTL DB-scoped in-memory cache so hot paths (/api/status and
+// LotteryAccessAuth) do not query lottery_configs on every request.
 func GetLotteryConfig() (*LotteryConfig, error) {
-	if DB == nil {
+	db := DB
+	if db == nil {
 		cfg := defaultLotteryConfig()
 		return &cfg, nil
 	}
+	nowNano := time.Now().UnixNano()
+	lotteryConfigCacheMu.RLock()
+	if lotteryConfigCacheValid && lotteryConfigCacheDB == db && nowNano < lotteryConfigCacheExp {
+		cfgCopy := lotteryConfigCacheVal
+		lotteryConfigCacheMu.RUnlock()
+		return &cfgCopy, nil
+	}
+	gen := lotteryConfigCacheGen
+	lotteryConfigCacheMu.RUnlock()
+
 	var cfg LotteryConfig
-	err := DB.First(&cfg, LotteryConfigID).Error
+	err := db.First(&cfg, LotteryConfigID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		cfg = defaultLotteryConfig()
-		return &cfg, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, err
+	} else {
+		normalizeLotteryConfig(&cfg)
 	}
-	normalizeLotteryConfig(&cfg)
-	return &cfg, nil
+	lotteryConfigCacheMu.Lock()
+	if lotteryConfigCacheGen == gen && DB == db {
+		lotteryConfigCacheDB = db
+		lotteryConfigCacheVal = cfg
+		lotteryConfigCacheValid = true
+		lotteryConfigCacheExp = time.Now().Add(lotteryConfigCacheTTL).UnixNano()
+	}
+	lotteryConfigCacheMu.Unlock()
+	cfgCopy := cfg
+	return &cfgCopy, nil
 }
 
 // GetLotteryVisibility returns the current visibility setting safely for
@@ -674,6 +716,7 @@ func SaveLotteryConfig(view LotteryConfigView, updatedBy int) (*LotteryConfig, e
 	if err != nil {
 		return nil, err
 	}
+	invalidateLotteryConfigCache()
 	return &cfg, nil
 }
 
