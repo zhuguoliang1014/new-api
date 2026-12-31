@@ -108,8 +108,10 @@ export function MySubscriptionsCard() {
   }
 
   let freezeMode: FreezeMode = 'unavailable'
-  if (freezePolicy?.allowed) freezeMode = 'free'
-  else if (freezeCards > 0) freezeMode = 'card'
+  if (freezePolicy?.calendar_available) {
+    if (freezePolicy.allowed) freezeMode = 'free'
+    else if (freezeCards > 0) freezeMode = 'card'
+  }
 
   const tabs = [
     { value: 'active', label: t('Available'), count: orderedActive.length },

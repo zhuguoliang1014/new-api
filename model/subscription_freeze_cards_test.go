@@ -15,7 +15,7 @@ import (
 // Called by the existing SQLite/MySQL/PostgreSQL lifecycle harness.
 func testSubscriptionFreezeCards(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
 	user := User{Username: "freeze-cards-user", AffCode: "freeze-cards", Group: "default", FreezeCards: 2}
 	require.NoError(t, db.Create(&user).Error)
 	plan := SubscriptionPlan{Title: "Card target", DurationUnit: "month", DurationValue: 1, QuotaResetPeriod: "never"}
@@ -44,6 +44,10 @@ func testSubscriptionFreezeCards(t *testing.T, db *gorm.DB) {
 		require.Equal(t, status, gotSub.Status)
 		require.EqualValues(t, 250, gotSub.AmountUsed)
 	}
+	// Even an old client with explicit consent cannot spend a card during an outage.
+	unknown := time.Date(2025, 12, 1, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
+	require.ErrorContains(t, apply(sub.Id, true, true, unknown, false), "holiday calendar is unavailable")
+	check(2, 0, "active")
 	require.ErrorContains(t, apply(sub.Id, true, false, now, false), "确认")
 	check(2, 0, "active")
 	require.ErrorContains(t, apply(sub.Id, true, true, now, true), "forced rollback")
@@ -58,7 +62,7 @@ func testSubscriptionFreezeCards(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.First(&resumed, sub.Id).Error)
 	require.Equal(t, sub.EndTime+3600, resumed.EndTime)
 	// Holiday wins over an explicit consent flag, including a dialog opened before midnight.
-	holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix()
+	holiday := time.Date(2027, 1, 1, 0, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
 	require.NoError(t, apply(sub.Id, true, true, holiday, false))
 	check(1, 1, "frozen")
 	require.NoError(t, apply(sub.Id, false, false, holiday+1, false))

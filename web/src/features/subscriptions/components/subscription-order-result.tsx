@@ -15,6 +15,7 @@ import {
 } from '@/lib/server-error-message'
 
 import { freezeSubscriptionOrder, getSubscriptionOrderStatus } from '../api'
+import { freezePolicyRefreshDelay } from '../lib/availability'
 import { isValidSubscriptionQuantity } from '../lib/sales'
 import type { PaidSubscriptionOrder } from '../types'
 import { SubscriptionQuantity } from './subscription-quantity'
@@ -51,7 +52,12 @@ export function SubscriptionOrderResult({
     refetchOnWindowFocus: false,
     refetchInterval: (query) => {
       const { data, dataUpdateCount, status } = query.state
-      if (data?.paid || (data && data.status !== 'pending')) return false
+      if (data?.paid) {
+        return data.quick_freeze && data.freeze_policy?.calendar_available
+          ? freezePolicyRefreshDelay(data.freeze_policy)
+          : false
+      }
+      if (data && data.status !== 'pending') return false
       if (qrCheckout) return 3000
       if (status === 'error') return false
       // A slow webhook can still confirm this order before its server-side expiry.
@@ -60,6 +66,10 @@ export function SubscriptionOrderResult({
     meta: { errorToast: false },
   })
   const receipt = query.data
+  const offer =
+    receipt?.paid && receipt.freeze_policy?.calendar_available
+      ? receipt.quick_freeze
+      : undefined
   useEffect(() => {
     if (!receipt) return
     if (!receipt.paid) {
@@ -73,22 +83,22 @@ export function SubscriptionOrderResult({
     if (!notified.current) {
       notified.current = true
       onPaid?.()
-      if (!receipt.quick_freeze) {
+      if (!offer) {
         toast.success(t('Subscription purchased successfully'))
       }
     }
-    if (!receipt.quick_freeze && !closed.current) {
+    if (!offer && !closed.current) {
       closed.current = true
       onClose()
     }
-  }, [receipt, onClose, onPaid, t])
+  }, [receipt, offer, onClose, onPaid, t])
 
-  if (receipt?.paid && receipt.quick_freeze) {
+  if (receipt?.paid && offer) {
     return (
       <QuickFreezeDialog
-        key={`${receipt.subscription_ids.join(',')}-${receipt.quick_freeze.max_quantity}-${receipt.quick_freeze.use_freeze_card}`}
+        key={`${receipt.subscription_ids.join(',')}-${offer.max_quantity}-${offer.use_freeze_card}`}
         receipt={receipt}
-        offer={receipt.quick_freeze}
+        offer={offer}
         tradeNo={tradeNo}
         onClose={onClose}
         onRefresh={() => void query.refetch()}
@@ -251,21 +261,12 @@ function QuickFreezeDialog(props: {
           </p>
         )}
         {useCard && (
-          <div className='text-muted-foreground space-y-1 text-xs leading-relaxed'>
-            {!receipt.freeze_policy.calendar_available && (
-              <p>
-                {t(
-                  'The holiday calendar is unavailable. Freezing requires 1 freeze card; resuming remains free.'
-                )}
-              </p>
+          <p className='text-muted-foreground text-xs leading-relaxed'>
+            {t(
+              'Each freeze costs one card. You have {{count}}. Cards are not returned when you resume.',
+              { count: formatNumber(receipt.freeze_cards, locale) }
             )}
-            <p>
-              {t(
-                'Each freeze costs one card. You have {{count}}. Cards are not returned when you resume.',
-                { count: formatNumber(receipt.freeze_cards, locale) }
-              )}
-            </p>
-          </div>
+          </p>
         )}
       </div>
     </ConfirmDialog>

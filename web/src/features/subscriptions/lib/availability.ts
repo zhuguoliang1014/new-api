@@ -1,4 +1,8 @@
-import type { UserSubscription, UserSubscriptionRecord } from '../types'
+import type {
+  SubscriptionFreezePolicy,
+  UserSubscription,
+  UserSubscriptionRecord,
+} from '../types'
 
 export function getWalletSubscriptionStatus(
   subscription: UserSubscription,
@@ -43,4 +47,12 @@ export function subscriptionUsagePercent(
   const percent = Math.max(0, (subscription.amount_used / total) * 100)
   if (percent < 99.5) return Math.round(percent)
   return Math.min(99.99, Math.round(percent * 100) / 100)
+}
+
+// Use elapsed time from the server's snapshot, independent of the browser's clock/zone.
+export function freezePolicyRefreshDelay(policy: SubscriptionFreezePolicy) {
+  if (!policy.calendar_available) return 60_000
+  if (!Number.isFinite(policy.server_time)) return false
+  const secondOfDay = (policy.server_time + 8 * 3600) % 86400
+  return (86400 - secondOfDay) * 1000 + 250
 }

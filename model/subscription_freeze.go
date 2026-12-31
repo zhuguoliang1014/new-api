@@ -4,55 +4,16 @@ import (
 	"errors"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
-
-// Official mainland China holiday breaks, including the adjusted days off.
-// Ordinary weekends and makeup working days are deliberately not included.
-// Update annually after the State Council publishes the next year's schedule.
-// 2026: https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
-var subscriptionHolidayBreaks = map[int][][2]string{
-	2026: {
-		{"01-01", "01-03"},
-		{"02-15", "02-23"},
-		{"04-04", "04-06"},
-		{"05-01", "05-05"},
-		{"06-19", "06-21"},
-		{"09-25", "09-27"},
-		{"10-01", "10-07"},
-	},
-}
-
-var subscriptionHolidayTimezone = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 type SubscriptionFreezePolicy struct {
 	Allowed           bool   `json:"allowed"`
 	CalendarAvailable bool   `json:"calendar_available"`
 	Date              string `json:"date"`
 	ServerTime        int64  `json:"server_time"`
-}
-
-// GetSubscriptionFreezePolicy never accepts a client date or assumes an unknown
-// year's holiday dates. Missing calendars deny new freezes, but never resumes.
-func GetSubscriptionFreezePolicy(now int64) SubscriptionFreezePolicy {
-	day := time.Unix(now, 0).In(subscriptionHolidayTimezone)
-	breaks, known := subscriptionHolidayBreaks[day.Year()]
-	policy := SubscriptionFreezePolicy{
-		CalendarAvailable: known,
-		Date:              day.Format(time.DateOnly),
-		ServerTime:        now,
-	}
-	date := day.Format("01-02")
-	for _, holiday := range breaks {
-		if date >= holiday[0] && date <= holiday[1] {
-			policy.Allowed = true
-			break
-		}
-	}
-	return policy
 }
 
 // SetUserSubscriptionFrozen uses a desired state instead of toggling, so replayed
@@ -116,6 +77,9 @@ func setUserSubscriptionFrozenTx(tx *gorm.DB, userId, subscriptionId int, frozen
 			return nil, common.NewMessage("This subscription has no quota left and cannot be frozen.")
 		}
 		policy := GetSubscriptionFreezePolicy(now)
+		if !policy.CalendarAvailable {
+			return nil, common.NewMessage("The holiday calendar is unavailable. Freezing is paused. No cards will be used.")
+		}
 		if !policy.Allowed {
 			if len(useFreezeCard) == 0 || !useFreezeCard[0] {
 				return nil, errors.New("非节假日冻结需确认使用1张冻结卡，请刷新后重试")
@@ -291,7 +255,7 @@ func GetSubscriptionOrderReceipt(order *SubscriptionOrder) (*SubscriptionOrderRe
 		return nil, err
 	}
 	receipt.FreezeCards = user.FreezeCards
-	if order.Quantity < 2 || len(receipt.SubscriptionIDs) == 0 {
+	if !receipt.FreezePolicy.CalendarAvailable || order.Quantity < 2 || len(receipt.SubscriptionIDs) == 0 {
 		return receipt, nil
 	}
 	offer := SubscriptionQuickFreeze{MaxQuantity: len(receipt.SubscriptionIDs), UseFreezeCard: !receipt.FreezePolicy.Allowed}

@@ -1024,6 +1024,13 @@ func TestNativeEpaySubscriptionChargesExistingCNYPrice(t *testing.T) {
 }
 
 func TestNativeEpaySubscriptionReturnAndQuickFreeze(t *testing.T) {
+	fixture, err := os.ReadFile("../model/testdata/holiday-cn/2027.json")
+	require.NoError(t, err)
+	year := time.Now().In(model.SubscriptionHolidayTimezone).Year()
+	for _, y := range []int{year, year + 1} {
+		data := strings.ReplaceAll(string(fixture), "2027", fmt.Sprint(y))
+		require.NoError(t, model.LoadSubscriptionHolidayCalendar(y, []byte(data)))
+	}
 	db, user := nativeEpayFixture(t)
 	plan := model.SubscriptionPlan{Title: "Monthly Pro", Enabled: true, PriceCNY: 19.99, PriceAmount: 10, FreezeCards: 2, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 1000}
 	require.NoError(t, db.Create(&plan).Error)
@@ -1066,7 +1073,7 @@ func TestNativeEpaySubscriptionReturnAndQuickFreeze(t *testing.T) {
 	get := func(id int) *httptest.ResponseRecorder {
 		return call(http.MethodGet, "order/"+tradeNo+"/status", "", id, GetSubscriptionOrderStatus)
 	}
-	_, err := completeEpayPaidOrder(tradeNo, "alipay", "59.96", "", "")
+	_, err = completeEpayPaidOrder(tradeNo, "alipay", "59.96", "", "")
 	require.Error(t, err)
 	assert.Contains(t, get(user.Id).Body.String(), `"paid":false`)
 	params := epay.GenerateParams(map[string]string{"pid": operation_setting.EpayId, "out_trade_no": tradeNo, "trade_no": "provider-" + tradeNo, "type": "alipay", "trade_status": epay.StatusTradeSuccess, "money": "59.97"}, operation_setting.EpayKey)

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -79,6 +79,54 @@ test('the QR checkout can keep all subscriptions active without spending cards',
   await user.click(await screen.findByRole('button', { name: 'Keep active' }))
   expect(onPaid).toHaveBeenCalledOnce()
   expect(onClose).toHaveBeenCalledOnce()
+  expect(put).not.toHaveBeenCalled()
+})
+
+test('switches an open paid offer to free at Beijing midnight without submitting it', async () => {
+  vi.useFakeTimers()
+  try {
+    const midnight = Date.parse('2027-01-01T00:00:00+08:00') / 1000
+    const { get, put, onPaid } = renderResult({
+      ...paid,
+      freeze_policy: { ...paid.freeze_policy, server_time: midnight - 1 },
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(
+      screen.getByRole('button', { name: 'Use 3 cards and freeze' })
+    ).toBeVisible()
+    get.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ...paid,
+          freeze_policy: {
+            allowed: true,
+            calendar_available: true,
+            server_time: midnight,
+          },
+          quick_freeze: { max_quantity: 3, use_freeze_card: false },
+        },
+      },
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(
+      screen.getByRole('button', { name: 'Freeze for free' })
+    ).toBeVisible()
+    expect(onPaid).toHaveBeenCalledOnce()
+    expect(put).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('ignores a stale paid freeze offer when the calendar cannot be checked', async () => {
+  const { put, onClose, onPaid } = renderResult({
+    ...paid,
+    freeze_policy: { allowed: false, calendar_available: false },
+  })
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  expect(onPaid).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(put).not.toHaveBeenCalled()
 })
 

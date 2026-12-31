@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
@@ -331,24 +331,70 @@ it.each([0, 2])(
   }
 )
 
-it('allows confirmed card freezing when the holiday calendar is unavailable', async () => {
+it('never offers to spend a card when the holiday calendar is unavailable', async () => {
   renderSubscription(false, false, false, 1)
-  const put = vi
-    .spyOn(api, 'put')
-    .mockResolvedValue({ data: { success: false, message: 'No cards left' } })
-  await userEvent.click(
-    await screen.findByRole('button', { name: 'Freeze Pro' })
-  )
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Use 1 card and freeze' })
-  )
-  await waitFor(() => expect(put).toHaveBeenCalledOnce())
-  expect(screen.getByRole('tabpanel', { name: 'Available 1' })).toBeVisible()
+  const put = vi.spyOn(api, 'put')
+  const freeze = await screen.findByRole('button', { name: 'Freeze Pro' })
+  expect(freeze).toBeDisabled()
+  await userEvent.click(freeze)
+  expect(put).not.toHaveBeenCalled()
+  expect(screen.queryByText('Use 1 card and freeze')).toBeNull()
   const cards = screen.getByRole('region', { name: 'Freeze cards' })
   expect(within(cards).getByText('1 card')).toBeVisible()
-  expect(cards).toHaveTextContent('The holiday calendar is unavailable')
-  expect(cards).not.toHaveTextContent('Free on mainland China')
+  expect(cards).toHaveTextContent('Freezing temporarily unavailable')
+  expect(cards).toHaveTextContent('No cards will be used.')
+  expect(cards).not.toHaveTextContent('1 card per freeze')
   expect(cards).toHaveTextContent('Resume anytime.')
+})
+
+it('restores free freezing after the calendar recovers without reopening the manager', async () => {
+  vi.useFakeTimers()
+  try {
+    const data = renderSubscription(false, false, false, 1)
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByRole('button', { name: 'Freeze Pro' })).toBeDisabled()
+    data.freeze_policy = {
+      allowed: true,
+      calendar_available: true,
+      date: '2027-01-01',
+      server_time: Date.parse('2027-01-01T00:01:00+08:00') / 1000,
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(60000))
+    expect(screen.getByText('Freeze for free')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Freeze Pro' })).toBeEnabled()
+    await act(async () => vi.advanceTimersByTimeAsync(60000))
+    expect(api.get).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('updates a still-open manager at Beijing midnight using the server clock', async () => {
+  vi.useFakeTimers()
+  try {
+    const data = renderSubscription(false, false, true, 1)
+    const midnight = Date.parse('2027-01-01T00:00:00+08:00') / 1000
+    data.freeze_policy = {
+      allowed: false,
+      calendar_available: true,
+      date: '2026-12-31',
+      server_time: midnight - 1,
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByText('1 card per freeze')).toBeVisible()
+    data.freeze_policy = {
+      allowed: true,
+      calendar_available: true,
+      date: '2027-01-01',
+      server_time: midnight,
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(1300))
+    expect(screen.getByText('Free to freeze today')).toBeVisible()
+    expect(screen.getByText('Freeze for free')).toBeVisible()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('refreshes the card balance after confirmed freezing and blocks duplicate confirmation while pending', async () => {

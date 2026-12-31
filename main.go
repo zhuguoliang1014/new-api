@@ -164,6 +164,8 @@ func main() {
 	// Plugin credential refresh before expiry, on the master node every minute
 	service.StartPluginCredentialRefreshTask()
 
+	service.StartSubscriptionHolidaySync()
+
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
 	service.StartGiftQuotaExpiryTask()

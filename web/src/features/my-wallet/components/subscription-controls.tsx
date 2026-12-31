@@ -90,20 +90,24 @@ export function FreezeCardSummary(props: {
     card: t('1 card per freeze'),
     unavailable: t('No freeze cards available'),
   }
-  const calendarUnavailable = props.policy && !props.policy.calendar_available
+  const calendarUnavailable = !props.policy?.calendar_available
 
   return (
     <section aria-labelledby={titleId} className='shrink-0 px-4 pt-4 sm:px-6'>
       <FreezeCardBalance
         cards={props.cards}
-        caption={freezeLabels[props.mode]}
+        caption={
+          calendarUnavailable
+            ? t('Freezing temporarily unavailable')
+            : freezeLabels[props.mode]
+        }
         titleId={titleId}
       />
       <p className='text-muted-foreground pt-2 text-xs leading-5'>
         <span>
           {calendarUnavailable
             ? t(
-                'The holiday calendar is unavailable. Freezing requires 1 freeze card; resuming remains free.'
+                'The holiday calendar is unavailable. Freezing is paused. No cards will be used.'
               )
             : t(
                 'Free on mainland China public holidays, including adjusted days off (Beijing time).'

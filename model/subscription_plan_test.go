@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
@@ -178,6 +179,8 @@ func TestSubscriptionPlanMigration(t *testing.T) {
 }
 
 func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
+	year := time.Now().In(SubscriptionHolidayTimezone).Year()
+	setupSubscriptionCalendars(t, year, year+1)
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			dsn := "local"
@@ -268,6 +271,18 @@ func TestSubscriptionSalesDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, receipt.SubscriptionIDs, 3)
 				assert.Equal(t, &SubscriptionQuickFreeze{MaxQuantity: 3, UseFreezeCard: !receipt.FreezePolicy.Allowed}, receipt.QuickFreeze)
+				t.Run("missing_calendar_preserves_grants_and_cards", func(t *testing.T) {
+					setupSubscriptionCalendars(t)
+					before, err := GetSubscriptionOrderReceipt(paid)
+					require.NoError(t, err)
+					assert.Nil(t, before.QuickFreeze)
+					assert.False(t, before.FreezePolicy.CalendarAvailable)
+					require.ErrorContains(t, FreezeSubscriptionOrder(buyer.Id, paid.TradeNo, receipt.SubscriptionIDs, true), "holiday calendar is unavailable")
+					after, err := GetSubscriptionOrderReceipt(paid)
+					require.NoError(t, err)
+					assert.Equal(t, receipt.SubscriptionIDs, after.SubscriptionIDs)
+					assert.Equal(t, receipt.FreezeCards, after.FreezeCards)
+				})
 				assert.NotContains(t, receipt.SubscriptionIDs, old.Id)
 				assert.Equal(t, "limited plan", receipt.PlanTitle)
 				assert.Equal(t, 6, receipt.FreezeCards)

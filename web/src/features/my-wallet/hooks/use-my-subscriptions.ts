@@ -30,6 +30,7 @@ import {
 } from '@/features/subscriptions/api'
 import {
   compareSubscriptionPriority,
+  freezePolicyRefreshDelay,
   getWalletSubscriptionStatus,
 } from '@/features/subscriptions/lib/availability'
 import type {
@@ -85,6 +86,24 @@ export function useMySubscriptions() {
       setFreezeCards(subRes.data.freeze_cards ?? 0)
     }
   }, [])
+
+  useEffect(() => {
+    if (!freezePolicy) return
+    const delay = freezePolicyRefreshDelay(freezePolicy)
+    if (delay === false) return
+    const timer = window.setTimeout(() => {
+      setConfirmFreezeId(null)
+      // Expire yesterday's offer even when the midnight request fails. The
+      // unavailable state schedules a retry, and never disables resuming.
+      setFreezePolicy({
+        ...freezePolicy,
+        allowed: false,
+        calendar_available: false,
+      })
+      void fetchData().catch(handleServerError)
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [fetchData, freezePolicy])
 
   const freezeMutation = useMutation({
     mutationFn: async (input: {

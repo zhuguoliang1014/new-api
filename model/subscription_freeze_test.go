@@ -20,7 +20,69 @@ import (
 	"gorm.io/gorm/schema"
 )
 
+// Use the upstream fixtures only in tests. For checkout tests that use the live
+// clock, shift the fixture year so a new calendar year never breaks the test suite.
+func setupSubscriptionCalendars(t *testing.T, years ...int) {
+	t.Helper()
+	subscriptionHolidays.Lock()
+	previous := subscriptionHolidays.years
+	subscriptionHolidays.years = make(map[int]map[string]bool)
+	subscriptionHolidays.Unlock()
+	t.Cleanup(func() {
+		subscriptionHolidays.Lock()
+		subscriptionHolidays.years = previous
+		subscriptionHolidays.Unlock()
+	})
+	for _, year := range years {
+		base := 2027
+		if year == 2026 {
+			base = year
+		}
+		data, err := os.ReadFile(fmt.Sprintf("testdata/holiday-cn/%d.json", base))
+		require.NoError(t, err)
+		data = []byte(strings.ReplaceAll(string(data), fmt.Sprint(base), fmt.Sprint(year)))
+		require.NoError(t, LoadSubscriptionHolidayCalendar(year, data))
+	}
+}
+
+func TestSubscriptionCalendarRejectsInvalidUpdates(t *testing.T) {
+	setupSubscriptionCalendars(t, 2027)
+	raw, err := os.ReadFile("testdata/holiday-cn/2027.json")
+	require.NoError(t, err)
+	for _, tc := range []struct{ name, from, to string }{
+		{"wrong year", `"year": 2027`, `"year": 2028`},
+		{"missing status", `"isOffDay": true`, `"off": true`},
+		{"invalid date", "2027-01-02", "2027-02-30"},
+		{"wrong date year", "2027-01-02", "2028-01-02"},
+		{"duplicate date", "2027-01-02", "2027-01-01"},
+		{"missing holiday", "端午节", "misc"},
+		{"invalid notice", "www.gov.cn", "www.gov.cn.example.org"},
+		{"missing fixed day", "2027-01-01", "2027-01-04"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := strings.Replace(string(raw), tc.from, tc.to, 1)
+			require.Error(t, LoadSubscriptionHolidayCalendar(2027, []byte(invalid)))
+			assert.True(t, GetSubscriptionFreezePolicy(time.Date(2027, 1, 1, 1, 0, 0, 0, SubscriptionHolidayTimezone).Unix()).Allowed)
+		})
+	}
+}
+
+func TestSubscriptionCalendarUsesNextNoticeForDecember(t *testing.T) {
+	setupSubscriptionCalendars(t, 2026)
+	day := time.Date(2026, 12, 31, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
+	assert.False(t, GetSubscriptionFreezePolicy(day).CalendarAvailable)
+	raw, err := os.ReadFile("testdata/holiday-cn/2027.json")
+	require.NoError(t, err)
+	withDecember := strings.Replace(string(raw), `"days": [`, `"days": [{"name":"元旦","date":"2026-12-31","isOffDay":true},`, 1)
+	require.NoError(t, LoadSubscriptionHolidayCalendar(2027, []byte(withDecember)))
+	assert.True(t, GetSubscriptionFreezePolicy(day).Allowed)
+	require.NoError(t, LoadSubscriptionHolidayCalendar(2027, raw))
+	assert.False(t, GetSubscriptionFreezePolicy(day).Allowed)
+	assert.True(t, GetSubscriptionFreezePolicy(day).CalendarAvailable)
+}
+
 func TestSubscriptionFreezePolicyUsesOfficialBreaksAndBeijingDate(t *testing.T) {
+	setupSubscriptionCalendars(t, 2026, 2027)
 	for _, tc := range []struct {
 		date           string
 		allowed, known bool
@@ -41,7 +103,15 @@ func TestSubscriptionFreezePolicyUsesOfficialBreaksAndBeijingDate(t *testing.T) 
 		{"2026-10-07T16:00:00Z", false, true},
 		{"2026-10-10T12:00:00+08:00", false, true},
 		{"2026-10-11T12:00:00+08:00", false, true},
-		{"2027-01-01T12:00:00+08:00", false, false},
+		{"2026-12-31T15:59:59Z", false, true},
+		{"2026-12-31T16:00:00Z", true, true},
+		{"2027-01-03T23:59:59+08:00", true, true},
+		{"2027-01-04T00:00:00+08:00", false, true},
+		{"2027-01-10T12:00:00+08:00", false, true},
+		{"2027-01-31T12:00:00+08:00", false, true},
+		{"2027-02-13T12:00:00+08:00", true, true},
+		{"2027-02-14T12:00:00+08:00", false, true},
+		{"2028-01-01T12:00:00+08:00", false, false},
 	} {
 		t.Run(tc.date, func(t *testing.T) {
 			date, err := time.Parse(time.RFC3339, tc.date)
@@ -49,7 +119,7 @@ func TestSubscriptionFreezePolicyUsesOfficialBreaksAndBeijingDate(t *testing.T) 
 			policy := GetSubscriptionFreezePolicy(date.Unix())
 			assert.Equal(t, tc.allowed, policy.Allowed)
 			assert.Equal(t, tc.known, policy.CalendarAvailable)
-			assert.Equal(t, date.In(subscriptionHolidayTimezone).Format(time.DateOnly), policy.Date)
+			assert.Equal(t, date.In(SubscriptionHolidayTimezone).Format(time.DateOnly), policy.Date)
 		})
 	}
 }
@@ -97,6 +167,7 @@ type releasedSubscriptionOrder struct {
 func (releasedSubscriptionOrder) TableName() string { return "freeze_test_subscription_orders" }
 
 func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
+	setupSubscriptionCalendars(t, 2026, 2027)
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			var driver gorm.Dialector = sqlite.Open(filepath.Join(t.TempDir(), "freeze.db"))
@@ -203,7 +274,7 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 				require.NoError(t, db.Create(&plan).Error)
 				snapshot, err := encodeSubscriptionPlan(&plan)
 				require.NoError(t, err)
-				holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix()
+				holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
 				weekday := holiday + 9*86400
 				now := max(common.GetTimestamp(), weekday)
 				subs := []UserSubscription{
@@ -248,7 +319,7 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			require.NoError(t, db.Create(&plan).Error)
 			InvalidateSubscriptionPlanCache(plan.Id)
 			t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
-			holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix()
+			holiday := time.Date(2026, 10, 1, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix()
 			sub := UserSubscription{UserId: user.Id, PlanId: plan.Id, Status: "active", StartTime: holiday - 3600, EndTime: holiday + 86400, AmountTotal: 1000, AmountUsed: 250, LastResetTime: holiday - 3600, NextResetTime: holiday + 3600, UpgradeGroup: "pro", PrevUserGroup: "default"}
 			require.NoError(t, db.Create(&sub).Error)
 			apply := func(userId int, frozen bool, now int64) (*UserSubscription, error) {
@@ -270,8 +341,8 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			_, err = apply(user.Id, true, holiday)
 			require.ErrorContains(t, err, "只能冻结有效订阅")
 			require.NoError(t, db.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{"status": "active", "end_time": int64(2000000000)}).Error)
-			_, err = apply(user.Id, true, time.Date(2027, 1, 1, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix())
-			require.ErrorContains(t, err, "需确认使用1张冻结卡")
+			_, err = apply(user.Id, true, time.Date(2028, 1, 1, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix())
+			require.ErrorContains(t, err, "holiday calendar is unavailable")
 			require.NoError(t, db.Model(&UserSubscription{}).Where("id = ?", sub.Id).Update("end_time", sub.EndTime).Error)
 			frozen, err := apply(user.Id, true, holiday)
 			require.NoError(t, err)
@@ -324,7 +395,7 @@ func TestSubscriptionFreezeDatabaseLifecycle(t *testing.T) {
 			_, err = apply(user.Id, false, resumedAt)
 			require.ErrorContains(t, err, "订阅时间超出有效范围")
 			require.NoError(t, db.Model(&sub).Update("end_time", holiday+86400).Error)
-			_, err = apply(user.Id, false, time.Date(2027, 1, 2, 12, 0, 0, 0, subscriptionHolidayTimezone).Unix())
+			_, err = apply(user.Id, false, time.Date(2028, 1, 2, 12, 0, 0, 0, SubscriptionHolidayTimezone).Unix())
 			require.NoError(t, err)
 
 			t.Run("repeated cycles preserve quota priority and exact paused duration", func(t *testing.T) {
