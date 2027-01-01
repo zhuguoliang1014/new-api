@@ -3,6 +3,7 @@
 Runs on the existing production host using only Python's standard library and
 Docker Compose. It never restores database contents or changes business options.
 """
+import base64
 import copy
 import datetime
 import fcntl
@@ -15,6 +16,8 @@ import shutil
 import subprocess
 import time
 import urllib.request
+
+from kamal_deploy import GaplessError, GaplessRelease, SCHEMA_LABEL
 
 
 class DeploymentError(RuntimeError):
@@ -71,6 +74,105 @@ def validate_inputs(reference, revision, run_number):
         raise DeploymentError("An immutable digest from the build is required")
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or run_number < 1:
         raise DeploymentError("Invalid GitHub commit or workflow run number")
+
+
+# The runner sends structured additions, never executable SQL. Keep this grammar
+# deliberately smaller than PostgreSQL's and recheck it on the production host.
+IDENTIFIER = r'[a-z_][a-z0-9_]{0,62}'
+COLUMN = re.compile(rf'({IDENTIFIER}) (boolean|bigint|integer|numeric|text|character varying)'
+                    r'(?: DEFAULT (true|false|[0-9]{1,18}(?:\.[0-9]{1,12})?))?( NOT NULL)?')
+
+
+def expansion_sql(columns):
+    if not isinstance(columns, list) or len(columns) > 16:
+        raise GaplessError('Unexpected schema expansion plan')
+    if not columns:
+        return ''
+    statements = ["""BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL lock_timeout = '1s';
+SET LOCAL statement_timeout = '5s';
+DO $$ BEGIN
+  IF current_setting('server_version_num')::int < 150000 OR pg_is_in_recovery()
+     OR EXISTS (SELECT FROM pg_event_trigger WHERE evtenabled <> 'D') THEN
+    RAISE EXCEPTION 'Unexpected PostgreSQL migration environment';
+  END IF;
+END $$;"""]
+    for pair in columns:
+        if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(s, str) for s in pair):
+            raise GaplessError('Malformed column addition')
+        table, definition = pair
+        match = COLUMN.fullmatch(definition)
+        if not re.fullmatch(IDENTIFIER, table) or not match:
+            raise GaplessError('Unsupported schema expansion')
+        name, kind, default, required = match.groups()
+        if required and default is None:
+            raise GaplessError('Required new column must have a constant default')
+        if default is not None and (kind in ('text', 'character varying') or
+                                    (kind == 'boolean') != (default in ('true', 'false')) or
+                                    ('.' in default and kind != 'numeric')):
+            raise GaplessError('Unsupported column default')
+        # A retry may see a previous expansion. Verify its complete definition
+        # under the table lock, failing the whole transaction on any conflict.
+        statements.append(f"""LOCK TABLE ONLY public."{table}" IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_class WHERE oid = 'public.{table}'::regclass
+                 AND relkind = 'r' AND NOT relispartition AND NOT relhassubclass)
+     OR EXISTS (SELECT FROM pg_inherits WHERE inhrelid = 'public.{table}'::regclass) THEN
+    RAISE EXCEPTION 'Expected ordinary table {table}';
+  END IF;
+END $$;
+ALTER TABLE ONLY public."{table}" ADD COLUMN IF NOT EXISTS "{name}" {definition[len(name)+1:]};
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+    WHERE a.attrelid='public.{table}'::regclass AND a.attname='{name}' AND NOT a.attisdropped
+      AND format_type(a.atttypid, a.atttypmod)='{kind}' AND a.attnotnull={bool(required)}
+      AND a.attidentity='' AND a.attgenerated='' AND COALESCE(pg_get_expr(d.adbin,d.adrelid),'')='{default or ''}'
+  ) THEN RAISE EXCEPTION 'Unexpected definition for {table}.{name}'; END IF;
+END $$;""")
+    return '\n'.join([*statements, 'COMMIT;'])
+
+
+class NewAPIRelease(GaplessRelease):
+    schema_plan = None
+
+    def verify_schema_change(self, old_labels, labels):
+        encoded = os.environ.get('DEPLOY_SCHEMA_PLAN', '')
+        if self.service != 'new-api' or not encoded:
+            raise GaplessError('No verified schema plan. See PostgreSQL replay in Actions or review the migration.')
+        try:
+            plan = json.loads(base64.b64decode(encoded, validate=True))
+        except ValueError as exc:
+            raise GaplessError('Unreadable schema plan') from exc
+        if not isinstance(plan, dict) or set(plan) != {'revisions', 'inputs', 'columns'}:
+            raise GaplessError('Unexpected schema plan format')
+        previous = old_labels.get('org.opencontainers.image.revision', '')
+        fingerprints = [old_labels.get(SCHEMA_LABEL, ''), labels[SCHEMA_LABEL]]
+        if (not re.fullmatch('[0-9a-f]{40}', previous) or
+                not all(re.fullmatch('[0-9a-f]{64}', value) for value in fingerprints) or
+                plan.get('revisions') != [previous, self.revision] or plan.get('inputs') != fingerprints):
+            raise GaplessError('Schema plan does not match the running and candidate images. Run a fresh workflow.')
+        self.expansion = expansion_sql(plan['columns'])
+        self.schema_plan = plan
+        print(f"PostgreSQL replay verified {previous[:12]} -> {self.revision[:12]}, "
+              f"{len(plan['columns'])} compatible column additions", flush=True)
+
+    def prepare_schema(self):
+        if self.schema_plan is None:
+            return
+        save_json(self.recovery / 'schema-plan.json', self.schema_plan)
+        if self.targets() != self.previous or any(
+                inspect('container', name)['Image'] != self.old_info['Image']
+                for name in (self.service, self.previous.rsplit(':', 1)[0])):
+            raise GaplessError('Active or maintenance image changed during backup')
+        if not self.expansion:
+            return
+        result = subprocess.run(['docker', 'exec', '-i', 'postgres', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1',
+                                 '-U', 'root', '-d', 'new-api'], input=self.expansion, text=True, capture_output=True, timeout=30)
+        if result.returncode:
+            raise GaplessError('PostgreSQL expansion failed. Check column definitions and lock contention before retrying.')
+        print('Compatible columns verified before starting the new web instance', flush=True)
 
 
 class Deployer:
@@ -151,13 +253,11 @@ class Deployer:
         print("Deployment failed; previous application automatically restored", flush=True)
 
     def deploy_gapless(self):
-        from kamal_deploy import GaplessRelease
-
         run("docker", "pull", self.reference, timeout=600)
         image = inspect("image", self.reference)
         validate_image(image, self.reference, self.revision)
-        release = GaplessRelease(self.project, "new-api", self.reference, self.revision,
-                                 self.recovery.name, self.recovery)
+        release = NewAPIRelease(self.project, "new-api", self.reference, self.revision,
+                                self.recovery.name, self.recovery)
         details = release.deploy(self.backup)
         # Keep Compose's desired image current without recreating its legacy
         # service. All subsequent application replacement goes via the proxy.

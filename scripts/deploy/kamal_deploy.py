@@ -1,6 +1,6 @@
 """Small Docker deployment adapter; routing/draining belongs to kamal-proxy.
 
-Vendored identically in new-api and sub2api so either repository deploys alone.
+Vendored in new-api and sub2api so either repository deploys alone.
 No proxy reimplementation, database restore, forced stop, or business API calls.
 """
 import copy
@@ -173,8 +173,10 @@ class GaplessRelease:
             baseline = self.config.get('schema_baseline')
         candidate_schema = labels.get(SCHEMA_LABEL)
         reviewed_schema = self.config.get('schema_reviews', {}).get(self.revision)
-        if not candidate_schema or (baseline != candidate_schema and reviewed_schema != candidate_schema):
-            raise GaplessError('Database/schema inputs changed; compatibility must be reviewed before overlap')
+        if not candidate_schema:
+            raise GaplessError('Candidate image lacks a schema fingerprint')
+        if baseline != candidate_schema and reviewed_schema != candidate_schema:
+            self.verify_schema_change(old_labels, labels)
         if self.config.get('multi_instance_reviewed') is not True:
             raise GaplessError('Background tasks/shared configuration review is required')
         if self.service == 'sub2api':
@@ -196,6 +198,12 @@ class GaplessRelease:
         if maximum * 3 + 16 > capacity or used + maximum + 16 > capacity:
             raise GaplessError('Insufficient PostgreSQL headroom for the overlapping instances')
         self.fingerprints = self.fingerprint()
+
+    def verify_schema_change(self, old_labels, labels):
+        raise GaplessError('Database/schema change requires review before overlap')
+
+    def prepare_schema(self):
+        """Optional application-specific expansion after the verified backup."""
 
     def fingerprint(self):
         paths = [self.project / 'docker-compose.yml', self.project / '.env',
@@ -403,6 +411,7 @@ class GaplessRelease:
         self.verify_initial()
         backup()
         self.guard()
+        self.prepare_schema()
         self.create()
         try:
             self.verify_candidate()
