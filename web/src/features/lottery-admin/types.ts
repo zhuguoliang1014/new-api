@@ -53,6 +53,7 @@ export interface LotteryConfigView {
   draw_count_bonus_step: number
   fixed_win_decay_step: number
   dynamic_win_decay_step: number
+  miss_bonus_from_floor: boolean
   dynamic_win_limit_daily: number
   daily_win_limit: number
   tiers: LotteryTierConfig[]

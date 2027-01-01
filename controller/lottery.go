@@ -107,6 +107,7 @@ func GetLotteryPoolToday(c *gin.Context) {
 			"draw_count_bonus_step":    cfg.DrawCountBonusStep,
 			"fixed_win_decay_step":     cfg.FixedWinDecayStep,
 			"dynamic_win_decay_step":   cfg.DynamicWinDecayStep,
+			"miss_bonus_from_floor":    cfg.MissBonusFromFloor,
 			"dynamic_win_limit_daily":  cfg.DynamicWinLimitDaily,
 			"daily_win_limit":          cfg.DailyWinLimit,
 			"gift_expire_days":         int(model.GiftQuotaLifetime / 86400),

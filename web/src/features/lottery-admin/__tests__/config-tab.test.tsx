@@ -58,6 +58,7 @@ const rules: LotteryConfigView = {
   draw_count_bonus_step: 0.03,
   fixed_win_decay_step: 0,
   dynamic_win_decay_step: 0,
+  miss_bonus_from_floor: false,
   dynamic_win_limit_daily: 1,
   daily_win_limit: 0,
   tiers: [
@@ -169,6 +170,26 @@ describe('Lottery configuration previews', () => {
     ).toBeCloseTo(0.175)
     expect(
       previewDrawRate(
+        { ...decayRules, draw_count_bonus_step: 0.05 },
+        0,
+        3,
+        { dynamicWins: 1 }
+      )
+    ).toBeCloseTo(0.15)
+    expect(
+      previewDrawRate(
+        {
+          ...decayRules,
+          draw_count_bonus_step: 0.05,
+          miss_bonus_from_floor: true,
+        },
+        0,
+        3,
+        { dynamicWins: 1 }
+      )
+    ).toBeCloseTo(0.25)
+    expect(
+      previewDrawRate(
         { ...decayRules, daily_win_limit: 1 },
         0,
         1,
@@ -191,6 +212,16 @@ describe('Lottery configuration previews', () => {
     )
     expect(screen.getByText('15%')).toBeInTheDocument()
     expect(screen.getByText('17.5%')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'After 1 dynamic + 2 misses' })
+    )
+    expect(screen.getByText('15%')).toBeInTheDocument()
+    expect(screen.getByText('17.5%')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('switch', { name: 'Miss Bonus Starts From Floor' })
+    )
+    expect(screen.getByText('21%')).toBeInTheDocument()
+    expect(screen.getByText('23.5%')).toBeInTheDocument()
 
     const floorInput = screen.getByLabelText('Min Win Rate Floor (% of Tier)')
     await user.clear(floorInput)
@@ -204,6 +235,7 @@ describe('Lottery configuration previews', () => {
     await waitFor(() =>
       expect(saveAdminLotteryConfig).toHaveBeenCalledWith({
         ...decayRules,
+        miss_bonus_from_floor: true,
         min_win_rate_ratio: 0.4,
         daily_win_limit: 3,
       })

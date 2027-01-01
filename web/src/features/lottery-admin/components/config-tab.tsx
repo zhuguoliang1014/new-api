@@ -323,6 +323,22 @@ function ConfigForm(props: { initial: LotteryConfigView }) {
                       setDraft({ ...draft, daily_win_limit: value })
                     }
                   />
+                  <div className='col-span-2 space-y-2 border-t pt-4'>
+                    <Label>
+                      <Switch
+                        checked={Boolean(draft.miss_bonus_from_floor)}
+                        onCheckedChange={(value) =>
+                          setDraft({ ...draft, miss_bonus_from_floor: value })
+                        }
+                      />
+                      {t('Miss Bonus Starts From Floor')}
+                    </Label>
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'When on, win decay floors at the tier minimum first so each consecutive miss increases odds immediately. When off, misses offset accumulated decay first.'
+                      )}
+                    </p>
+                  </div>
                 </CardContent>
               </Card>
               <OddsPreview
@@ -711,6 +727,7 @@ type OddsPreviewMode =
   | 'after_1_fixed'
   | 'after_2_fixed'
   | 'after_1_dynamic'
+  | 'after_1_dynamic_2_miss'
 
 function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
   const { t } = useTranslation()
@@ -721,7 +738,8 @@ function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
   const isPostWin =
     mode === 'after_1_fixed' ||
     mode === 'after_2_fixed' ||
-    mode === 'after_1_dynamic'
+    mode === 'after_1_dynamic' ||
+    mode === 'after_1_dynamic_2_miss'
   const showFloor =
     draft.fixed_win_decay_step > 0 || draft.dynamic_win_decay_step > 0
   let description = t('These odds apply when an eligible prize is in stock.')
@@ -738,6 +756,7 @@ function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
     { value: 'after_1_fixed', label: t('After 1 fixed win') },
     { value: 'after_2_fixed', label: t('After 2 fixed wins') },
     { value: 'after_1_dynamic', label: t('After 1 dynamic win') },
+    { value: 'after_1_dynamic_2_miss', label: t('After 1 dynamic + 2 misses') },
   ]
   return (
     <Card className='border-teal-500/25 bg-linear-to-br from-teal-500/7 to-transparent'>
@@ -794,6 +813,8 @@ function OddsPreview(props: PreviewProps & { sorted: EditableTier[] }) {
               rate = previewDrawRate(draft, index, 1, { fixedWins: 2 })
             } else if (mode === 'after_1_dynamic') {
               rate = previewDrawRate(draft, index, 1, { dynamicWins: 1 })
+            } else if (mode === 'after_1_dynamic_2_miss') {
+              rate = previewDrawRate(draft, index, 3, { dynamicWins: 1 })
             } else {
               rate = previewDrawRate(draft, index, mode)
             }

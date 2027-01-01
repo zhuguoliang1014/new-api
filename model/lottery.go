@@ -121,6 +121,7 @@ type LotteryConfig struct {
 	DrawCountBonusStep   float64 `json:"draw_count_bonus_step" gorm:"not null"`
 	FixedWinDecayStep    float64 `json:"fixed_win_decay_step" gorm:"not null;default:0.1"`
 	DynamicWinDecayStep  float64 `json:"dynamic_win_decay_step" gorm:"not null;default:0.25"`
+	MissBonusFromFloor   bool    `json:"miss_bonus_from_floor" gorm:"not null;default:false"`
 	DynamicWinLimitDaily int     `json:"dynamic_win_limit_daily" gorm:"not null"`
 	DailyWinLimit        int     `json:"daily_win_limit" gorm:"not null;default:0"`
 	TiersJSON            string  `json:"-" gorm:"type:text"`
@@ -148,6 +149,7 @@ type LotteryConfigView struct {
 	DrawCountBonusStep   float64                `json:"draw_count_bonus_step"`
 	FixedWinDecayStep    float64                `json:"fixed_win_decay_step"`
 	DynamicWinDecayStep  float64                `json:"dynamic_win_decay_step"`
+	MissBonusFromFloor   bool                   `json:"miss_bonus_from_floor"`
 	DynamicWinLimitDaily int                    `json:"dynamic_win_limit_daily"`
 	DailyWinLimit        int                    `json:"daily_win_limit"`
 	Tiers                []LotteryTierConfig    `json:"tiers"`
@@ -352,6 +354,7 @@ func defaultLotteryConfig() LotteryConfig {
 		DrawCountBonusStep:   0.0,
 		FixedWinDecayStep:    0.10,
 		DynamicWinDecayStep:  0.25,
+		MissBonusFromFloor:   false,
 		DynamicWinLimitDaily: 1,
 		DailyWinLimit:        0,
 		TiersJSON:            string(tiersJSON),
@@ -563,6 +566,7 @@ func (c *LotteryConfig) ToView() LotteryConfigView {
 		DrawCountBonusStep:   c.DrawCountBonusStep,
 		FixedWinDecayStep:    c.FixedWinDecayStep,
 		DynamicWinDecayStep:  c.DynamicWinDecayStep,
+		MissBonusFromFloor:   c.MissBonusFromFloor,
 		DynamicWinLimitDaily: c.DynamicWinLimitDaily,
 		DailyWinLimit:        c.DailyWinLimit,
 		Tiers:                c.Tiers(),
@@ -694,6 +698,7 @@ func SaveLotteryConfig(view LotteryConfigView, updatedBy int) (*LotteryConfig, e
 		DrawCountBonusStep:   view.DrawCountBonusStep,
 		FixedWinDecayStep:    view.FixedWinDecayStep,
 		DynamicWinDecayStep:  view.DynamicWinDecayStep,
+		MissBonusFromFloor:   view.MissBonusFromFloor,
 		DynamicWinLimitDaily: view.DynamicWinLimitDaily,
 		DailyWinLimit:        view.DailyWinLimit,
 		TiersJSON:            string(tiersJSON),
@@ -859,10 +864,19 @@ func ComputeEffectiveWinRate(cfg *LotteryConfig, tierIndex int, missStreak int, 
 		floorRatio = 1
 	}
 	tierFloor := tierBase * floorRatio
-	rate := tierBase +
-		float64(max(missStreak, 0))*cfg.DrawCountBonusStep -
-		float64(max(fixedWins, 0))*cfg.FixedWinDecayStep -
+	missBonus := float64(max(missStreak, 0)) * cfg.DrawCountBonusStep
+	decay := float64(max(fixedWins, 0))*cfg.FixedWinDecayStep +
 		float64(max(dynamicWins, 0))*cfg.DynamicWinDecayStep
+	var rate float64
+	if cfg.MissBonusFromFloor {
+		postDecay := tierBase - decay
+		if math.IsNaN(postDecay) || math.IsInf(postDecay, 0) || postDecay < tierFloor {
+			postDecay = tierFloor
+		}
+		rate = postDecay + missBonus
+	} else {
+		rate = tierBase + missBonus - decay
+	}
 	if math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return tierFloor
 	}

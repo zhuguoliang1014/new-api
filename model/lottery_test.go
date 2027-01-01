@@ -1358,6 +1358,7 @@ func TestLotteryMissStreakWinDecayAndDailyLimit(t *testing.T) {
 	assert.InDelta(t, 0.50, cfg.MinWinRateRatio, 1e-9)
 	assert.InDelta(t, 0.10, cfg.FixedWinDecayStep, 1e-9)
 	assert.InDelta(t, 0.25, cfg.DynamicWinDecayStep, 1e-9)
+	assert.False(t, cfg.MissBonusFromFloor)
 	assert.Equal(t, 0, cfg.DailyWinLimit)
 	cfg.BaseWinRate = 0.30
 	cfg.TierBonusStep = 0.05
@@ -1379,9 +1380,16 @@ func TestLotteryMissStreakWinDecayAndDailyLimit(t *testing.T) {
 	zeroFloor := cfg
 	zeroFloor.MinWinRateRatio = 0
 	assert.InDelta(t, 0.0, ComputeEffectiveWinRate(&zeroFloor, 0, 0, 5, 0), 1e-9)
+	// Full floor ratio 100% disables decay below tier base.
 	fullFloor := cfg
 	fullFloor.MinWinRateRatio = 1.0
 	assert.InDelta(t, 0.35, ComputeEffectiveWinRate(&fullFloor, 1, 0, 5, 5), 1e-9)
+	// MissBonusFromFloor: false offsets accumulated decay before flooring; true floors first then adds misses.
+	assert.InDelta(t, 0.15, ComputeEffectiveWinRate(&cfg, 0, 2, 0, 1), 1e-9)
+	fromFloor := cfg
+	fromFloor.MissBonusFromFloor = true
+	assert.InDelta(t, 0.25, ComputeEffectiveWinRate(&fromFloor, 0, 2, 0, 1), 1e-9)
+	assert.InDelta(t, 0.70, ComputeEffectiveWinRate(&fromFloor, 0, 20, 0, 1), 1e-9)
 
 	// Validate config bounds for the new fields.
 	bad := cfg.ToView()
@@ -1407,6 +1415,14 @@ func TestLotteryMissStreakWinDecayAndDailyLimit(t *testing.T) {
 	activeView.DrawStartMinute = 5
 	activeView.DynamicWinLimitDaily = 1
 	activeView.DailyWinLimit = 2
+	activeView.MissBonusFromFloor = true
+	_, err = SaveLotteryConfig(activeView, 1)
+	require.NoError(t, err)
+	reloaded, err := GetLotteryConfig()
+	require.NoError(t, err)
+	assert.True(t, reloaded.MissBonusFromFloor)
+	// Turn off again before the draw-sequence assertions below.
+	activeView.MissBonusFromFloor = false
 	_, err = SaveLotteryConfig(activeView, 1)
 	require.NoError(t, err)
 

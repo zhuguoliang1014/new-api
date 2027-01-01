@@ -57,7 +57,7 @@ func AdminUpdateLotteryConfig(c *gin.Context) {
 		Category:  model.AuditCategoryOperation,
 		Action:    "lottery.config_updated",
 		Success:   true,
-		Content:   fmt.Sprintf("visibility=%s base=%.2f step=%.2f max=%.2f floor_ratio=%.2f draw_step=%.2f fixed_decay=%.2f dyn_decay=%.2f daily_win_limit=%d open=%02d:%02d", cfg.Visibility, cfg.BaseWinRate, cfg.TierBonusStep, cfg.MaxWinRate, cfg.MinWinRateRatio, cfg.DrawCountBonusStep, cfg.FixedWinDecayStep, cfg.DynamicWinDecayStep, cfg.DailyWinLimit, cfg.DrawStartHour, cfg.DrawStartMinute),
+		Content:   fmt.Sprintf("visibility=%s base=%.2f step=%.2f max=%.2f floor_ratio=%.2f draw_step=%.2f fixed_decay=%.2f dyn_decay=%.2f miss_from_floor=%t daily_win_limit=%d open=%02d:%02d", cfg.Visibility, cfg.BaseWinRate, cfg.TierBonusStep, cfg.MaxWinRate, cfg.MinWinRateRatio, cfg.DrawCountBonusStep, cfg.FixedWinDecayStep, cfg.DynamicWinDecayStep, cfg.MissBonusFromFloor, cfg.DailyWinLimit, cfg.DrawStartHour, cfg.DrawStartMinute),
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

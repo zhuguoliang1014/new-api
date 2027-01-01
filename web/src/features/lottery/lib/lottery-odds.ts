@@ -27,6 +27,7 @@ type LotteryOdds = Pick<
   | 'min_win_rate_ratio'
   | 'fixed_win_decay_step'
   | 'dynamic_win_decay_step'
+  | 'miss_bonus_from_floor'
   | 'daily_win_limit'
 >
 
@@ -56,11 +57,13 @@ export function previewDrawRate(
   )
   const tierFloor = previewTierFloor(rules, tierIndex)
   const missStreak = Math.max(drawNumber - 1, 0)
-  const raw =
-    tierBase +
-    missStreak * rules.draw_count_bonus_step -
-    fixedWins * (rules.fixed_win_decay_step ?? 0) -
+  const missBonus = missStreak * rules.draw_count_bonus_step
+  const decay =
+    fixedWins * (rules.fixed_win_decay_step ?? 0) +
     dynamicWins * (rules.dynamic_win_decay_step ?? 0)
+  const raw = rules.miss_bonus_from_floor
+    ? Math.max(tierBase - decay, tierFloor) + missBonus
+    : tierBase + missBonus - decay
   return Math.min(rules.max_win_rate, Math.max(tierFloor, raw))
 }
 
