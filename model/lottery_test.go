@@ -1682,3 +1682,122 @@ func TestLotteryConfigCacheCopyAndInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, LotteryVisibilityAll, cfg3.Visibility)
 }
+
+func TestLotteryStockWeightedSelectionAndActiveWeightPct(t *testing.T) {
+	// Edge cases for effectivePrizeWeight.
+	assert.Equal(t, int64(0), effectivePrizeWeight(0, 5))
+	assert.Equal(t, int64(0), effectivePrizeWeight(10, 0))
+	assert.Equal(t, int64(0), effectivePrizeWeight(-3, 5))
+	assert.Equal(t, int64(0), effectivePrizeWeight(5, -2))
+	assert.Equal(t, int64(math.MaxInt64), effectivePrizeWeight(math.MaxInt64, 2))
+
+	db := setupLotteryTestDB(t)
+	today := LotteryPeriodDate(time.Now().Unix())
+
+	cfg := defaultLotteryConfig()
+	view := cfg.ToView()
+	view.DrawStartHour = 0
+	view.DrawStartMinute = 5
+	view.BaseWinRate = 1.0
+	view.MaxWinRate = 1.0
+	view.MinWinRateRatio = 1.0
+	view.FixedWinDecayStep = 0
+	view.DynamicWinDecayStep = 0
+	_, err := SaveLotteryConfig(view, 1)
+	require.NoError(t, err)
+
+	pool := LotteryDailyPool{
+		PeriodDate:       today,
+		TotalBudgetQuota: usdQ(20),
+		AllocatedQuota:   usdQ(20),
+		Status:           LotteryPoolStatusReady,
+		GeneratedAt:      time.Now().Unix(),
+	}
+	require.NoError(t, db.Create(&pool).Error)
+
+	// Prize A: weight 10 * qty 10 = 100 (80%). Prize B: weight 25 * qty 1 = 25 (20%).
+	// Per-item weights alone would give A = 10/35 (28.6%), B = 25/35 (71.4%).
+	itemA := LotteryDailyPoolItem{
+		PoolID:         pool.Id,
+		PeriodDate:     today,
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		Name:           "Prize A",
+		FaceValueQuota: usdQ(1),
+		CostValueQuota: usdQ(1),
+		TotalQty:       10,
+		RemainingQty:   10,
+		Weight:         10,
+	}
+	itemB := LotteryDailyPoolItem{
+		PoolID:         pool.Id,
+		PeriodDate:     today,
+		Category:       LotteryPrizeCategoryFixed,
+		PrizeType:      LotteryPrizeTypeGiftBalance,
+		Name:           "Prize B",
+		FaceValueQuota: usdQ(10),
+		CostValueQuota: usdQ(10),
+		TotalQty:       1,
+		RemainingQty:   1,
+		Weight:         25,
+	}
+	require.NoError(t, db.Create(&itemA).Error)
+	require.NoError(t, db.Create(&itemB).Error)
+
+	detail, err := GetLotteryPoolAdminDetail(today)
+	require.NoError(t, err)
+	require.Len(t, detail.Items, 2)
+	weightPctByName := func(d *AdminPoolDetailResponse) map[string]float64 {
+		m := make(map[string]float64, len(d.Items))
+		for _, it := range d.Items {
+			m[it.Name] = it.ActiveWeightPct
+		}
+		return m
+	}
+	pcts := weightPctByName(detail)
+	assert.InDelta(t, 80.0, pcts["Prize A"], 1e-6)
+	assert.InDelta(t, 20.0, pcts["Prize B"], 1e-6)
+	assert.False(t, detail.IsExhausted)
+
+	user := User{Username: "weight_user", AffCode: "weight_u", Role: common.RoleCommonUser}
+	require.NoError(t, db.Create(&user).Error)
+	_, err = GrantBonusDrawsAdmin(user.Id, 5, 7, "test", "weight_bonus_1")
+	require.NoError(t, err)
+
+	oldRNG := lotteryRandFloatFn
+	t.Cleanup(func() { lotteryRandFloatFn = oldRNG })
+
+	// Draw 1: pickRoll=0.79 falls in [0, 100/125=0.80) -> Prize A (would be Prize B under per-item weight).
+	rolls := []float64{0.0, 0.79, 0.0, 0.80}
+	rollIdx := 0
+	lotteryRandFloatFn = func() (float64, error) {
+		v := rolls[rollIdx]
+		rollIdx++
+		return v, nil
+	}
+
+	res1, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.True(t, res1.Record.Won)
+	assert.Equal(t, "Prize A", res1.Record.PrizeName)
+
+	// After A drops to qty 9: A = 90/115, B = 25/115.
+	detail, err = GetLotteryPoolAdminDetail(today)
+	require.NoError(t, err)
+	pcts = weightPctByName(detail)
+	assert.InDelta(t, 90.0*100.0/115.0, pcts["Prize A"], 1e-6)
+	assert.InDelta(t, 25.0*100.0/115.0, pcts["Prize B"], 1e-6)
+
+	// Draw 2: pickRoll=0.80 >= 90/115 (0.7826) -> Prize B (now qty 0).
+	res2, err := ExecuteLotteryDraw(user.Id)
+	require.NoError(t, err)
+	assert.True(t, res2.Record.Won)
+	assert.Equal(t, "Prize B", res2.Record.PrizeName)
+
+	detail, err = GetLotteryPoolAdminDetail(today)
+	require.NoError(t, err)
+	pcts = weightPctByName(detail)
+	assert.InDelta(t, 100.0, pcts["Prize A"], 1e-6)
+	assert.InDelta(t, 0.0, pcts["Prize B"], 1e-6)
+	assert.False(t, detail.IsExhausted)
+}

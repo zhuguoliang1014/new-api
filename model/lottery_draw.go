@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"time"
@@ -13,6 +14,19 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+// effectivePrizeWeight returns weight * remainingQty clamped to [0, math.MaxInt64].
+func effectivePrizeWeight(weight, remainingQty int) int64 {
+	if weight <= 0 || remainingQty <= 0 {
+		return 0
+	}
+	w := int64(weight)
+	r := int64(remainingQty)
+	if w > math.MaxInt64/r {
+		return math.MaxInt64
+	}
+	return w * r
+}
 
 // lotteryRandFloatFn returns a uniform float in [0, 1). Overridden only in deterministic tests.
 var lotteryRandFloatFn = func() (float64, error) {
@@ -585,7 +599,7 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 			CreatedAt:          nowUnix,
 		}
 
-		// Two-step probability: Step 1 = win/loss, Step 2 = weighted prize selection.
+		// Two-step probability: Step 1 = win/loss, Step 2 = stock-weighted prize selection (weight * remaining_qty).
 		// Retry with remaining in-stock candidates if another request claims the last unit.
 		if roll < winRate {
 			var candidates []LotteryDailyPoolItem
@@ -600,9 +614,14 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 				return err
 			}
 			for len(candidates) > 0 {
-				var totalWeight int
+				var totalWeight int64
 				for _, c := range candidates {
-					totalWeight += c.Weight
+					ew := effectivePrizeWeight(c.Weight, c.RemainingQty)
+					if totalWeight > math.MaxInt64-ew {
+						totalWeight = math.MaxInt64
+					} else {
+						totalWeight += ew
+					}
 				}
 				if totalWeight <= 0 {
 					break
@@ -611,14 +630,25 @@ func ExecuteLotteryDraw(userID int) (*LotteryDrawResult, error) {
 				if err != nil {
 					return err
 				}
-				target := int(pickRoll * float64(totalWeight))
-				if target >= totalWeight {
+				scaled := pickRoll * float64(totalWeight)
+				var target int64
+				if scaled >= float64(totalWeight) {
 					target = totalWeight - 1
+				} else if scaled > 0 {
+					target = int64(scaled)
 				}
 				chosenIdx := 0
-				acc := 0
+				var acc int64
 				for i, c := range candidates {
-					acc += c.Weight
+					ew := effectivePrizeWeight(c.Weight, c.RemainingQty)
+					if ew <= 0 {
+						continue
+					}
+					if acc > math.MaxInt64-ew {
+						acc = math.MaxInt64
+					} else {
+						acc += ew
+					}
 					if target < acc {
 						chosenIdx = i
 						break

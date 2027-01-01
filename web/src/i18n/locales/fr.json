@@ -4116,6 +4116,7 @@
     "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing": "Si vous vous connectez à des projets de relais One API ou New API en amont, utilisez le type OpenAI à la place sauf si vous savez ce que vous faites",
     "If default auto group is enabled, newly created tokens start with auto instead of an empty group.": "Si le groupe auto par défaut est activé, les nouveaux jetons commencent avec auto au lieu d’un groupe vide.",
     "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.": "Si tous les lots actifs sont disponibles et admissibles, ce lot représente {{rate}} des gains.",
+    "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.": "Part de poids unitaire : {{rate}} parmi les lots actifs ; la sélection réelle est pondérée par poids × stock restant.",
     "If left blank, the system may use a different website address and Passkey sign-in can fail here.": "Si ce champ reste vide, le système peut utiliser l’adresse d’un autre site et la connexion par Passkey peut échouer ici.",
     "If no preceding rule matched: {{condition}}": "Si aucune règle précédente ne correspond : {{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "Si le canal affinitaire échoue et qu'une nouvelle tentative réussit sur un autre canal, mettre à jour l'affinité vers le canal ayant réussi.",

@@ -4116,6 +4116,7 @@
     "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing": "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing",
     "If default auto group is enabled, newly created tokens start with auto instead of an empty group.": "If default auto group is enabled, newly created tokens start with auto instead of an empty group.",
     "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.": "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.",
+    "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.": "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.",
     "If left blank, the system may use a different website address and Passkey sign-in can fail here.": "If left blank, the system may use a different website address and Passkey sign-in can fail here.",
     "If no preceding rule matched: {{condition}}": "If no preceding rule matched: {{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.",

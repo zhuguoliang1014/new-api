@@ -4116,6 +4116,7 @@
     "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing": "如果连接上游 One API 或 New API 中继项目，除非您知道自己在做什么，否则请使用 OpenAI 类型",
     "If default auto group is enabled, newly created tokens start with auto instead of an empty group.": "如果启用默认 auto 分组，新建令牌会默认使用 auto，而不是空分组。",
     "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.": "假设所有启用的奖品都有库存，用户也都符合条件，中奖后抽到这件奖品的概率是 {{rate}}。",
+    "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.": "在启用奖品中单件权重占比为 {{rate}}；实际中奖分布按「权重 × 剩余库存」动态加权。",
     "If left blank, the system may use a different website address and Passkey sign-in can fail here.": "留空时，系统可能使用另一个网站地址，导致在当前网站无法用通行密钥登录。",
     "If no preceding rule matched: {{condition}}": "前面未命中，且 {{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "如果亲和到的渠道失败，重试到其他渠道成功后，将亲和更新到成功的渠道。",

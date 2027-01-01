@@ -4116,6 +4116,7 @@
     "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing": "上流の One API または New API リレープロジェクトに接続する場合、知っている場合を除き OpenAI タイプを使用してください",
     "If default auto group is enabled, newly created tokens start with auto instead of an empty group.": "デフォルト auto グループを有効にすると、新規トークンは空グループではなく auto で開始します。",
     "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.": "有効な賞品がすべて在庫ありで対象となる場合、当選後にこの賞品が選ばれる確率は {{rate}} です。",
+    "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.": "有効賞品内の単体ウェイト比率は {{rate}} です。実際の抽選確率は「ウェイト × 残在庫」で重み付けされます。",
     "If left blank, the system may use a different website address and Passkey sign-in can fail here.": "空欄のままだと別のサイトのアドレスが使われ、このサイトで Passkey によるログインが失敗する場合があります。",
     "If no preceding rule matched: {{condition}}": "先行するルールに一致せず、{{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "アフィニティチャネルが失敗し、別のチャネルでリトライが成功した場合、アフィニティを成功したチャネルに更新します。",

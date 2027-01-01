@@ -4116,6 +4116,7 @@
     "If connecting to upstream One API or New API relay projects, use OpenAI type instead unless you know what you are doing": "Nếu kết nối với dự án relay One API hoặc New API upstream, hãy sử dụng loại OpenAI thay thế trừ khi bạn biết mình đang làm gì",
     "If default auto group is enabled, newly created tokens start with auto instead of an empty group.": "Nếu bật nhóm auto mặc định, token mới sẽ bắt đầu với auto thay vì nhóm trống.",
     "If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.": "Nếu mọi phần thưởng đang bật đều còn hàng và đủ điều kiện, giải này chiếm {{rate}} số lần trúng.",
+    "Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.": "Tỷ trọng đơn vị trong các giải đang bật là {{rate}}; tỷ lệ rút thực tế tính theo trọng số × tồn kho còn lại.",
     "If left blank, the system may use a different website address and Passkey sign-in can fail here.": "Nếu để trống, hệ thống có thể dùng địa chỉ trang khác khiến đăng nhập bằng Passkey tại đây thất bại.",
     "If no preceding rule matched: {{condition}}": "Nếu không khớp quy tắc trước đó: {{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "Nếu kênh ưu tiên thất bại và thử lại thành công trên kênh khác, cập nhật ưu tiên sang kênh thành công.",

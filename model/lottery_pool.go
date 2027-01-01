@@ -603,10 +603,15 @@ func GetLotteryPoolAdminDetail(periodDate string) (*AdminPoolDetailResponse, err
 	_ = DB.Model(&LotteryDrawRecord{}).Where("period_date = ?", periodDate).Count(&totalDraws).Error
 	_ = DB.Model(&LotteryDrawRecord{}).Where("period_date = ? AND won = ?", periodDate, true).Count(&totalWins).Error
 
-	var activeWeightSum int
+	var activeWeightSum int64
 	for _, item := range items {
-		if item.RemainingQty > 0 && item.Weight > 0 {
-			activeWeightSum += item.Weight
+		ew := effectivePrizeWeight(item.Weight, item.RemainingQty)
+		if ew > 0 {
+			if activeWeightSum > math.MaxInt64-ew {
+				activeWeightSum = math.MaxInt64
+			} else {
+				activeWeightSum += ew
+			}
 		}
 	}
 
@@ -631,8 +636,8 @@ func GetLotteryPoolAdminDetail(periodDate string) (*AdminPoolDetailResponse, err
 			budgetPct = float64(totalCost) * 100 / float64(denomBudget)
 		}
 		weightPct := 0.0
-		if item.RemainingQty > 0 && item.Weight > 0 && activeWeightSum > 0 {
-			weightPct = float64(item.Weight) * 100 / float64(activeWeightSum)
+		if ew := effectivePrizeWeight(item.Weight, item.RemainingQty); ew > 0 && activeWeightSum > 0 {
+			weightPct = float64(ew) * 100 / float64(activeWeightSum)
 		}
 		status := "available"
 		if item.RemainingQty <= 0 {

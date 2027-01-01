@@ -699,7 +699,7 @@ export function PrizesTab() {
                 {form.is_active && (
                   <p className='text-muted-foreground text-xs leading-relaxed'>
                     {t(
-                      'If every active prize is eligible and stocked, this prize accounts for {{rate}} of wins.',
+                      'Per-unit weight share is {{rate}} among active prizes; actual draw odds scale by weight × remaining stock.',
                       { rate: formatLotteryPercent(weightShare, locale) }
                     )}
                   </p>
